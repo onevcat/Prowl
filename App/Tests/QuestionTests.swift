@@ -36,7 +36,7 @@ struct QuestionTests {
       try store.database.run("PRAGMA user_version = 6")
     }
     let store = try CoordinationStore(baseDirectory: root)
-    #expect(try store.database.run("PRAGMA user_version") == [["9"]])
+    #expect(try store.database.run("PRAGMA user_version") == [["10"]])
     #expect(try store.question(id: "q").state == .open)
     #expect(try store.unreadInbox(for: "b").first?.state == .delivered)
     #expect(try store.replyToQuestion(id: "q", by: "b", sender: "Bob", text: "Blue").state == .answered)

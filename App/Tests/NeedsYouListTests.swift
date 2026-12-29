@@ -146,7 +146,7 @@ struct NeedsYouListTests {
 
   @Test func openWorkRefusesTheAccept() async throws {
     let team = try await makeTeam()
-    let task = try await team.fixture.assign("dev", "Write it", from: team.lead).task
+    let task = try await team.fixture.assignTask("dev", "Write it", from: team.lead)
     let forced = MissionReportInput(kind: .result, outcome: .succeeded, summary: "Shipped", force: true)
     #expect(await team.fixture.run(.report(forced), from: team.lead).ok)
     team.list.refresh()
@@ -159,7 +159,7 @@ struct NeedsYouListTests {
 
   /// A task whose last result the lead does not accept after the limit, so the person got a question.
   private func reachReturnLimit(_ team: Team) async throws -> (task: String, dev: UUID) {
-    let task = try await team.fixture.assign("dev", "Write it", from: team.lead).task
+    let task = try await team.fixture.assignTask("dev", "Write it", from: team.lead)
     let dev = try team.fixture.pane(of: "dev-1", in: team.mission)
     for number in 1...3 {
       let done = TaskInput(action: .done, id: task, assignment: number, summary: "Try \(number)")
@@ -266,7 +266,7 @@ struct NeedsYouListTests {
     let (team, name) = try await makeStoppedTeam()
     let store = team.fixture.store
     var tasks: [String] = []
-    for _ in 1...3 { tasks.append(try await team.fixture.assign("dev", "Write it", from: team.lead).task) }
+    for _ in 1...3 { tasks.append(try await team.fixture.assignTask("dev", "Write it", from: team.lead)) }
     func submit(_ index: Int) async throws {
       let done = TaskInput(action: .done, id: tasks[index], assignment: 1, summary: "Done")
       let dev = try #require(try store.dispatch(id: tasks[index])?.binding?.surfaceID)
@@ -288,7 +288,7 @@ struct NeedsYouListTests {
     try leadStops()
     #expect(count() == 1)
     // The lead gave more work and stops again. This is a new fact.
-    tasks.append(try await team.fixture.assign("dev", "Test it", from: team.lead).task)
+    tasks.append(try await team.fixture.assignTask("dev", "Test it", from: team.lead))
     try await submit(3)
     try leadStops()
     #expect(count() == 2)

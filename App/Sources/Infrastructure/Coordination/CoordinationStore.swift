@@ -104,6 +104,15 @@ final class CoordinationStore {
   let database: CoordinationDatabase
   let storage: WorkflowHistoryStorage
   private let bodies: URL
+  var pauses = MissionPauses()
+  var gateWaiters: [UUID: (mission: String, signal: AsyncStream<Void>.Continuation)] = [:]
+  var isResumingGateMember: (String) -> Bool = { _ in false }
+  var pendingGateResults: [UUID: WorkflowHistoryIndex] = [:]
+  var gatesChanged: () -> Void = {}
+  var gateReleased: (UUID) -> Void = { _ in }
+  var cancelGateRun: (UUID) -> Void = { _ in }
+  var pausesChanged: () -> Void = {}
+  var missionListChanged: () -> Void = {}
   var didResumeGiver: ([String], String) -> Void = { _, _ in }
   var offerQuestion: (TaskNotice) -> Void = { _ in }
   /// The last check before a Mission uses a worktree. It runs in the same step as the registration.
@@ -130,6 +139,9 @@ final class CoordinationStore {
 
   /// The workflow runs that this launch marked as interrupted.
   private(set) var interruptedRuns: [UUID] = []
+  /// The panes of workflow roles that the last quit ended, with the Mission of each. Their rows are gone, and the
+  /// recovery of a gate needs the member that started the run.
+  var interruptedWorkflowPanes: [(missionID: String, pane: MissionWorkflowPane)] = []
   /// The agents that this launch found live: they stopped when the previous app process ended.
   private(set) var stoppedAgents: [String] = []
 
@@ -141,11 +153,13 @@ final class CoordinationStore {
     bodies = directory.appending(path: "coordination-bodies")
     try storage.prepare(bodies)
     try database.migrate()
+    try restorePauses()
     try interruptPending()
     try dropHeldMessages()
     stoppedAgents = try retireLiveAgents()
     interruptedRuns = try interruptWorkflowRuns()
     try interruptMissions()
+    _ = try collectFinishedGates()
     database.waitForLocks(CoordinationDatabase.writeWait)
   }
 
@@ -380,6 +394,10 @@ final class CoordinationStore {
     let id: String
     let assignment: Int
     let agentID: String?
+    /// The command that brings the holder back, when it is a member of a Mission.
+    var resumeCommand: String?
+    /// The name of the holder, when it starts now and continues the task. The giver has nothing to do.
+    var startingMember: String?
   }
 
   /// Shared by the recovery digest and both counts. A workflow step or a legacy task
@@ -413,7 +431,10 @@ final class CoordinationStore {
   }
 
   /// An interruption needs the giver's attention even when the giver did not ask for result notifications.
-  func interruptedTasks(givenBy agentID: String) throws -> [InterruptedTask] {
+  /// `isResuming` says if an agent with a pane still starts. The store sees only that it has the pane.
+  func interruptedTasks(
+    givenBy agentID: String, isResuming: (String) -> Bool = { _ in false }
+  ) throws -> [InterruptedTask] {
     try database.run(
       """
       SELECT id, json_extract(binding, '$.task.assignment'), COALESCE(json_extract(binding, '$.agent_id'), '')
@@ -421,51 +442,32 @@ final class CoordinationStore {
       WHERE \(Self.interruptedTask) AND json_extract(binding, '$.task.giverAgentID') = ?
       ORDER BY rowid
       """, [agentID]
-    ).map { row in
+    ).compactMap { row in
       guard let assignment = Int(row[1]) else { throw Failure.invalidRecord }
-      return InterruptedTask(id: row[0], assignment: assignment, agentID: row[2].isEmpty ? nil : row[2])
+      let agentID = row[2].isEmpty ? nil : row[2]
+      let member = try agentID.flatMap(missionMember)
+      if let member, !member.isAway {
+        guard member.state == .starting || agentID.map(isResuming) == true else { return nil }
+        return InterruptedTask(id: row[0], assignment: assignment, agentID: agentID, startingMember: member.name)
+      }
+      return InterruptedTask(
+        id: row[0], assignment: assignment, agentID: agentID, resumeCommand: member?.resumeCommand)
     }
   }
 
   func applyTaskChange(
     _ change: TaskChange, from previous: DispatchRecordState, actor: String, agentID: String?, notice: TaskNotice?,
-    answer: ReturnAnswer? = nil
+    answer: ReturnAnswer? = nil, gate: GateAttempt? = nil
   ) throws {
     let record = change.snapshot.record
-    guard let binding = change.snapshot.binding, let task = binding.task else { throw Failure.invalidRecord }
-    guard let encoded = String(data: try JSONEncoder().encode(binding), encoding: .utf8) else {
-      throw Failure.invalidRecord
-    }
+    guard let task = change.snapshot.binding?.task else { throw Failure.invalidRecord }
     var withdrawals: [TaskNotice] = []
     var replies: [TaskNotice] = []
     let noticeFile = UUID().uuidString
     let answerFile = UUID().uuidString
     func commit() throws {
-      let detail: String
-      let body: String
-      let time: Date
-      switch record {
-      case .pending:
-        (detail, body, time) = ("", "", task.assignedAt ?? Date())
-      case .completed(_, let outcome, _, _, let completed):
-        guard let current = task.current else { throw Failure.invalidRecord }
-        (detail, body, time) = (outcome.rawValue, current.body, completed)
-      case .abandoned(_, _, let cancelled, _):
-        guard let name = change.body?.name else { throw Failure.invalidRecord }
-        (detail, body, time) = ("", name, cancelled)
-      default: throw Failure.invalidRecord
-      }
-      try database.run(
-        """
-        UPDATE dispatches SET binding = ?, state = ?, changed = ?, detail = ?, body = ?
-        WHERE id = ? AND state = ?
-        """,
-        [
-          encoded, record.state.rawValue, String(time.timeIntervalSinceReferenceDate), detail, body,
-          record.id, previous.rawValue,
-        ])
-      try requireChange()
-      try event("dispatch." + change.kind, id: record.id, actor: actor)
+      try saveTaskChange(change, from: previous, actor: actor)
+      if let gate { try enqueueGate(gate) }
       if change.kind == "accepted", task.isBrief == true, let mission = task.mission {
         try advanceMission(mission, .accepted, actor: actor)
       }
@@ -492,6 +494,39 @@ final class CoordinationStore {
       try saveAnswer()
     }
     (withdrawals + replies).forEach(offerQuestion)
+  }
+
+  /// Runs in the transaction of the change. The file of its body must exist.
+  func saveTaskChange(_ change: TaskChange, from previous: DispatchRecordState, actor: String) throws {
+    let record = change.snapshot.record
+    guard let binding = change.snapshot.binding, let task = binding.task,
+      let encoded = String(data: try JSONEncoder().encode(binding), encoding: .utf8)
+    else { throw Failure.invalidRecord }
+    let detail: String
+    let body: String
+    let time: Date
+    switch record {
+    case .pending:
+      (detail, body, time) = ("", "", task.assignedAt ?? Date())
+    case .completed(_, let outcome, _, _, let completed):
+      guard let current = task.current else { throw Failure.invalidRecord }
+      (detail, body, time) = (outcome.rawValue, current.body, completed)
+    case .abandoned(_, _, let cancelled, _):
+      guard let name = change.body?.name else { throw Failure.invalidRecord }
+      (detail, body, time) = ("", name, cancelled)
+    default: throw Failure.invalidRecord
+    }
+    try database.run(
+      """
+      UPDATE dispatches SET binding = ?, state = ?, changed = ?, detail = ?, body = ?
+      WHERE id = ? AND state = ?
+      """,
+      [
+        encoded, record.state.rawValue, String(time.timeIntervalSinceReferenceDate), detail, body,
+        record.id, previous.rawValue,
+      ])
+    try requireChange()
+    try event("dispatch." + change.kind, id: record.id, actor: actor)
   }
 
   func dispatch(id: String) throws -> AgentDispatchSnapshot? {
@@ -683,8 +718,10 @@ extension CoordinationStore {
 
   /// A gone record is live again in its new pane. The resume confirms after the call that asked
   /// for it returns to the router, so the caller passes its actor (`pane:`, `cli:`, or `app`).
+  /// With `newRuntime` the agent starts a new session, whose ID is not known yet.
   func resumeAgent(
-    id: String, lastPane: String, worktree: AgentRecord.Worktree, actor: String, at time: Date = Date()
+    id: String, lastPane: String, worktree: AgentRecord.Worktree, newRuntime: String? = nil, actor: String,
+    at time: Date = Date()
   ) throws {
     guard let worktreeText = String(data: try JSONEncoder().encode(worktree), encoding: .utf8) else {
       throw Failure.invalidRecord
@@ -700,6 +737,11 @@ extension CoordinationStore {
         """,
         [String(time.timeIntervalSinceReferenceDate), lastPane, worktreeText, id])
       try requireChange()
+      if let newRuntime {
+        try database.run(
+          "UPDATE agents SET body = json_set(json_remove(body, '$.session_id'), '$.runtime', ?) WHERE id = ?",
+          [newRuntime, id])
+      }
       // Only a recorded giver can carry authority to a new pane. Legacy tasks keep their original giver.
       transferred = try database.run(
         """
@@ -709,7 +751,7 @@ extension CoordinationStore {
         RETURNING id
         """, [giver, id]
       ).map { $0[0] }
-      try event("agent.resumed", id: id, actor: actor, at: time)
+      try event(newRuntime == nil ? "agent.resumed" : "agent.restarted", id: id, actor: actor, at: time)
     }
     didResumeGiver(transferred, giver)
   }

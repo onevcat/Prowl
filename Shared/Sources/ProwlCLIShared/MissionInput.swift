@@ -6,11 +6,16 @@ public enum MissionInput: Codable, Sendable, Equatable {
   case log(MissionLogInput)
   case start(MissionStartInput)
   case assign(MissionAssignInput)
+  case dismiss(MissionDismissInput)
   /// `mission report --kind result`.
   case report(MissionReportInput)
   /// `mission report` with each other kind.
   case message(MissionMessageInput)
   case reply(MissionReplyInput)
+  case close(id: String)
+  case reopen(id: String)
+  /// Brings back the sessions of a Mission and of those below it after a quit.
+  case resume(id: String)
   /// Prints the protocol card of the calling member again.
   case card
 }
@@ -120,21 +125,45 @@ public struct MissionStartInput: Codable, Sendable, Equatable {
 }
 
 public struct MissionAssignInput: Codable, Sendable, Equatable {
+  /// What happens to the session of the member. Without one, the task goes to its current session.
+  public enum Session: String, Codable, Sendable {
+    /// A member that is gone continues its native session.
+    case resume
+    /// A member gets a new session. For a seat, one more member starts.
+    case new
+  }
+
   /// A seat, or a member such as `dev-1`.
   public let target: String
   /// The Mission, when the caller is its parent. The lead gives none.
   public let mission: String?
-  public let prompt: String
+  /// Optional with a session, because the member keeps its open tasks.
+  public let prompt: String?
+  public let session: Session?
 
-  public init(target: String, mission: String? = nil, prompt: String) {
+  public init(target: String, mission: String? = nil, prompt: String? = nil, session: Session? = nil) {
     self.target = target
     self.mission = mission
     self.prompt = prompt
+    self.session = session
   }
 
   public var validationErrorMessage: String? {
     guard !target.isEmpty else { return "Name a seat or a member." }
+    guard let prompt else { return session == nil ? "Give the task with --prompt." : nil }
     return MissionText.problem(in: prompt, name: "task")
+  }
+}
+
+public struct MissionDismissInput: Codable, Sendable, Equatable {
+  /// A member such as `dev-1`, not a seat.
+  public let member: String
+  /// Cancels the tasks that the member holds, and ends the questions to it.
+  public let force: Bool
+
+  public init(member: String, force: Bool = false) {
+    self.member = member
+    self.force = force
   }
 }
 

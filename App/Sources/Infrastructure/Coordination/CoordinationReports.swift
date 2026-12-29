@@ -36,13 +36,15 @@ nonisolated enum MissionReportFailure: Error, Equatable {
         code: CLIErrorCode.missionContextRequired,
         message: "Run this command in the pane of the lead of a Mission that is not closed.")
     case .openWork(let items):
-      Self.openWork(items, advice: "Settle it first. With --force the report is sent, and it lists this work.")
+      .missionOpenWork(items, advice: "Settle it first. With --force the report is sent, and it lists this work.")
     case .unsettled(let items):
-      Self.openWork(items, advice: "The result cannot be accepted before this work is settled or cancelled.")
+      .missionOpenWork(items, advice: "The result cannot be accepted before this work is settled or cancelled.")
     }
   }
+}
 
-  private static func openWork(_ items: [MissionOpenWorkItem], advice: String) -> CommandError {
+extension CommandError {
+  nonisolated static func missionOpenWork(_ items: [MissionOpenWorkItem], advice: String) -> CommandError {
     var message = "The Mission has open work: \(items.map(\.text).joined(separator: "; ")). \(advice)"
     if items.contains(where: { $0.kind == .question }) {
       // Nobody else can end it, and these members can be gone.
@@ -174,19 +176,26 @@ extension CoordinationStore {
     return MissionNotice(kind: kind, missionName: mission.name, agentID: notice.item.senderAgentID)
   }
 
-  private func questionsForThePerson() throws -> [NeedsYouItem] {
+  /// Without the text of the questions. A file that cannot be read must not stop a command about a different Mission.
+  func needsYouWithoutText(in mission: String) throws -> [NeedsYouItem] {
+    try (questionsForThePerson(in: mission) + resultsForThePerson(in: mission)).sorted { $0.time < $1.time }
+  }
+
+  private func questionsForThePerson(in mission: String? = nil) throws -> [NeedsYouItem] {
     try database.run(
       """
       SELECT q.id, q.asker, e.time, i.header, i.body FROM questions q JOIN inbox_items i ON i.id = q.id
       JOIN events e ON e.record_id = i.id AND e.kind = 'inbox.queued'
-      WHERE q.receiver = ? AND q.state = 'open' ORDER BY q.rowid
-      """, [Self.personID]
+      WHERE q.receiver = ?1 AND q.state = 'open' AND (?2 = '' OR json_extract(i.header, '$.mission') = ?2)
+      ORDER BY q.rowid
+      """, [Self.personID, mission ?? ""]
     ).map { row in
       guard let time = Double(row[2]) else { throw Failure.invalidRecord }
       let item = try JSONDecoder().decode(InboxItem.self, from: Data(row[3].utf8))
       var question = NeedsYouItem(
         id: row[0], kind: .question(item.questionKind ?? .judgment), time: Date(timeIntervalSinceReferenceDate: time),
-        missionID: item.missionID, agentID: row[1], task: item.task, text: try readBody(row[4]))
+        missionID: item.missionID, agentID: row[1], task: item.task,
+        text: mission == nil ? try readBody(row[4]) : "")
       if item.questionKind == .returnLimit, let id = item.task?.id,
         case .completed(_, let outcome, _, _, _) = try dispatch(id: id)?.record
       {
@@ -196,13 +205,14 @@ extension CoordinationStore {
     }
   }
 
-  private func resultsForThePerson() throws -> [NeedsYouItem] {
+  private func resultsForThePerson(in mission: String? = nil) throws -> [NeedsYouItem] {
     try dispatches(
       where: """
         state = 'completed' AND json_extract(binding, '$.task.isBrief') = 1
           AND json_extract(binding, '$.task.giver') = 'person' AND json_extract(binding, '$.task.decision') IS NULL
           AND EXISTS (SELECT 1 FROM missions WHERE id = json_extract(binding, '$.task.mission') AND state != 'closed')
-        """, []
+          AND (?1 = '' OR json_extract(binding, '$.task.mission') = ?1)
+        """, [mission ?? ""]
     ).compactMap { item in
       guard case .completed(let id, let outcome, let summary, _, let time) = item.record, let task = item.binding?.task
       else { return nil }
@@ -251,7 +261,10 @@ extension CoordinationStore {
     guard let id = try database.run("SELECT task_id FROM questions WHERE id = ?", [questionID]).first?.first,
       let item = try dispatch(id: id), let task = item.binding?.task, let number = task.number
     else { return "" }
-    let version = "\(id) --assignment \(task.assignment) --submission \(number)"
+    let attempt = try latestGate(id, submission: number)?.attempt
+    let version =
+      "\(id) --assignment \(task.assignment) --submission \(number)"
+      + (attempt.map { " --attempt \($0)" } ?? "")
     var lines = ["Read the task: prowl task read \(id) --json"]
     if case .completed(_, .succeeded, _, _, _) = item.record {
       lines.append("If the last result is correct: prowl task accept \(version)")
@@ -296,16 +309,6 @@ extension CoordinationStore {
     }
     // A coordinator is the root of a tree. Its other questions follow the tasks, as they do with no Mission.
     return isReport ? (Self.personID, nil) : nil
-  }
-
-  /// Runs in the transaction that closes the Mission.
-  func withdrawQuestions(ofMission missionID: String, actor: String) throws -> [TaskNotice] {
-    let rows = try database.run(
-      """
-      SELECT q.id FROM questions q JOIN mission_members m ON m.agent_id = q.asker
-      WHERE m.mission_id = ? AND q.state = 'open' ORDER BY q.rowid
-      """, [missionID])
-    return try rows.flatMap { try withdrawChain(from: question(id: $0[0]), actor: actor, caller: nil) }
   }
 
   private func reportingLead(at pane: UUID) throws -> (agentID: String, mission: MissionRecord) {

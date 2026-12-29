@@ -34,6 +34,8 @@ struct TerminalClient {
   /// The open pane of an agent record (by ID), or its last pane when the agent ended and the pane is still open.
   var agentPane: @MainActor @Sendable (String) -> AgentPane? = { _ in nil }
 
+  var setMissionPause: @MainActor @Sendable (MissionPauseCommand) -> Bool = { _ in false }
+
   enum Command: Equatable {
     case createTab(Worktree, runSetupScriptIfNew: Bool)
     case createTabWithInput(
@@ -107,6 +109,7 @@ struct TerminalClient {
     /// What only the person can settle. `new` has the items that the person did not get yet (docs-ai 103.032).
     case needsYouChanged([NeedsYouItem], new: [NeedsYouItem])
     case missionNotice(MissionNotice)
+    case missionPauseCommandsChanged([MissionPauseCommand])
     /// A pane's `ssh` waits for the user's answer before Prowl connects (docs-ai 082).
     case remoteAgentConsentNeeded(worktreeID: Worktree.ID, surfaceID: UUID, destination: String)
     /// A remote folder's tab did not start, so it closed (docs-ai 084 C3b).

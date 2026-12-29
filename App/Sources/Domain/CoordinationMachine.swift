@@ -142,6 +142,7 @@ nonisolated enum TaskReviewFailure: Error, Equatable {
   /// The brief of a Mission belongs to its lead.
   case brief
   case alreadyDecided(TaskDecision)
+  case gateOpen, noGate
   case failedAnswer
   /// The question about the return limit is with the person. An agent could type a command.
   case onlyInApp
@@ -162,13 +163,15 @@ nonisolated struct TaskChange {
 
   static func submissionBody(
     id: String, submission: Int, returns: Int, answer: AgentDispatchBinding.Submission, summary: String,
-    isMission: Bool = false
+    isMission: Bool = false, attempt: Int? = nil
   ) -> String {
     let assignment = answer.assignment
     let outcome = answer.outcome
     let facts = answer.facts
     let result = outcome == .succeeded ? "success" : "failure"
-    let version = "\(id) --assignment \(assignment) --submission \(submission)"
+    let version =
+      "\(id) --assignment \(assignment) --submission \(submission)"
+      + (attempt.map { " --attempt \($0)" } ?? "")
     var lines = [
       "Worker reports \(result) on task \(id). It awaits your decision.",
       "Read the task and verify the answer against the request:",
@@ -286,31 +289,38 @@ extension CoordinationMachine {
       }
       throw TaskReviewFailure.alreadyDecided(decision)
     }
-    var next = record
-    let kind: String
-    var body: (name: String, text: String)?
     switch input.action {
     case .accept:
       guard case .completed(_, let outcome, _, _, _) = record else { throw TaskReviewFailure.invalid }
       guard outcome == .succeeded else { throw TaskReviewFailure.failedAnswer }
       task.decision = .accepted
-      kind = "accepted"
+      binding.task = task
+      return TaskChange(snapshot: .init(record: record, binding: binding), kind: "accepted", body: nil)
     case .return, .move:
       try checkReturnLimit(of: task, caller: caller, isAsked: isAsked)
       return try reassign(input, binding: binding, task: task, now: now, moveTarget: moveTarget)
     case .cancel:
-      guard record.state != .abandoned else { throw TaskReviewFailure.invalid }
-      task.decision = .cancelled
-      if record.state != .completed {
-        let reason = "Task cancelled by its giver."
-        next = .abandoned(id: record.id, createdAt: record.createdAt, abandonedAt: now, reason: reason)
-        body = (UUID().uuidString, reason)
+      guard let change = cancelled(reason: (UUID().uuidString, "Task cancelled by its giver."), at: now) else {
+        throw TaskReviewFailure.invalid
       }
-      kind = "cancelled"
+      return change
     default: throw TaskReviewFailure.invalid
     }
-    binding.task = task
-    return TaskChange(snapshot: .init(record: next, binding: binding), kind: kind, body: body)
+  }
+
+  /// The cancel of a task with no decision. A result stays the record of the task. Nil for a task that ended.
+  func cancelled(reason: (name: String, text: String), at now: Date) -> TaskChange? {
+    let record = snapshot.record
+    guard var binding = snapshot.binding, binding.task != nil, binding.task?.decision == nil,
+      record.state != .abandoned
+    else { return nil }
+    binding.task?.decision = .cancelled
+    guard record.state != .completed else {
+      return TaskChange(snapshot: .init(record: record, binding: binding), kind: "cancelled", body: nil)
+    }
+    let next = AgentDispatchRecord.abandoned(
+      id: record.id, createdAt: record.createdAt, abandonedAt: now, reason: reason.text)
+    return TaskChange(snapshot: .init(record: next, binding: binding), kind: "cancelled", body: reason)
   }
 
   private func checkReturnLimit(

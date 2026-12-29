@@ -280,6 +280,9 @@ struct ProwlApp: App {
       agentDispatchStore: dispatchStore
     )
     terminalManager.startAgentHookRuntimeMaintenance()
+    #if DEBUG
+      MissionPausePlayback.start(in: terminalManager.missions)
+    #endif
     _terminalManager = State(initialValue: terminalManager)
     let mirrors = Self.makeRemoteMirrorStore(manager: terminalManager, runtime: runtime)
     _remoteMirror = State(initialValue: mirrors)
@@ -310,14 +313,11 @@ struct ProwlApp: App {
       AppFeature()
         .logActions()
     } withDependencies: { values in
+      values[MissionWorktreeGuard.self] = Self.makeMissionGuard(terminalManager, storeBox: storeBox)
       values.terminalClient = Self.makeTerminalClient(terminalManager: terminalManager)
       values.worktreeInfoWatcher = WorktreeInfoWatcherClient(
-        send: { command in
-          worktreeInfoWatcher.handleCommand(command)
-        },
-        events: {
-          worktreeInfoWatcher.eventStream()
-        }
+        send: { worktreeInfoWatcher.handleCommand($0) },
+        events: { worktreeInfoWatcher.eventStream() }
       )
       values[BranchNameSuggestionClient.self] = Self.makeBranchNameSuggestionClient(
         terminalManager: terminalManager
@@ -362,6 +362,50 @@ struct ProwlApp: App {
     #if DEBUG
       DebugWindowManager.shared.configure(store: appStore)
     #endif
+  }
+
+  @MainActor
+  private static func makeMissionGuard(
+    _ terminalManager: WorktreeTerminalManager, storeBox: ProwlAppStoreBox
+  ) -> MissionWorktreeGuard {
+    let store = terminalManager.agentDispatchStore.coordination
+    store?.worktreeRefusal = { saved in
+      guard let appStore = storeBox.store else { return .worktreeMissing }
+      return appStore.state.repositories.missionWorktreeRefusal(saved)
+    }
+    let closer = makeMissionCloser(terminalManager) { storeBox.store }
+    #if DEBUG
+      GateClosePlayback.start(in: terminalManager.missions) { closer }
+    #endif
+    return MissionWorktreeGuard(closer: closer, missionsEnabled: FeatureFlags.liveValue.missions)
+  }
+
+  @MainActor
+  static func makeMissionCloser(
+    _ terminalManager: WorktreeTerminalManager, appStore: @escaping @MainActor () -> StoreOf<AppFeature>?
+  ) -> MissionCloser {
+    MissionCloser(
+      tasks: terminalManager.agentDispatchStore,
+      panes: {
+        terminalManager.allWorktreeStates.flatMap { state in
+          let protected = state.archiveCloseCheck().protectedPanes.map(cliProtectedPane)
+          return state.surfaces.values.map { surface in
+            MissionCloser.Pane(
+              id: surface.id, title: state.paneTitle(surfaceID: surface.id, fallbackTabTitle: ""),
+              maker: surface.maker,
+              reasons: protected.first { $0.id == surface.id.uuidString }?.reasons ?? [])
+          }
+        }
+          // Undo can keep a shell alive after the pane has left the layout.
+          + terminalManager.closeUndoStack.retainedSurfaces.map { .init(id: $0.id, isOpen: false, maker: $0.maker) }
+      },
+      runs: { appStore().map { Array($0.state.workflowRuns.sessions.values) } ?? [] },
+      cancelRun: { appStore()?.send(.workflowRuns(.userAction(runID: $0, .cancel))) },
+      closePane: { pane in
+        let owner = terminalManager.allWorktreeStates.first { $0.surfaceView(for: pane) != nil }
+        owner?.closeSurface(id: pane, confirmation: .skip, retainForUndo: false)
+        terminalManager.closeUndoStack.discardSurface(id: pane)
+      })
   }
 
   /// Reads live store state so outgoing-changes resolvers pick up pull
@@ -509,6 +553,15 @@ struct ProwlApp: App {
       },
       agentPane: { agentID in
         terminalManager.pane(ofAgent: agentID)
+      },
+      setMissionPause: { command in
+        guard let store = terminalManager.missions else { return false }
+        do {
+          try store.setPaused(command.paused, missionID: command.missionID)
+          return true
+        } catch {
+          return false
+        }
       }
     )
   }
@@ -764,7 +817,7 @@ struct ProwlApp: App {
   private static func makeMissionTeam(
     store: CoordinationStore, appStore: StoreOf<AppFeature>, terminalManager: WorktreeTerminalManager,
     tasks: TaskCommandHandler, dispatch: AgentDispatchCommandHandler, worktrees: WorktreeCommandHandler,
-    missionGuard: MissionCommandGuard
+    missionGuard: MissionCommandGuard, resume: AgentResumeCommandHandler
   ) -> MissionTeamCommands {
     let launcher = MissionLauncher(
       store: store, tasks: terminalManager.agentDispatchStore, queue: terminalManager.heldMessages,
@@ -780,7 +833,8 @@ struct ProwlApp: App {
             .rollbackProfileLaunch(.tab, tabID: target.tabID, paneID: target.paneID)
         },
         bindTask: { try terminalManager.bindAgentDispatch(dispatchID: $0, target: $1) },
-        agentID: { terminalManager.agentRecords.agentID(surfaceID: $0) }))
+        agentID: { terminalManager.agentRecords.agentID(surfaceID: $0) },
+        continueTasks: { terminalManager.continueDispatches(agentID: $0, target: $1) }))
     return MissionTeamCommands(
       store: store, tasks: terminalManager.agentDispatchStore, launcher: launcher,
       environment: .init(
@@ -814,7 +868,16 @@ struct ProwlApp: App {
             folder: URL(filePath: worktree.path), repositoryRoot: URL(filePath: worktree.root))
         },
         assign: { await dispatch.assign($0, issue: $1) },
-        report: { try await tasks.report($0, pane: $1, isForced: $2) }))
+        report: { try await tasks.report($0, pane: $1, isForced: $2) },
+        closer: makeMissionCloser(terminalManager) { [weak appStore] in appStore }),
+      sessions: .init(
+        resume: { await resume.resume($0, member: $1, context: $2) },
+        agentID: { terminalManager.agentRecords.agentID(surfaceID: $0) },
+        resumeAgent: { await resume.resume($0, member: nil, context: $1) },
+        canResume: { try terminalManager.agentRecords.checkResume($0) },
+        isResuming: { terminalManager.agentRecords.isResuming($0) },
+        isSettling: { terminalManager.agentDispatchStore.isSettlingLoss(agentID: $0) },
+        closePane: { terminalManager.closeReplacedPane($0) }))
   }
 
   /// `prowl agents resume` (docs-ai 103 A6a): the Profile launch path of `create tab --profile`,
@@ -864,10 +927,7 @@ struct ProwlApp: App {
       settleDispatches: { terminalManager.agentDispatchStore.agentEnded(agentID: $0) },
       dispatchesSettle: { terminalManager.agentDispatchStore.isSettlingLoss(agentID: $0) },
       agentProcessRuns: { terminalManager.agentRecords.agentProcessRuns(agentID: $0) },
-      isMissionMember: { id in
-        guard let coordination, let member = try coordination.missionMember(agentID: id) else { return false }
-        return try coordination.mission(id: member.missionID).map { $0.state != .closed } ?? false
-      },
+      missionMember: { try coordination?.openMissionMember(agentID: $0) },
       layoutReady: { appStore.state.isLaunchLayoutReady }
     )
   }
@@ -1268,6 +1328,7 @@ struct ProwlApp: App {
         }
         return await factReader.read(url)
       },
+      missionsEnabled: FeatureFlags.liveValue.missions,
       isPerson: { (try? missionGuard.caller($0)) == .person })
     terminalManager.heldMessages.reminder = { [weak terminalManager] target in
       guard let pane = UUID(uuidString: target),
@@ -1306,7 +1367,13 @@ struct ProwlApp: App {
         else {
           return .notInserted
         }
-        return await state.deliverAgentInput(text, surfaceID: surfaceID, policy: policy, origin: origin)
+        // A prepared pointer can include silent notices from several Missions. If the holds
+        // changed while clearing, let the queue rebuild the whole line before it goes in.
+        let store = terminalManager.heldMessages.store
+        let pauses = store?.pauses
+        return await state.deliverAgentInput(
+          text, surfaceID: surfaceID, policy: policy, origin: origin,
+          canInsertAfterClearing: { store?.pauses == pauses })
       },
       cancelDispatch: { dispatchID in
         terminalManager.cancelAgentDispatchIssuance(dispatchID: dispatchID)
@@ -1493,7 +1560,7 @@ struct ProwlApp: App {
     let missionTeam = coordination.map { coordination in
       makeMissionTeam(
         store: coordination, appStore: appStore, terminalManager: terminalManager, tasks: taskHandler,
-        dispatch: dispatchHandler, worktrees: worktreeHandler, missionGuard: missionGuard)
+        dispatch: dispatchHandler, worktrees: worktreeHandler, missionGuard: missionGuard, resume: agentResumeHandler)
     }
     let router = CLICommandRouter(
       resolveDispatchCaller: resolveAgentSignalCaller,
@@ -1812,7 +1879,13 @@ struct ProwlApp: App {
       }
     )
     environment.archiveReadiness = { worktreeID, repositoryID in
-      appStore.state.repositories.worktreeArchiveReadiness(worktreeID: worktreeID, repositoryID: repositoryID)
+      let result = appStore.state.repositories.worktreeArchiveReadiness(
+        worktreeID: worktreeID, repositoryID: repositoryID)
+      let guardClient = MissionWorktreeGuard(
+        closer: MissionCloser(tasks: terminalManager.agentDispatchStore),
+        missionsEnabled: FeatureFlags.liveValue.missions)
+      if result == .ready, let failure = guardClient.archiveFailure(for: worktreeID) { return .refused(failure) }
+      return result
     }
     environment.archiveTerminalWork = { worktreeID in
       let check = terminalManager.stateIfExists(for: worktreeID)?.archiveCloseCheck() ?? TerminalArchiveCloseCheck()
@@ -2088,20 +2161,20 @@ struct ProwlApp: App {
     case .failure(let error):
       return .failure(.creation(error, profile: request.profile))
     case .success(let preparation):
-      return .success(
-        CLIProfileLaunchRequest(
-          resource: request.resource,
-          target: request.target,
-          profile: request.profile,
-          prompt: request.prompt,
-          path: request.path,
-          direction: request.direction,
-          background: request.background,
-          dispatchID: nil,
-          preparedLaunch: preparation,
-          resume: request.resume
-        )
+      var prepared = CLIProfileLaunchRequest(
+        resource: request.resource,
+        target: request.target,
+        profile: request.profile,
+        prompt: request.prompt,
+        path: request.path,
+        direction: request.direction,
+        background: request.background,
+        dispatchID: nil,
+        preparedLaunch: preparation,
+        resume: request.resume
       )
+      prepared.restartedAgentID = request.restartedAgentID
+      return .success(prepared)
     }
   }
 
@@ -2156,7 +2229,9 @@ struct ProwlApp: App {
       }
     }
     let launched: LaunchedSurface
-    switch terminalManager.launchPreparedAgentProfile(preparation, in: worktree, resuming: request.resume?.agentID) {
+    let result = terminalManager.launchPreparedAgentProfile(
+      preparation, in: worktree, resuming: request.resume?.agentID, restarting: request.restartedAgentID)
+    switch result {
     case .success(let surface):
       launched = surface
     case .failure(let error):

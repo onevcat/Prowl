@@ -23,10 +23,12 @@ import uuid
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from acceptance import shards
+from acceptance import merged_worktree, shards
 from prowl_instance import ProwlInstance
 
 FIXTURES = HERE.parents[1] / "App/Tests/Fixtures/Coordination"
+# A focused pane acknowledges its result at once, but only while the app is in front.
+FOCUSED_REST = ("idle", "done")
 
 
 def require(condition, detail):
@@ -384,6 +386,10 @@ class Instance(ProwlInstance):
                                 text=True, env=self.env, cwd=self.root)
 
 def load_scenario(name):
+    if name == "gate-run":
+        return {"trace": "gate", "roles": ["person"], "steps": [["workflow"], ["pause"]], "receipts": {}, "events": [],
+                "scripts": {"lead": {}, "dev-1": {"[Prowl] Task": [["state", "working"]],
+                                                  "[Prowl] Prepare the brief.": [["state", "working"]]}}}
     scenario = json.loads((FIXTURES / f"{name}.json").read_text())
     validate(scenario)
     return scenario
@@ -399,12 +405,26 @@ def stops(scenario):
     return result | {name: name for name in scenario.get("deliveryStops", [])}
 
 
+def merged_stops(scenario):
+    """The names of the same stop. `MissionReplay` stops at the end of a step, so the last event of the step stands
+    for the others."""
+    # In these scenarios the event also selects a merge before or after the restart.
+    if scenario.get("trace") != "mission" or "mergeAfterRestart" in scenario:
+        return {}
+    names, merged = iter(stops(scenario)), {}
+    for events in mission_effects(scenario["steps"]):
+        *others, last = [next(names) for _ in events] or [None]
+        merged |= dict.fromkeys(others, last)
+    return merged
+
+
 def variants(scenario, every=False):
     """The daily pack also restarts at each distinct recovery point."""
     points = stops(scenario)
     selected = scenario.get("restarts", {})
     if every:
-        selected = (name for name in points if name not in scenario.get("coveredBy", {}))
+        covered = scenario.get("coveredBy", {}) | merged_stops(scenario)
+        selected = (name for name in points if name not in covered)
     return {None: None} | {name: points[name] for name in selected}
 
 
@@ -902,6 +922,10 @@ steps:
         require(actions == [["state", self.states[role]]], actions)
         self.state(role, self.states[role])
 
+    def has_focus(self, role):
+        """The agent that started last. The others work behind it."""
+        return role == self.case["roles"][-1]
+
     def state(self, role, value):
         self.states[role] = value
         app, pane = self.app, self.panes[role]
@@ -909,8 +933,7 @@ steps:
             app.state(pane, "blocked", "blocked.permission", "needs-input")
             require("Allow access?" in app.screen(pane), "Missing permission prompt")
         elif value == "done" and role in (self.senders[key] for key in self.notified):
-            # The focused coordinator acknowledges done immediately. Check the hook for this turn.
-            app.state(pane, "idle", "done", "turn-ended")
+            app.state(pane, FOCUSED_REST, "done", "turn-ended")
         elif value in ("done", "background", "error"):
             app.state(pane, "done", "error" if value == "error" else "done", "turn-ended")
             if value == "background":
@@ -921,7 +944,7 @@ steps:
             elif role in self.jobs:
                 require(not alive(self.jobs.pop(role)), "The job did not stop")
         else:
-            app.state(pane, value, value)
+            app.state(pane, FOCUSED_REST if value == "idle" and self.has_focus(role) else value, value)
 
     def task_arrives(self, alias):
         role = self.owners[alias]
@@ -1388,7 +1411,7 @@ class QuestionReplay(InboxCommands):
             before = self.inspect()
             self.write_script(role, "finish", [["state", "done"]])
             self.app.send(self.panes[role], "finish")
-            self.app.state(self.panes[role], "idle", "done", "turn-ended")
+            self.app.state(self.panes[role], FOCUSED_REST, "done", "turn-ended")
             require(self.inspect() == before, "A turn counted for a reminder that it did not see")
         # A background shell keeps the pane working, but the turn of the agent ended.
         self.write_script(role, "finish", [["state", "shell" if op == "remind" else "done"]])
@@ -1666,8 +1689,7 @@ class NudgeReplay(QuestionReplay):
             self.app.state(pane, "working", "working", "turn-ended")
             require(alive(int((self.app.logs / pane / "job").read_text())), "The job must outlive the turn")
         else:
-            # The focused pane acknowledges its result at once.
-            shown = "idle" if role == self.case["roles"][-1] else "done"
+            shown = FOCUSED_REST if self.has_focus(role) else "done"
             self.app.state(pane, shown, state, "turn-ended")
             self.states[role] = state
 
@@ -1762,7 +1784,9 @@ exec cat
 
 def mission_effects(steps):
     """The events of each step, in the order of the log. `validate_mission` compares them with the scenario."""
-    briefs, tasks, completed, questions = set(), {}, False, set()
+    briefs, tasks, holders, completed, members, questions = set(), {}, {}, False, [], set()
+    paused, queued = False, None
+    closed = False
     for op, *args in steps:
         events = []
         if op == "start":
@@ -1771,22 +1795,77 @@ def mission_effects(steps):
             events.append(["mission.registered", "mission"])
             if brief:
                 briefs.add(brief)
-                tasks[brief] = "pending"
+                tasks[brief], holders[brief] = "pending", "lead"
                 events.append(["bound", brief])
             events += [["member.started", "lead"], ["mission.started", "mission"]]
             if brief:
                 events += [["task.delivered", brief], ["task.read", brief]]
-        elif op == "assign":
+        elif op == "pause":
+            require(not paused and not args, args)
+            paused = True
+            events.append(["mission.paused", "mission"])
+        elif op == "queue-task":
+            alias, target = args
+            require(paused and queued is None and alias not in tasks and target in members, args)
+            queued, tasks[alias], holders[alias] = alias, "pending", target
+            events.append(["bound", alias])
+        elif op == "continue":
+            alias, finished = args
+            require(paused and queued == alias and tasks.get(finished) == "completed", args)
+            paused, queued = False, None
+            events += [["mission.continued", "mission"], ["task.delivered", alias], ["task.read", alias]]
+        elif op == "paused-child":
+            require(not paused and args == ["lead"], args)
+        elif op in ("assign", "add"):
             alias, target = args
             require(alias not in tasks, args)
             tasks[alias] = "pending"
-            # The scenarios name a seat only for its first task.
-            started = [] if target[-1].isdigit() else [["member.started", f"{target}-1"]]
+            # `assign` names a seat only when it has no member.
+            started = []
+            if not target[-1].isdigit():
+                target = f"{target}-{len(members) + 1}"
+                members.append(target)
+                started = [["member.started", target]]
+            holders[alias] = target
             # New work makes a result void that has no decision.
             void = [brief for brief in briefs if tasks[brief] == "completed"]
             tasks.update(dict.fromkeys(void, "pending"))
             events += [["bound", alias], *started, ["task.delivered", alias],
                        *(["voided", brief] for brief in void), ["task.read", alias]]
+        elif op == "close":
+            member, = args
+            lost = [alias for alias, holder in holders.items() if holder == member and tasks[alias] == "pending"]
+            tasks.update(dict.fromkeys(lost, "interrupted"))
+            events += [["member.gone", member], *(["interrupted", alias] for alias in lost)]
+        elif op == "resume":
+            member, = args
+            back = [alias for alias, holder in holders.items() if holder == member and tasks[alias] == "interrupted"]
+            require(len(back) <= 1, "The stub reads only the first task of a line")
+            require(back or any(holder == member and tasks[alias] == "completed" for alias, holder in holders.items()),
+                    "Without a task or a submission a resume needs a prompt")
+            tasks.update(dict.fromkeys(back, "pending"))
+            events += [["member.started", member],
+                       *([kind, alias] for alias in back for kind in ("resumed", "task.delivered", "task.read"))]
+        elif op == "renew":
+            alias, member = args
+            require(alias not in tasks and all(tasks[key] in ("completed", "accepted")
+                                               for key, holder in holders.items() if holder == member), args)
+            require(all(tasks[brief] != "completed" for brief in briefs), "A new task makes this result void")
+            tasks[alias], holders[alias] = "pending", member
+            events += [["member.gone", member], ["bound", alias], ["member.started", member],
+                       ["task.delivered", alias], ["task.read", alias]]
+        elif op in ("dismiss", "force-dismiss"):
+            member, = args
+            held = [alias for alias, holder in holders.items() if holder == member and tasks[alias] == "pending"]
+            require(bool(held) == (op == "force-dismiss"), args)
+            tasks.update(dict.fromkeys(held, "cancelled"))
+            events += [*(["cancelled", alias] for alias in held), ["member.dismissed", member]]
+        elif op == "move":
+            alias, seat = args
+            require(tasks[alias] == "completed", args)
+            tasks[alias], holders[alias] = "pending", members[-1]
+            require(members[-1].startswith(seat + "-"), args)
+            events += [["moved", alias], ["task.delivered", alias], ["task.read", alias]]
         elif op in ("done", "report", "force"):
             alias, *work = args
             require(bool(work) == (op == "force"), args)
@@ -1822,18 +1901,52 @@ def mission_effects(steps):
         elif op == "limit":
             require(tasks[args[0]] == "completed", args)
             questions.add(args[1])
+        elif op == "close-mission":
+            require(completed and args, args)
+            closed = True
+            events.append(["mission.closed", "mission"])
+        elif op == "reopen":
+            _, lead, *others = args
+            require(closed and lead == "lead", args)
+            completed = closed = False
+            events += [["mission.reopened", "mission"], ["member.started", lead], ["mission.started", "mission"],
+                       *(["member.started", name] for name in others)]
+        elif op == "quit":
+            require(set(args) <= set(members) and not completed, args)
+            lost = [alias for alias in tasks if tasks[alias] == "pending"]
+            tasks.update(dict.fromkeys(lost, "interrupted"))
+            events += [*(["interrupted", alias] for alias in lost),
+                       *(["member.gone", name] for name in ["lead", *members]), ["mission.interrupted", "mission"]]
+        elif op == "resume-tree":
+            back = [alias for alias in tasks if tasks[alias] == "interrupted"]
+            require(back, "Nothing was interrupted")
+            tasks.update(dict.fromkeys(back, "pending"))
+            events += [["member.started", "lead"], ["mission.started", "mission"],
+                       *(["member.started", name] for name in members)]
+            events += [[kind, alias] for kind in ("resumed", "task.delivered", "task.read") for alias in back]
+        elif op == "brief":
+            alias, = args
+            require(alias not in tasks and not completed, args)
+            briefs.add(alias)
+            tasks[alias], holders[alias] = "pending", "lead"
+            events += [["bound", alias], ["task.delivered", alias], ["task.read", alias]]
         elif op in ("refuse-accept", "stale", "abandon"):
             require(tasks[args[0]] == ("completed" if op == "refuse-accept" else "pending"), (op, args))
         else:
-            require(op in BOUNDARY_STEPS or op in ("end", "message", "read", "refused") and args
-                    or op == "type" and args == ["lead"], (op, args))
+            require(op in BOUNDARY_STEPS or op == "archive"
+                    or op in ("end", "message", "read", "refused", "refuse-close", "tell", "stays") and args
+                    or op == "type" and args == ["lead"] or op == "stranger" and not args, (op, args))
         yield events
 
 
 def validate_mission(case):
     require(1 <= len(case["roles"]) <= 2 and not case["receipts"], case)
+    if "mergeAfterRestart" in case:
+        require(set(case["mergeAfterRestart"]) <= variants(case, every=True).keys(), case)
     events = [event for step in mission_effects(case["steps"]) for event in step]
     require(events == case["events"], events)
+    # Nothing changes in a closed Mission, so it has no summary.
+    require(("summary" in case) == (events[-1] != ["mission.closed", "mission"]), "A summary is for an open Mission")
 
 
 class MissionReplay(InboxCommands):
@@ -1844,6 +1957,8 @@ class MissionReplay(InboxCommands):
     def setup(self):
         app = self.app
         app.env["PROWL_MISSIONS"] = "1"
+        if ["pause"] in self.case["steps"]:
+            app.env["PROWL_ACCEPTANCE_PAUSE"] = "1"
         require(not app.start(), "The test instance must start empty")
         self.repo = app.root / "repo"
         subprocess.run(["git", "init", "-q", "-b", "main", self.repo], check=True, env=app.env)
@@ -1851,7 +1966,10 @@ class MissionReplay(InboxCommands):
                         "commit", "-qm", "Seed", "--allow-empty"], check=True, env=app.env)
         if any(step[0] == "workflow" for step in self.case["steps"]):
             self.add_workflow()
-        self.worktree = app.run("open", str(self.repo))["target"]["worktree"]["id"]
+        if self.case.get("merge"):
+            self.worktree = merged_worktree.open_team(app, self.repo)
+        else:
+            self.worktree = app.run("open", str(self.repo))["target"]["worktree"]["id"]
         app.run("profiles", "add", "--runtime", "prowl-stub", "--name", "Acceptance")
         self.parent, *outsiders = self.case["roles"]
         app.person_shell = app.run("create", "tab", "--worktree", self.worktree)["target"]["pane"]["id"]
@@ -1866,11 +1984,19 @@ class MissionReplay(InboxCommands):
         self.for_person = None
         # The assignment and the submissions of each task.
         self.tasks = {}
+        # The messages that a member did not read.
+        self.unread = {}
+        # The members whose sessions cannot continue after the quit.
+        self.new_sessions = ()
 
     def add_workflow(self):
         app, folder = self.app, self.repo / ".prowl/workflows/pair.pwlworkflow"
         folder.mkdir(parents=True)
-        (folder / "workflow.yaml").write_text(PAIR_WORKFLOW)
+        definition = PAIR_WORKFLOW
+        if self.case["trace"] == "gate":
+            definition = definition.replace("    placement: tab", "    agents: [claude]\n    placement: tab")
+            definition = definition.replace("delivery: review", "delivery: summary")
+        (folder / "workflow.yaml").write_text(definition)
         (app.root / "brief.md").write_text("Brief verified.")
         (app.root / "claude").write_text(REVIEWER.format(
             cli=shlex.quote(str(app.cli)), brief=shlex.quote(str(app.root / "brief.md"))))
@@ -1923,18 +2049,21 @@ class MissionReplay(InboxCommands):
         require(len(self.app.run("list")["items"]) == panes, "A refused command opened a pane")
         require(not received or received.read_bytes() == before, "A refused command reached its target")
 
-    def allow(self, who, action, target):
+    def allow(self, who, action, target, read=True):
         text, args = self.attempt(who, action, target)
         self.after_local_edit(target)
         self.write_script(target, text, [["state", "working"]])
         received = self.app.logs / self.panes[target] / "input"
         start = len(received.read_bytes()) if received.exists() else 0
-        self.ask(who, text, *args)
+        result = self.ask(who, text, *args)
         if action == "send":
             self.last_send[target] = time.monotonic()
         line = text if action == "send" else "[Prowl] Run prowl inbox read "
         wait_for(f"{action} did not reach {target}", lambda: line.encode() in received.read_bytes()[start:])
         self.state(target, "working")
+        if read and action == "message":
+            self.line(target, "message")  # An unread message is open work.
+        return result
 
     def run_workflow(self, member, outcome):
         app = self.app
@@ -1961,16 +2090,17 @@ class MissionReplay(InboxCommands):
             db.executemany("INSERT INTO mission_panes VALUES (?, ?, '', ?, 'live', '')",
                            [(f"fill-{n}", self.mission, f"fill-{n}") for n in range(live, MISSION_LIVE_LIMIT)])
 
-    def start_other(self, role):
+    def start_other(self, role, *place):
         """A second team. Its lead is `other`, and its events are not in the log of the first team."""
         result = self.ask(role, "Do other work", "mission", "start", "--adhoc", "--seat", "lead=Acceptance",
-                          "--brief", "-")
+                          *place, "--brief", "-")
         mission, = self.app.run("mission", "status", result["mission"]["id"])["missions"]
         lead, = mission["members"]
         self.panes["other"], self.agent_ids["other"] = lead["pane_id"], lead["agent_id"]
         self.write_script("other")
         self.app.signal_before_input[lead["pane_id"]] = ""
         self.state("other", "working")
+        return mission["id"], result["brief"]
 
     def status(self):
         mission, = self.app.run("mission", "status", self.mission)["missions"]
@@ -1981,6 +2111,47 @@ class MissionReplay(InboxCommands):
         return [[event["kind"].removeprefix("dispatch."),
                  names.get(event["task"], event["task"]) if "task" in event else event.get("member", "mission")]
                 for event in self.app.run("mission", "log", self.mission)["events"]]
+
+    def member_gone(self, name):
+        """The agent that gives work to the member gets one line."""
+        giver = self.parent if name == "lead" else "lead"
+        def delivered():
+            return [item for owner, item in self.inspect()[1] if owner == self.agent_ids[giver]
+                    and item["kind"] == "member_gone" and item["state"] == "delivered"]
+        item, = wait_for(f"{giver} got no notice of {name}", delivered)
+        self.state(giver, "working")
+        body = self.ask(giver, "", "inbox", "read", item["id"])["body"]
+        flags = f" --mission {self.mission}" if name == "lead" else ""
+        require(f"prowl mission assign {name}{flags} --resume" in body, body)
+
+    def reopen(self, name, text, *flags):
+        """A gone member continues, or a live one gets a new session. The agent stays the same."""
+        giver = self.parent if name == "lead" else "lead"
+        mission = ["--mission", self.mission] if name == "lead" else []
+        before, agent = self.panes.pop(name, None), self.agent_ids[name]
+        result = self.ask(giver, text, "mission", "assign", name, *mission, *flags)
+        require(not result["started"] and result["target"]["pane"]["id"] != before, result)
+        member, = [m for m in self.status()["members"] if m["name"] == name]
+        require(member["state"] == "live" and member["agent_id"] == agent, member)
+        require(member["pane_id"] == result["target"]["pane"]["id"], (member, result))
+        require(before not in [item["pane"]["id"] for item in self.app.run("list")["items"]], "The last pane is open")
+        return result, member["pane_id"]
+
+    def dismiss(self, name, force):
+        """A submission does not keep the member, but nobody can return it then."""
+        pane, agent = self.panes[name], self.agent_ids[name]
+        result = self.ask("lead", "", "mission", "dismiss", name, *(["--force"] if force else []))
+        held = [task["id"] for task in self.status()["tasks"] if task.get("decision") == "cancelled"]
+        require(result["member"] == name and result["cancelled"] == (held if force else []), result)
+        del self.panes[name]
+        member, = [m for m in self.status()["members"] if m["name"] == name]
+        require(member["state"] == "dismissed" and member["agent_id"] == agent and "pane_id" not in member, member)
+        require(pane not in [item["pane"]["id"] for item in self.app.run("list")["items"]], "The pane is open")
+        for alias, holder in self.owners.items():
+            if holder == name and not force and self.expected.count(["accepted", alias]) == 0:
+                number, submission = map(str, self.tasks[alias])
+                self.command("lead", ["refuse-input", "Add a test", "task", "return", self.ids[alias], "--assignment", number,
+                                      "--submission", submission, "--reason", "-"], error="TASK_HOLDER_GONE")
 
     def add_member(self, name):
         member, = [m for m in self.status()["members"] if m["name"] == name]
@@ -2030,10 +2201,9 @@ class MissionReplay(InboxCommands):
         require(f"prowl task accept {self.ids[alias]} " in body, body)
 
     def state(self, role, value):
-        # The focused pane acknowledges its result at once, but only while the app is active.
         if role == self.parent and value == "done":
             self.states[role] = value
-            return self.app.state(self.panes[role], ("idle", "done"), "done", "turn-ended")
+            return self.app.state(self.panes[role], FOCUSED_REST, "done", "turn-ended")
         super().state(role, value)
 
     def line(self, role, kind):
@@ -2052,18 +2222,48 @@ class MissionReplay(InboxCommands):
         require(path.read_bytes().count(pointer) == 1, "The line came more than once")
         return item, body
 
-    def end_turn(self, role):
-        pane, (_, inbox, questions) = self.panes[role], self.inspect()
+    def begin_turn(self, role):
         if self.states[role] != "working":
             self.write_script(role, "work", [["state", "working"]])
-            self.app.send(pane, "work")
+            self.app.send(self.panes[role], "work")
             self.state(role, "working")
+
+    def end_turn(self, role, news=None):
+        """`news` is the one item, (owner, kind, task), that the end of this turn must make."""
+        pane, (_, inbox, questions) = self.panes[role], self.inspect()
+        self.begin_turn(role)
         self.write_script(role, "end", [["state", "done"]])
         self.app.send(pane, "end")
         self.last_send[role] = time.monotonic()
-        self.state(role, "done")
+        # The line of a reminder can start the next turn before the runner sees the end of this one.
+        if news:
+            wait_for(f"The end of the turn of {role} made no {news[1]}", lambda: len(self.inspect()[1]) > len(inbox))
+        else:
+            self.state(role, "done")
         time.sleep(1)  # A reminder or a "no answer" would come with the end of the turn.
-        require(self.inspect()[1:] == (inbox, questions), "The end of the turn made an item")
+        found = self.inspect()
+        new = [(owner, item["kind"], item["task"]["id"]) for owner, item in found[1][len(inbox):]]
+        require(new == ([news] if news else []), new)
+        if not news:
+            require(found[1:] == (inbox, questions), "The end of the turn changed an item")
+
+    def end_turns(self):
+        """Nobody in the Mission works after this. The lead is the last one."""
+        status = self.status()
+        for member in sorted(status["members"], key=lambda member: member["lead"]):
+            name = member["name"]
+            if member["state"] != "live" or not (member["lead"] or self.states[name] == "working"):
+                continue
+            held = [task["id"] for task in status["tasks"] if task["member"] == name and task["state"] == "pending"]
+            for task in held:
+                self.end_turn(name, (self.agent_ids[name], "reminder", task))
+                self.line(name, "reminder")
+                giver = self.parent if member["lead"] else "lead"
+                self.end_turn(name, (self.agent_ids[giver], "no_action", task))
+            if held:
+                self.state(name, "done")
+            else:
+                self.end_turn(name)
 
     def question(self, op, alias, *args):
         if op == "ask":
@@ -2118,6 +2318,12 @@ class MissionReplay(InboxCommands):
             error = self.command(self.senders[alias], ["refusal", "task", "accept", *self.version(alias)],
                                  error="MISSION_OPEN_WORK")
             self.check_open_work(error["details"]["open_work"], work)
+        elif op == "refuse-close":
+            role, *work = args
+            panes = self.app.run("list")["items"]
+            error = self.command(role, ["refusal", "mission", "close", self.mission], error="MISSION_OPEN_WORK")
+            self.check_open_work(error["details"]["open_work"], work)
+            require(len(self.app.run("list")["items"]) == len(panes), "A refused close changed a pane")
         elif op == "stale":
             alias, = args
             self.command(self.senders[alias], ["refusal", "task", "accept", *self.version(alias)],
@@ -2131,10 +2337,218 @@ class MissionReplay(InboxCommands):
                          error="MISSION_BOUNDARY")
         require(self.status()["tasks"] == before, "A refused command changed a task")
 
+    def change_pause(self, marker, mission, paused):
+        """The private copy plays the person's actions once. A restart never replays them."""
+        (self.app.root / marker).touch(exist_ok=False)
+
+        def changed():
+            value, = self.app.run("mission", "status", mission)["missions"]
+            pause = value.get("pause", {})
+            active = pause.get("all", False) if marker.endswith("-all") else pause.get("individual") == "person"
+            return value if active == paused else None
+
+        return wait_for(f"The pause did not change: {marker}", changed)
+
+    def held_result(self, task, role):
+        item, = [item for owner, item in self.inspect()[1]
+                 if owner == self.agent_ids[role] and item["kind"] == "submission" and item["task"]["id"] == task]
+        require(item["state"] == "queued", item)
+        path = self.app.logs / self.panes[role] / "input"
+        require(not path.exists() or item["id"] not in path.read_text(), "A paused result reached its parent")
+        return item["id"]
+
+    def pause_action(self, op, *args):
+        if op == "pause":
+            self.change_pause("pause-team", self.mission, True)
+            both = self.change_pause("pause-all", self.mission, True)
+            require(both["pause"]["individual"] == "person", both)
+        elif op == "queue-task":
+            alias, member = args
+            result = self.ask("lead", f"Do {alias}", "mission", "assign", member, "--prompt", "-")
+            require(result["status"] == "queued" and not result["started"], result)
+            require(any(w["code"] == "MISSION_PAUSED" for w in result["warnings"]), result)
+            self.ids[alias], self.owners[alias], self.senders[alias] = result["task"], member, "lead"
+            self.tasks[alias] = [1, 0]
+        elif op == "continue":
+            alias, finished = args
+            single = self.change_pause("continue-all", self.mission, False)
+            require(single["pause"]["individual"] == "person", single)
+            pending = self.held_result(self.ids[finished], "lead")
+            path = self.app.logs / self.panes[self.owners[alias]] / "input"
+            require(self.ids[alias] not in path.read_text(), "A paused assignment was pasted")
+            self.change_pause("continue-team", self.mission, False)
+            self.task_read(alias)
+            self.notice(finished)
+            raw = (self.app.logs / self.panes["lead"] / "input").read_bytes()
+            require(raw.count(f"prowl inbox read {pending}".encode()) == 1, "Expected one result pointer")
+        else:
+            # The lead becomes the parent of a second team in the original worktree.
+            child, brief = self.start_other("lead", "--worktree", self.worktree)
+            self.change_pause("pause-child", child, True)
+            self.end_turn("lead")
+            self.ask("other", "Done", "mission", "report", "--kind", "result", "--summary", "-")
+
+            def paused_child(detail):
+                status, = self.app.run("mission", "status", child)["missions"]
+                require(status["pause"]["waiting_reports"] == 1, status)
+                summary = status["summary"]
+                require(summary["state"] == "problem" and summary["reason"].startswith(status["pause"]["reason"] + " ")
+                        and detail in summary["reason"], status)
+                return status
+
+            # Reporting a result does not end the turn.
+            paused_child("The lead is working.")
+            self.end_turn("other")
+            status = paused_child("accept or return")
+            parent = self.status()["summary"]
+            require(parent["state"] == "waiting" and status["name"] in parent["reason"]
+                    and "paused" in parent["reason"], parent)
+            pending = self.held_result(brief, "lead")
+            self.change_pause("continue-child", child, False)
+            item, _ = self.line("lead", "submission")
+            require(item["id"] == pending, item)
+            self.ask("lead", "", "task", "accept", brief, "--assignment", "1", "--submission", "1")
+
+    def close(self, role):
+        """The panes of the members close, and all other panes stay."""
+        members = {member["pane_id"] for member in self.status()["members"]}
+        # The close protects a pane for 10 seconds after an input, and `end` is an input.
+        sent = [moment for name, moment in self.last_send.items() if self.panes[name] in members]
+        time.sleep(max(0, max(sent, default=0) + 10.5 - time.monotonic()))
+        others = {item["pane"]["id"] for item in self.app.run("list")["items"]} - members
+        result = self.ask(role, "", "mission", "close", self.mission)
+        require(set(result["panes"]) == members and not result["replayed"], result)
+        wait_for("The panes of the Mission did not close", lambda: {
+            item["pane"]["id"] for item in self.app.run("list")["items"]} == others)
+        again = self.ask(role, "", "mission", "close", self.mission)
+        require(again["replayed"] and not again["panes"], again)
+        mission = self.status()
+        require(mission["state"] == "closed" and all(m["state"] == "gone" for m in mission["members"]), mission)
+
+    def reopen_mission(self, role, *names):
+        """The members continue their sessions in new panes. They have no work, so no line comes."""
+        before = {item["pane"]["id"] for item in self.app.run("list")["items"]}
+        result = self.ask(role, "", "mission", "reopen", self.mission)
+        started = result["members"]
+        require([m["name"] for m in started] == list(names) and not any("problem" in m for m in started), result)
+        mission = self.status()
+        require(mission["state"] == "running", mission)
+        members = {m["name"]: m for m in mission["members"]}
+        for item in started:
+            name, pane = item["name"], item["target"]["pane"]["id"]
+            require(pane not in before, item)
+            require(members[name]["pane_id"] == pane and members[name]["agent_id"] == self.agent_ids[name], members)
+            self.panes[name] = pane
+            self.last_send.pop(name, None)
+            self.write_script(name)
+            self.app.signal_before_input[pane] = ""
+            typed = self.app.logs / pane / "input"
+            require(not typed.exists() or b"[Prowl]" not in typed.read_bytes(), f"{name} got a line")
+        wait_for("The Mission does not wait for a new brief",
+                 lambda: self.status()["summary"]["state"] == "waiting")
+
+    def quit(self, *unknown):
+        """Quit in the middle of the work. Prowl does not know the sessions of the members in `unknown` then."""
+        self.app.stop()
+        with closing(sqlite3.connect(self.app.data / "state/coordination.sqlite")) as db, db:
+            for name in unknown:
+                changed = db.execute("UPDATE agents SET body = json_remove(body, '$.session_id') WHERE id = ?",
+                                     [self.agent_ids[name]]).rowcount
+                require(changed == 1, name)
+        self.new_sessions = unknown
+        self.app.start()
+        self.app.run("open", str(self.repo))
+        require(not self.app.run("agents")["agents"], "A stub survived restart")
+        self.app.person_shell = self.app.run("create", "tab", "--worktree", self.worktree)["target"]["pane"]["id"]
+        self.panes, self.last_send, self.states = {}, {}, {}
+
+    def stranger(self):
+        """The person starts the coordinator again by hand. It has the same Profile and is not the parent."""
+        require(self.status()["parent"] == {"kind": "agent", "agent_id": self.agent_ids[self.parent], "gone": True},
+                self.status())
+        self.panes["copy"] = self.app.launch_stub(self.worktree, "Acceptance")
+        self.states["copy"] = "idle"
+        self.write_script("copy")
+        before = self.status()
+        for command in (["resume", self.mission], ["assign", "lead", "--mission", self.mission, "--resume"]):
+            self.command("copy", ["refusal", "mission", *command], error="MISSION_NOT_PERMITTED")
+        require(self.status() == before, "A refused command changed the Mission")
+
+    def resume_tree(self, role):
+        """One command brings back the coordinator, the lead and the members. A repeated one changes nothing."""
+        lost = [alias for alias in self.ids if self.owners.get(alias) and self.waits(alias)]
+        result = self.ask(role, "", "mission", "resume", self.mission)
+        parent, (mission,) = result["coordinator"], result["missions"]
+        require(parent["agent_id"] == self.agent_ids[self.parent] and parent["result"] == "resumed", result)
+        self.panes[self.parent], self.states[self.parent] = parent["pane_id"], "idle"
+        self.write_script(self.parent)
+        require(mission["state"] == "running" and "gone" not in mission["parent"], result)
+        for item in mission["members"]:
+            name, pane = item["name"], item["target"]["pane"]["id"]
+            is_new = name in self.new_sessions
+            require(item["result"] == ("new_session" if is_new else "resumed") and "problem" not in item, result)
+            require(item["continued"] == [self.ids[alias] for alias in lost if self.owners[alias] == name], result)
+            if is_new:
+                text = self.add_member(name)
+                require("You have a new session" in text and self.panes[name] == pane, text)
+            else:
+                self.panes[name], self.states[name] = pane, "idle"
+                self.write_script(name)
+                self.app.signal_before_input[pane] = ""
+        for alias in lost:
+            self.tasks[alias][0] += 1
+            self.task_read(alias)
+            raw = (self.app.logs / self.panes[self.owners[alias]] / "input").read_text()
+            require(raw.count("This work was interrupted.") == 1, raw)
+        lead = (self.app.logs / self.panes["lead"] / "input").read_text()
+        for alias, (_, submissions) in self.tasks.items():
+            # The lead read this result before the quit and did not decide.
+            if submissions and self.senders[alias] == "lead" and ["accepted", alias] not in self.expected:
+                require(lead.count(f"Decide task {self.ids[alias]} ") == 1, lead)
+        # The tree starts these members itself.
+        require("Interrupted task" not in lead, lead)
+        parent_input = self.app.logs / self.panes[self.parent] / "input"
+        require(not parent_input.exists() or b"[Prowl]" not in parent_input.read_bytes(), "The coordinator got a line")
+        for name in self.new_sessions:
+            _, body = self.line("lead", "member_new_session")
+            require(f"Member {name} " in body and all(
+                self.ids[alias] in body for alias in lost if self.owners[alias] == name), body)
+        panes = self.app.run("list")["items"]
+        again = self.ask(role, "", "mission", "resume", self.mission)
+        require("coordinator" not in again and all(
+            item["result"] == "live" for item in again["missions"][0]["members"]), again)
+        require(len(self.app.run("list")["items"]) == len(panes), "The second command opened a pane")
+
+    def waits(self, alias):
+        task, = [task for task in self.status()["tasks"] if task["id"] == self.ids[alias]]
+        return task["state"] == "interrupted"
+
     def action(self, op, *args):
-        if op in ("ask", "reply", "forward", "limit"):
+        if op in ("pause", "queue-task", "continue", "paused-child"):
+            self.pause_action(op, *args)
+        elif op in ("ask", "reply", "forward", "limit"):
             self.question(op, *args)
-        elif op in ("refused", "refuse-accept", "stale", "abandon"):
+        elif op == "close-mission":
+            self.close(*args)
+        elif op == "reopen":
+            self.reopen_mission(*args)
+        elif op == "brief":
+            alias, = args
+            self.after_local_edit("lead")
+            result = self.ask(self.parent, f"Do {alias}", "mission", "assign", "lead", "--mission", self.mission,
+                              "--prompt", "-")
+            self.briefs.add(alias)
+            self.add_task(alias, result["task"], "lead", self.parent)
+        elif op == "quit":
+            self.quit(*args)
+        elif op == "stranger":
+            self.stranger()
+        elif op == "resume-tree":
+            self.resume_tree(*args)
+        elif op == "archive":
+            # The closed Mission does not hold its worktree.
+            self.app.run("worktree", "archive", self.status()["worktree"]["path"])
+        elif op in ("refused", "refuse-accept", "refuse-close", "stale", "abandon"):
             self.refusal(op, *args)
         elif op == "end":
             self.end_turn(*args)
@@ -2165,6 +2579,7 @@ class MissionReplay(InboxCommands):
                 flags += ["--brief", "-"]
             result = self.ask(role, f"Do {brief}", "mission", "start", "--adhoc", *flags)
             self.mission = result["mission"]["id"]
+            require(result["mission"]["summary"]["state"] == "running", result)
             require((result["mission"]["worktree"]["id"] == self.worktree.rstrip("/")) == (place == "current"), result)
             text = self.add_member("lead")
             if brief:
@@ -2191,19 +2606,76 @@ class MissionReplay(InboxCommands):
             self.run_workflow(*args)
         elif op == "fill":
             self.fill()
-        elif op == "assign":
+        elif op in ("assign", "add"):
             alias, target = args
             if target in self.panes:
                 self.after_local_edit(target)
-            result = self.ask("lead", f"Do {alias}", "mission", "assign", target, "--prompt", "-")
+            flags = ["--new"] if op == "add" else []
+            result = self.ask("lead", f"Do {alias}", "mission", "assign", target, *flags, "--prompt", "-")
             require(result["started"] == (target not in self.panes), result)
             text = self.add_member(result["member"]) if result["started"] else None
             self.add_task(alias, result["task"], result["member"], "lead", text)
+        elif op == "close":
+            member, = args
+            self.app.run_as_person("close", self.panes[member], "--force", text="")
+            self.member_gone(member)
+        elif op == "resume":
+            member, = args
+            result, pane = self.reopen(member, "", "--resume")
+            require(result["session"] == "resumed" and "task" not in result, result)
+            self.panes[member] = pane
+            self.write_script(member)
+            self.app.signal_before_input[pane] = ""
+            back = [key for key, value in self.ids.items() if value in result["continued"]]
+            require(len(back) == len(result["continued"]), result)
+            for alias in back:
+                self.tasks[alias][0] += 1
+                self.task_read(alias)
+            for key in self.unread.pop(member, []):
+                raw = (self.app.logs / pane / "input").read_text()
+                require(f"prowl inbox read {key}" in raw, raw)
+                require(self.ask(member, "", "inbox", "read", key)["body"] == "Hello", key)
+            for key, giver in self.senders.items():
+                # Its result came while the giver was gone.
+                if giver == member and self.tasks[key][1]:
+                    self.notice(key)
+        elif op == "renew":
+            alias, member = args
+            self.begin_turn(member)
+            self.command("lead", ["refuse-input", f"Do {alias}", "mission", "assign", member, "--new", "--prompt", "-"],
+                         error="MISSION_MEMBER_UNAVAILABLE")
+            self.end_turn(member)
+            result, _ = self.reopen(member, f"Do {alias}", "--new", "--prompt", "-")
+            require(result["session"] == "new" and result["continued"] == [], result)
+            self.add_task(alias, result["task"], member, "lead", self.add_member(member))
+        elif op == "tell":
+            member, = args
+            self.unread.setdefault(member, []).append(self.allow("lead", "message", member, read=False)["message_id"])
+        elif op == "stays":
+            member, = args
+            self.command("lead", ["refuse-input", "", "mission", "dismiss", member], error="MISSION_OPEN_WORK")
+            live = [m["name"] for m in self.status()["members"] if m["state"] == "live"]
+            require(member in live, "A refused command changed the member")
+        elif op == "dismiss":
+            self.end_turn(*args)
+            self.dismiss(*args, force=False)
+        elif op == "force-dismiss":
+            self.dismiss(*args, force=True)
+        elif op == "move":
+            alias, seat = args
+            number, submission = map(str, self.tasks[alias])
+            self.ask("lead", "", "task", "move", self.ids[alias], "--assignment", number, "--submission", submission,
+                     "--to", seat)
+            self.owners[alias] = next(task["member"] for task in self.status()["tasks"] if task["id"] == self.ids[alias])
+            require(self.owners[alias].startswith(seat + "-") and self.owners[alias] in self.panes, self.owners)
+            self.tasks[alias][0] += 1
+            self.task_read(alias)
         elif op in ("done", "report", "force"):
             alias, *work = args
             if op == "done":
                 role, key = self.owners[alias], self.ids[alias]
-                self.after_local_edit("lead")
+                if "lead" in self.last_send:
+                    self.after_local_edit("lead")
                 # A holder that stays in its turn is open work.
                 self.command(role, ["prowl", "task", "done", key, "--assignment", str(self.tasks[alias][0]),
                                     "--summary", "Done"], "done")
@@ -2220,7 +2692,13 @@ class MissionReplay(InboxCommands):
                     self.tasks[alias] = [1, 0]
                 require(result["task"] == self.ids[alias] and result["assignment"] == self.tasks[alias][0], result)
             self.tasks[alias][1] += 1
-            self.notice(alias)
+            status = self.status()
+            members = {member["name"]: member["state"] for member in status["members"]}
+            if members.get(self.senders[alias], "live") == "live":
+                if "pause" in status:
+                    self.held_result(self.ids[alias], self.senders[alias])
+                else:
+                    self.notice(alias)
             if op != "done":
                 # The result withdraws the questions of the lead about the brief.
                 self.for_person = None
@@ -2244,6 +2722,11 @@ class MissionReplay(InboxCommands):
                 self.task_read(alias)
 
     def play(self, stop):
+        merge = self.case.get("merge")
+        if merge:
+            points = stops(self.case)
+            deferred = stop in {points[name] for name in self.case["mergeAfterRestart"]}
+            merged_worktree.prepare(self.app, merge, deferred)
         self.setup()
         for step, events in zip(self.case["steps"], mission_effects(self.case["steps"])):
             self.action(*step)
@@ -2258,19 +2741,251 @@ class MissionReplay(InboxCommands):
             # One command can make several events, so a stop is at the end of its step.
             if stop and len(self.expected) >= stop:
                 break
+        if not stop:
+            self.end_turns()
+
+            def summary():
+                found = self.status().get("summary")
+                return found and [found["state"], found["reason"]]
+
+            try:
+                wait_for("The summary did not settle", lambda: summary() == self.case.get("summary"))
+            except TimeoutError:
+                require(False, (summary(), self.case.get("summary")))
+        if merge and not deferred:
+            merged_worktree.check(self, merge, wait_for, require)
         before, log = self.status(), self.log()
+        self.app.env.pop("PROWL_ACCEPTANCE_PAUSE", None)
+        require(before["state"] != "closed" or "summary" not in before, before)
         self.check_person()
         self.app.stop()
+        if merge and deferred:
+            (self.app.root / "defer").unlink()
         self.app.start()
         self.app.run("open", str(self.repo))
         require(not self.app.run("agents")["agents"], "A stub survived restart")
         after = self.status()
-        require(after["state"] == ("completed" if before["state"] == "completed" else "interrupted"), after)
-        require(all(member["state"] == "gone" for member in after["members"]), after)
+        require(before.get("pause") == after.get("pause"), (before, after))
+        require(after["state"] == (before["state"] if before["state"] in ("completed", "closed") else "interrupted"), after)
+        away = {member["name"]: "dismissed" if member["state"] == "dismissed" else "gone" for member in before["members"]}
+        require({member["name"]: member["state"] for member in after["members"]} == away, after)
         expected = [dict(task, state="interrupted") if task["state"] == "pending" else task for task in before["tasks"]]
         require(after["tasks"] == expected, (after, expected))
         require(self.log()[:len(log)] == log, (self.log(), log))
+        require(after["needs_you"] == before["needs_you"], (after, before))
+        if after["state"] == "closed":
+            require("summary" not in after and not after["needs_you"], after)
+        else:
+            state = "needs_you" if after["needs_you"] else "completed" if after["state"] == "completed" else "problem"
+            require(after["summary"]["state"] == state, after)
         self.check_person()
+        if merge and deferred:
+            merged_worktree.check(self, merge, wait_for, require)
+        if stop and before["state"] == "closed":
+            # The parent agent did not survive, so the person opens the Mission again.
+            names = [member["name"] for member in after["members"]]
+            self.app.person_shell = self.app.run("create", "tab", "--worktree", self.worktree)["target"]["pane"]["id"]
+            self.reopen_mission("person", *names)
+
+
+class GateReplay(MissionReplay):
+    """Exercise a real gate without giving the public CLI a test-only seat flag."""
+
+    def sql(self, statement, *values):
+        with closing(sqlite3.connect(self.app.data / "state/coordination.sqlite", timeout=5)) as db, db:
+            return db.execute(statement, values).fetchall()
+
+    def attempts(self):
+        return self.sql("SELECT task,state,run FROM gate_attempts ORDER BY position")
+
+    def answers(self):
+        return [item["task"]["id"] for owner, item in self.inspect()[1]
+                if owner == self.agent_ids["lead"] and item["kind"] == "submission"]
+
+    def submit(self, alias):
+        self.command("dev-1", ["prowl", "task", "done", self.ids[alias], "--assignment", "1",
+                               "--summary", "Done"], "working")
+        self.finish_member_turn()
+
+    def finish_member_turn(self):
+        self.write_script("dev-1", "end", [["state", "done"]])
+        self.app.send(self.panes["dev-1"], "end")
+        self.last_send["dev-1"] = time.monotonic()
+
+    def token(self, number):
+        path = self.app.logs / self.panes["dev-1"] / "input"
+
+        def token():
+            data = path.read_text() if path.exists() else ""
+            tokens = re.findall(r"PROWL_WORKFLOW_TOKEN=([^ ]+)", data)
+            return len(tokens) >= number and tokens[number - 1]
+        return wait_for(f"Missing gate step {number}", token)
+
+    def deliver(self, token):
+        self.ask("dev-1", "", "workflow", "deliver", "--token", token,
+                 "--file", str(self.app.root / "brief.md"))
+
+    def play(self, stop):
+        if stop == "force-close":
+            self.app.env["PROWL_ACCEPTANCE_GATE_CLOSE"] = "1"
+        self.setup()
+        self.action("start", "person", "current", None)
+        self.sql("UPDATE missions SET body=json_set(body,'$.submitGates',json_object('dev','pair')) WHERE id=?",
+                 self.mission)
+        self.action("assign", "one", "dev")
+        one = self.ids["one"]
+        self.submit("one")
+        token = self.token(1)
+        if stop == "force-close":
+            self.force_close(token)
+            return
+        self.command("lead", ["refusal", "task", "accept", one, "--assignment", "1", "--submission", "1"],
+                     error="TASK_INVALID_DECISION")
+        self.allow("lead", "message", "dev-1")
+        self.action("assign", "two", "dev-1")
+        two = self.ids["two"]
+        self.submit("two")
+        first, second = self.attempts()
+        require(first[:2] == (one, "running") and second[:2] == (two, "queued") and not self.answers(), (first, second))
+        if stop == "new-session":
+            self.resume_in_new_session(two)
+            return
+        self.command("dev-1", ["refusal", "workflow", "cancel", first[2]], error="MISSION_NOT_PERMITTED")
+        self.finish_member_turn()
+        self.check_close(two)
+        self.pause_action("pause")
+        self.deliver(token)
+        self.finish_member_turn()
+        self.change_pause("continue-all", self.mission, False)
+        require(not self.answers() and not self.sql("SELECT 1 FROM mission_panes WHERE detail LIKE 'workflow %'"),
+                "The reviewer started before the last pause ended")
+        self.change_pause("continue-team", self.mission, False)
+        self.app.env.pop("PROWL_ACCEPTANCE_PAUSE")
+        self.token(2)
+        require(self.answers() == [one], self.answers())
+        require([row[1] for row in self.attempts()] == ["completed", "running"], self.attempts())
+        self.line("lead", "submission")
+        self.retry(one, 1)
+        self.interrupt(two)
+        self.recover_queue(one)
+        _, body = self.line("lead", "submission")
+        require("--attempt 2" in body, body)
+        self.command("lead", ["refusal", "task", "accept", one, "--assignment", "1", "--submission", "1",
+                              "--attempt", "1"], error="TASK_STALE_SUBMISSION")
+        # A finished role may leave its pane open. Stabilize the count before filling to the limit.
+        reviewers = self.sql("SELECT surface_id FROM mission_panes WHERE state='live' AND detail LIKE 'workflow %'")
+        for pane, in reviewers:
+            self.app.run_as_person("close", pane, "--force", text="")
+        wait_for("The previous reviewer kept a place", lambda: not self.sql(
+            "SELECT 1 FROM mission_panes WHERE state!='ended' AND detail LIKE 'workflow %'"))
+        self.fill()
+        self.retry(two, 1)
+        wait_for("The limit did not refuse the gate", lambda: self.attempts()[-1][1] == "refused")
+        self.sql("DELETE FROM mission_panes WHERE id LIKE 'fill-%'")
+        self.line("lead", "submission")
+        self.retry(two, 2)
+        self.recover_result(one, two)
+
+    def resume_in_new_session(self, task):
+        # With no old session the inbox can be ready before workflow admission sees the new agent.
+        self.quit("dev-1")
+        result = self.ask("person", "", "mission", "resume", self.mission)
+        for item in result["missions"][0]["members"]:
+            name = item["name"]
+            require(item["result"] == ("new_session" if name == "dev-1" else "resumed"), item)
+            self.panes[name] = item["target"]["pane"]["id"]
+            self.app.signal_before_input[self.panes[name]] = ""
+            self.write_script(name)
+        wait_for("The gate did not leave the queue", lambda: self.attempts()[1][1] != "queued")
+        require(self.attempts()[1][:2] == (task, "running"), self.attempts())
+        self.token(1)
+        require(len(self.attempts()) == 2, "Resuming created another attempt")
+
+    def force_close(self, token):
+        # Hold the reviewer before it submits. The person's action must stop the workflow and close its role.
+        reviewer = self.app.root / "claude"
+        reviewer.write_text("#!/bin/sh\nexec cat\n")
+        self.deliver(token)
+        run = self.attempts()[0][2]
+        panes = wait_for("No live reviewer", lambda: self.sql(
+            "SELECT surface_id FROM mission_panes WHERE state='live' AND detail LIKE ?", f"workflow {run} %"))
+        reviewer_id, = panes[0]
+        self.check_close(self.ids["one"])
+        (self.app.root / "close-gate").touch(exist_ok=False)
+        wait_for("The workflow did not stop", lambda: self.sql(
+            "SELECT 1 FROM workflow_runs WHERE id=? AND state='cancelled'", run))
+        require(self.attempts()[0][1] == "cancelled" and not self.answers(), self.attempts())
+        wait_for("The reviewer survived", lambda: reviewer_id.upper() not in {
+            item["pane"]["id"].upper() for item in self.app.run("list")["items"]})
+
+    def check_close(self, task):
+        line, path = self.app.shell_line("mission", "close", self.mission, text="")
+        self.app.run("send", "--no-wait", "--pane", self.app.person_shell, text=line)
+        wait_for("No close reply", path.exists)
+        error = json.loads(path.read_text())["error"]
+        require(error["code"] == "MISSION_OPEN_WORK" and any(
+            item["kind"] == "gate" and item["id"] == task for item in error["details"]["open_work"]), error)
+
+    def interrupt(self, task):
+        self.quit()
+        require(self.attempts()[1][:2] == (task, "interrupted"), self.attempts())
+        result = self.ask("person", "", "mission", "resume", self.mission)
+        for item in result["missions"][0]["members"]:
+            require(item["result"] == "resumed", item)
+            name = item["name"]
+            self.panes[name] = item["target"]["pane"]["id"]
+            self.app.signal_before_input[self.panes[name]] = ""
+            self.write_script(name)
+        current = self.ask("lead", "", "task", "read", task)
+        require(current["gate"]["state"] == "interrupted" and len(self.attempts()) == 3, current)
+
+    def recover_queue(self, task):
+        # The waiting attempt must survive binding before session confirmation.
+        token = self.token(1)
+        require(self.attempts()[2][:2] == (task, "running"), self.attempts())
+        run = self.attempts()[2][2]
+        self.sql("CREATE TRIGGER delay_end BEFORE UPDATE ON workflow_runs WHEN NEW.state='completed' "
+                 "BEGIN SELECT RAISE(ABORT, 'no room for the workflow result'); END")
+        self.deliver(token)
+        self.finish_member_turn()
+        history = self.app.data / "logs/workflow-runs"
+        record = wait_for("No history", lambda: next(history.glob(f"*/*/{run}/run.json"), None))
+        wait_for("No summary", lambda: "summary" in json.loads(record.read_text())["deliveries"])
+        # Outlast both 300 ms index retries. No second execution or app restart should be necessary.
+        time.sleep(1)
+        require(self.attempts()[2][1] == "running", self.attempts())
+        self.sql("DROP TRIGGER delay_end")
+        wait_for("The finished run was not collected", lambda: self.attempts()[2][1] == "completed")
+        require(self.attempts()[2][2] == run and self.answers().count(task) == 2, self.attempts())
+
+    def retry(self, task, attempt):
+        value = self.ask("lead", "", "task", "gate", task, "--retry", "--assignment", "1",
+                         "--submission", "1", "--attempt", str(attempt))
+        require(value["gate"]["attempt"] == attempt + 1 and value["gate"]["state"] == "queued", value)
+
+    def recover_result(self, one, two):
+        # Keep the app between the final workflow write and the transaction that makes the notice.
+        token = self.token(2)
+        self.sql("CREATE TRIGGER delay_gate BEFORE UPDATE OF state ON gate_attempts WHEN NEW.state='completed' "
+                 "BEGIN SELECT RAISE(ABORT, 'no room for the notice'); END")
+        self.deliver(token)
+        run = self.attempts()[-1][2]
+        wait_for("The reviewer did not deliver", lambda: self.sql(
+            "SELECT 1 FROM workflow_runs WHERE id=? AND state='completed'", run))
+        self.app.stop()
+        require(self.answers() == [one, two, one, two], self.answers())
+        self.sql("DROP TRIGGER delay_gate")
+        self.sql("UPDATE workflow_runs SET finished=finished-4*86400 WHERE id=?", run)
+        self.app.start()
+        require([row[1] for row in self.attempts()] == ["completed", "interrupted", "completed", "refused", "completed"],
+                self.attempts())
+        require(self.answers() == [one, two, one, two, two], self.answers())
+        name, = self.sql("SELECT result FROM gate_attempts WHERE run=?", run)[0]
+        evidence = json.loads((self.app.data / "state/coordination-bodies" / name).read_text())
+        require(evidence.get("summary") == "Brief verified.\n", evidence)
+        self.app.stop()
+        self.app.start()
+        require(self.answers() == [one, two, one, two, two], "The same attempt notified twice")
 
 
 def validate_inbox(case):
@@ -2470,12 +3185,26 @@ def run_label(name, stop):
 
 
 def scenario_names():
-    return sorted(path.stem for path in FIXTURES.glob("*.json"))
+    return sorted({"gate-run"} | {path.stem for path in FIXTURES.glob("*.json")})
+
+
+def runs(name, every):
+    case = load_scenario(name)
+    if name == "gate-run" and every:
+        yield "gate-run (force close)", case, "force-close"
+        yield "gate-run (new session)", case, "new-session"
+    for stop, prefix in variants(case, every).items():
+        label = run_label(name, stop)
+        if "mergeAfterRestart" in case:
+            for action in ("archive", "delete"):
+                yield f"{label} ({action})", dict(case, merge=action), prefix
+        else:
+            yield label, case, prefix
 
 
 def plan(names, every=False):
     """The label of every run of each scenario."""
-    return {name: [run_label(name, stop) for stop in variants(load_scenario(name), every)] for name in names}
+    return {name: [label for label, _, _ in runs(name, every)] for name in names}
 
 
 def report_facts(facts, tag):
@@ -2495,19 +3224,20 @@ def run_pack(bundle, names, export_window=None, shard=None, every=False):
         index, count = shard
         manifest = shards.Manifest(output / "manifest.json", index, count)
         tag = f"[shard {index}/{count}] "
-        names = shards.assign(plan(names, every), count)[index]
+        names = shards.assign(plan(names, every), count, every=every)[index]
         print(f"{tag}{', '.join(names)}", flush=True)
+    for name in names if every else ():
+        for event, stop in merged_stops(load_scenario(name)).items():
+            print(f"{tag}{run_label(name, event)}: the same stop as {stop}", flush=True)
     failed = []
     facts = Counter()
     with tempfile.TemporaryDirectory(dir=output) as build:
         stub = Path(build) / "prowl-stub"
         compile_stub(stub)
         for name in names:
-            case = load_scenario(name)
-            for stop, prefix in variants(case, every).items():
-                label = run_label(name, stop)
+            for label, case, prefix in runs(name, every):
                 try:
-                    export = export_window == name and stop is None
+                    export = export_window == name and prefix is None
                     checked = run_scenario(bundle, output, stub, case, label, prefix, export, tag)
                     # Other scenarios also inspect answers, but the report and its limit are about this one.
                     if name == "adjudicate":
@@ -2551,7 +3281,8 @@ def run_scenario(bundle, output, stub, case, label, prefix, export, tag=""):
             instance.env["PROWL_ACCEPTANCE_WINDOW"] = "1"
         try:
             runner = InboxReplay if "deliveryStops" in case else Replay
-            traces = {"questions": QuestionReplay, "nudges": NudgeReplay, "mission": MissionReplay}
+            traces = {"questions": QuestionReplay, "nudges": NudgeReplay, "mission": MissionReplay,
+                      "gate": GateReplay}
             runner = traces.get(case.get("trace"), runner)
             if label == "resume":
                 runner = RecoveryReplay
@@ -2581,7 +3312,8 @@ if __name__ == "__main__":
     names = scenario_names()
     require({"delivery-states", "two-workers", "message-states", "task-and-workflow", "two-tasks", "adjudicate",
              "resume", "inbox-states", "questions", "nudges", "adhoc-mission", "manual-start", "reports",
-             "forced-result", "boundaries"}.issubset(names), "Missing required scenarios")
+             "forced-result", "boundaries", "member-sessions", "merged-while-working",
+             "close-reopen", "restart-tree", "pause", "gate-run"}.issubset(names), "Missing required scenarios")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
     selection = parser.add_mutually_exclusive_group()

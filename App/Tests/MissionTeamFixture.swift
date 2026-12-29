@@ -27,16 +27,38 @@ final class MissionTeamFixture {
   var fault: Fault?
   var trustQuestion: FolderTrustQuestion?
   var undetected: Set<UUID> = []
+  private(set) var resumedCoordinators: [String] = []
   /// Holds each preparation until `finishPreparation`.
   var holdsPreparations = false
   private var preparations: [CheckedContinuation<Bool, Never>] = []
   private(set) var launches: [CLIProfileLaunchRequest] = []
+  /// A resume opens the pane and then waits there, until `isWaitingForAgent` is false.
+  var isWaitingForAgent = false
+  /// Runs while the resume of an agent waits in its new pane.
+  var duringResume: (_ agentID: String, _ pane: UUID) -> Void = { _, _ in }
+  /// The agents whose resume stops in its new pane until the test continues it.
+  var holdsResumes: Set<String> = []
+  private(set) var heldResumes: [CheckedContinuation<Void, Never>] = []
+  /// The agents whose sessions cannot continue.
+  var failingResumes: Set<String> = []
+  /// The agents whose sessions Prowl never knew.
+  var sessionless: Set<String> = []
+  /// The records of agents cannot be read.
+  var failsRecordReads = false
+  /// Runs while a new session waits for the end of the last one.
+  var duringSettle: () -> Void = {}
+  var working: Set<UUID> = []
+  /// The time of each launch.
+  var now = Date.now
+  var background: Set<UUID> = []
   private(set) var typed: [(pane: UUID, line: String)] = []
   private(set) var createdWorktrees: [String] = []
   /// The open panes of agents, with the ID of the agent. A pane whose agent ended has nil.
   private var agents: [(pane: UUID, agentID: String?)] = []
 
   private var makers: [UUID: PaneMaker] = [:]
+  private var shells: [UUID] = []
+  private var titles: [UUID: String] = [:]
 
   var openPanes: [UUID] { agents.map(\.pane) }
 
@@ -55,8 +77,8 @@ final class MissionTeamFixture {
 
   /// Quits and starts the app: no pane survives.
   func restart() throws {
-    (router, missionGuard, messages, taskHandler) = (nil, nil, nil, nil)
-    agents = []
+    (router, missionGuard, messages, taskHandler, closer) = (nil, nil, nil, nil, nil)
+    (agents, shells, waiting) = ([], [], [:])
     // The store is the owner of the folder, so the old one must go first.
     let empty = root.appending(path: "none")
     store = try CoordinationStore(baseDirectory: empty)
@@ -66,6 +88,15 @@ final class MissionTeamFixture {
     dispatches = AgentDispatchStore(coordination: store)
     queue = HeldMessageQueue(store: store, clock: TestClock(), collect: {})
     connect()
+  }
+
+  /// The files of the texts, as after a fault of the disk.
+  func removeBodies() throws {
+    let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)
+    for case let file as URL in try #require(files)
+    where file.deletingLastPathComponent().lastPathComponent == "coordination-bodies" {
+      try FileManager.default.removeItem(at: file)
+    }
   }
 
   // MARK: - Panes
@@ -78,9 +109,11 @@ final class MissionTeamFixture {
   }
 
   /// A shell that an agent made with `prowl create tab`.
-  func openShell(by pane: UUID) -> UUID {
+  func openShell(by pane: UUID, title: String = "") -> UUID {
     let shell = UUID()
+    titles[shell] = title
     makers[shell] = PaneMaker(surfaceID: pane, agentID: agentID(pane))
+    shells.append(shell)
     return shell
   }
 
@@ -104,12 +137,24 @@ final class MissionTeamFixture {
 
   private func end(_ pane: UUID, reason: AgentRecord.GoneReason) {
     store.endMissionLaunch(at: pane, reason: reason, pendingWrites: dispatches.pendingWrites)
+    if reason == .paneClosed {
+      dispatches.surfaceClosed(surfaceID: pane)
+      queue.targetClosed(pane.uuidString)
+    } else {
+      queue.targetAgentGone(pane.uuidString)
+    }
+    // A resume does not wait in a pane that closed.
+    waiting = waiting.filter { $0.value != pane }
     guard let index = agents.firstIndex(where: { $0.pane == pane }) else { return }
-    if let id = agents[index].agentID { store.locateInbox(agentID: id, at: nil) }
+    if let id = agents[index].agentID {
+      if reason == .agentExit { dispatches.agentEnded(agentID: id) }
+      try? store.retireAgent(id: id, reason: reason)
+      store.locateInbox(agentID: id, at: nil)
+    }
     if reason == .paneClosed { agents.remove(at: index) } else { agents[index].agentID = nil }
   }
 
-  private func agentID(_ pane: UUID) -> String? { agents.first { $0.pane == pane }?.agentID }
+  func agentID(_ pane: UUID) -> String? { agents.first { $0.pane == pane }?.agentID }
 
   // MARK: - Commands
 
@@ -133,6 +178,30 @@ final class MissionTeamFixture {
 
   func assign(_ target: String, _ prompt: String, from pane: UUID) async throws -> MissionAssignPayload {
     try await run(.assign(.init(target: target, prompt: prompt)), from: pane).get(MissionAssignPayload.self)
+  }
+
+  func assignTask(_ target: String, _ prompt: String, from pane: UUID) async throws -> String {
+    try #require(try await assign(target, prompt, from: pane).task)
+  }
+
+  /// Gives a member a session. The parent and the person name the Mission.
+  func reopen(
+    _ target: String, _ session: MissionAssignInput.Session, _ prompt: String? = nil, mission: String? = nil,
+    from pane: UUID
+  ) async throws -> MissionAssignPayload {
+    let input = MissionAssignInput(target: target, mission: mission, prompt: prompt, session: session)
+    let payload = try await run(.assign(input), from: pane).get(MissionAssignPayload.self)
+    await queue.flushAll()
+    return payload
+  }
+
+  /// An open task of the agent in the pane, without a line about it.
+  func holdTask(in pane: UUID, from giver: UUID) throws -> String {
+    try CoordinationStore.$actor.withValue("pane:" + giver.uuidString) {
+      let id = try dispatches.issue(taskBody: "review", notify: false).record.id
+      try dispatches.bind(dispatchID: id, binding: binding(target(worktrees[0], pane: pane.uuidString)))
+      return id
+    }
   }
 
   func report(_ summary: String, from pane: UUID) async throws -> MissionReportPayload {
@@ -261,6 +330,11 @@ final class MissionTeamFixture {
   }
 
   private func connect() {
+    queue.isResuming = { [unowned self] in waiting[$0] != nil }
+    store.memberActivity = { [unowned self] in
+      .init(isWorking: working.contains($0), hasBackgroundWork: background.contains($0))
+    }
+    dispatches.canResumeAgent = { [unowned self] in (try? store.openMissionMember(agentID: $0)) != nil }
     dispatches.liveAgentID = { [unowned self] in agentID($0) }
     dispatches.offerNotice = { [weak queue] in queue?.offerNotice($0) }
     store.offerQuestion = { [weak queue] in queue?.offerNotice($0) }
@@ -275,9 +349,15 @@ final class MissionTeamFixture {
     self.missionGuard = missionGuard
     let taskHandler = TaskCommandHandler(
       store: dispatches, resolveCaller: resolveCaller, queue: queue,
-      moveTarget: { [unowned self] in try binding(target(worktrees[0], pane: $0)) },
+      moveTarget: { [unowned self] in
+        let binding = try binding(target(worktrees[0], pane: $0))
+        guard try !store.awaitsMember(at: binding.surfaceID, agentID: binding.agentID) else {
+          throw TaskReviewFailure.invalidTarget
+        }
+        return binding
+      },
       available: { [unowned self] in agentID($0.surfaceID) != nil },
-      isPerson: { (try? missionGuard.caller($0)) == .person })
+      missionsEnabled: true, isPerson: { (try? missionGuard.caller($0)) == .person })
     self.taskHandler = taskHandler
     let resolvePane: @MainActor (String) -> Result<TabResolvedTarget, TargetResolverError> = { [unowned self] pane in
       openPanes.contains { $0.uuidString == pane }
@@ -300,6 +380,8 @@ final class MissionTeamFixture {
       conditionSnapshot: { [unowned self] in snapshot($0) },
       deliverPrompt: { target, line, _, _ in deliver(target, line) },
       cancelDispatch: { [unowned self] in dispatches.cancelIssuance(dispatchID: $0) })
+    let closer = makeCloser()
+    self.closer = closer
     let team = MissionTeamCommands(
       store: store, tasks: dispatches,
       launcher: MissionLauncher(store: store, tasks: dispatches, queue: queue, environment: launchEnvironment()),
@@ -316,7 +398,24 @@ final class MissionTeamFixture {
         currentBinding: { [unowned self] in try binding($0) },
         trustQuestion: { [unowned self] _, _ in trustQuestion },
         assign: { await dispatch.assign($0, issue: $1) },
-        report: { try await taskHandler.report($0, pane: $1, isForced: $2) }, clock: clock))
+        report: { try await taskHandler.report($0, pane: $1, isForced: $2) }, closer: closer, clock: clock),
+      sessions: .init(
+        resume: { [unowned self] in
+          _ = $2
+          return await resume($0.agentID, member: $1)
+        },
+        agentID: { [unowned self] in agentID($0) },
+        resumeAgent: { [unowned self] input, _ in await resumeCoordinator(input.agentID) },
+        canResume: { [unowned self] in
+          if failsRecordReads { throw CoordinationStore.Failure.database }
+          return !sessionless.contains($0)
+        },
+        isResuming: { [unowned self] in waiting[$0] != nil },
+        isSettling: { [unowned self] in
+          duringSettle()
+          return dispatches.isSettlingLoss(agentID: $0)
+        },
+        closePane: { [unowned self] in close($0) }))
     router = CLICommandRouter(
       resolveDispatchCaller: resolveCaller, missionGuard: missionGuard, taskHandler: taskHandler,
       missionHandler: MissionCommandHandler(store: store, isEnabled: true, team: team, resolveCaller: resolveCaller),
@@ -325,6 +424,29 @@ final class MissionTeamFixture {
 
   private var messages: MessageCommandHandler?
   private(set) var taskHandler: TaskCommandHandler?
+  private(set) var closer: MissionCloser?
+  /// The reasons of the close confirmation for a pane.
+  var protected: [UUID: [WorktreeProtectedPane.Reason]] = [:]
+  var workflowRuns: [WorkflowRunSession] = []
+  /// The runs that a close cancelled, then the panes that it closed.
+  private(set) var ended: [UUID] = []
+
+  private func makeCloser() -> MissionCloser {
+    MissionCloser(
+      tasks: dispatches,
+      panes: { [unowned self] in
+        (openPanes + shells).map {
+          .init(id: $0, title: titles[$0] ?? "", maker: makers[$0], reasons: protected[$0] ?? [])
+        }
+      },
+      runs: { [unowned self] in workflowRuns },
+      cancelRun: { [unowned self] in ended.append($0) },
+      closePane: { [unowned self] pane in
+        ended.append(pane)
+        shells.removeAll { $0 == pane }
+        close(pane)
+      })
+  }
 
   private func launchEnvironment() -> MissionLauncher.Environment {
     .init(
@@ -337,6 +459,18 @@ final class MissionTeamFixture {
         guard fault != .launch else { return .failure(.createFailed("No tab")) }
         launches.append(request)
         let pane = UUID()
+        queue.agentLaunched(in: pane.uuidString, at: now)
+        if let resume = request.resume {
+          waiting[resume.agentID] = pane
+          agents.append((pane, nil))
+          return .success(target(worktrees[0], pane: pane.uuidString))
+        }
+        if let id = request.restartedAgentID {
+          guard (try? restart(id, in: pane, newRuntime: profile.runtime.rawValue)) != nil else {
+            return .failure(.createFailed("No record"))
+          }
+          return .success(target(worktrees[0], pane: pane.uuidString))
+        }
         let name = request.firstText?.contains("You are dev") == true ? "dev" : "lead"
         if fault == .noRecord {
           agents.append((pane, nil))
@@ -356,7 +490,100 @@ final class MissionTeamFixture {
         guard fault != .bindTask else { throw AgentDispatchStoreError.storageFailed }
         try dispatches.bind(dispatchID: id, binding: binding(target))
       },
-      agentID: { [unowned self] in agentID($0) })
+      agentID: { [unowned self] in agentID($0) },
+      continueTasks: { [unowned self] id, target in
+        (try? continueTasks(of: id, at: target)) ?? .init(isListComplete: false)
+      })
+  }
+
+  // MARK: - Sessions
+
+  /// The panes of resumes that wait for their agent, by agent ID.
+  private var waiting: [String: UUID] = [:]
+
+  /// The record of a gone agent is live again in the pane.
+  func restart(_ id: String, in pane: UUID, newRuntime: String? = nil) throws {
+    try store.resumeAgent(
+      id: id, lastPane: pane.uuidString, worktree: .init(id: "/w", path: "/w", root: "/w", branch: "main"),
+      newRuntime: newRuntime, actor: "app")
+    store.locateInbox(agentID: id, at: pane)
+    agents.removeAll { $0.pane == pane }
+    agents.append((pane, id))
+  }
+
+  /// `agents resume` for an agent that is in no Mission.
+  private func resumeCoordinator(_ id: String) async -> CommandResponse {
+    await resume(
+      id,
+      member: .init(
+        worktree: { [unowned self] in .ready(worktrees[0]) },
+        launch: { [unowned self] _, worktree, resume in
+          let pane = UUID()
+          resumedCoordinators.append(id)
+          waiting[resume.agentID] = pane
+          agents.append((pane, nil))
+          _ = worktree
+          return .success(pane)
+        }))
+  }
+
+  /// The person resumes the agent of a closed Mission with `prowl agents resume`. With `waits`, its pane is open and
+  /// Prowl did not see the agent there yet.
+  func resumeOutside(_ id: String, waits: Bool = false) throws -> UUID {
+    let pane = UUID()
+    if waits {
+      waiting[id] = pane
+      agents.append((pane, nil))
+    } else {
+      try restart(id, in: pane)
+    }
+    return pane
+  }
+
+  /// As in the app: the interrupted tasks move, and one line has them with the unread items.
+  private func continueTasks(of id: String, at target: TabResolvedTarget) throws -> AgentDispatchResumption {
+    let pane = try #require(UUID(uuidString: target.paneID))
+    let result = dispatches.resumeDispatches(to: try binding(target), actor: "app")
+    try queue.restoreInbox(id, at: pane, moved: result.assignments)
+    return result
+  }
+
+  /// Stands in for `AgentResumeCommandHandler`, which has its own tests.
+  private func resume(_ id: String, member: AgentResumeCommandHandler.MemberLaunch) async -> CommandResponse {
+    func refused(_ code: String) -> CommandResponse {
+      CommandResponse(ok: false, command: "agents.resume", schemaVersion: "", error: .init(code: code, message: code))
+    }
+    while dispatches.isSettlingLoss(agentID: id) { try? await Task.sleep(for: .milliseconds(20)) }
+    if waiting[id] == nil {
+      guard !failingResumes.contains(id) else { return refused(CLIErrorCode.agentResumeUnsupported) }
+      guard case .ready(let worktree) = member.worktree() else { return refused("WORKTREE") }
+      guard AgentRuntimeAdapterRegistry.canResume(profile.runtime) else {
+        return refused(CLIErrorCode.agentResumeUnsupported)
+      }
+      guard case .success = await member.launch(profile, worktree, .init(agentID: id, sessionID: "session")) else {
+        return refused("LAUNCH")
+      }
+    }
+    let opened = waiting[id]
+    if let opened { duringResume(id, opened) }
+    if holdsResumes.contains(id) { await withCheckedContinuation { heldResumes.append($0) } }
+    guard let pane = waiting[id], pane == opened, !isWaitingForAgent else {
+      return refused(CLIErrorCode.agentResumeFailed)
+    }
+    waiting[id] = nil
+    do {
+      try restart(id, in: pane)
+      let result = try continueTasks(of: id, at: target(worktrees[0], pane: pane.uuidString))
+      return CommandResponse(
+        ok: true, command: "agents.resume", schemaVersion: "",
+        data: try RawJSON(
+          encoding: AgentsResumePayload(
+            agentID: id, pane: .init(id: pane.uuidString, handle: nil), runtime: profile.runtime.rawValue,
+            sessionID: "session", profile: .init(id: profile.id.uuidString, name: profile.name),
+            dispatchIDs: result.moved)))
+    } catch {
+      return refused("RECORD")
+    }
   }
 
   private func makeNewWorktree() -> CommandResponse {

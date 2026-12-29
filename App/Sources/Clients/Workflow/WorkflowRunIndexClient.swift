@@ -38,6 +38,14 @@ nonisolated struct WorkflowRunIndexClient: Sendable {
   var delete: @MainActor @Sendable ([UUID]) throws -> Void
   /// The runs that this launch marked as interrupted.
   var interrupted: @MainActor @Sendable () -> [UUID]
+  var startGate: @MainActor @Sendable (WorkflowHistoryIndex, GateAttempt) throws -> Void = { _, _ in
+    throw CoordinationStore.Failure.database
+  }
+  var protectedRuns: @MainActor @Sendable () throws -> Set<UUID> = { [] }
+  var gateWait: @MainActor @Sendable (UUID, String) -> AsyncStream<Void>? = { _, _ in nil }
+  var wakeGate: @MainActor @Sendable (UUID) -> Void = { _ in }
+  var deferGateResult: @MainActor @Sendable (WorkflowHistoryIndex) -> Void = { _ in }
+  var released: @MainActor @Sendable (UUID) -> Void = { _ in }
 }
 
 nonisolated extension WorkflowRunIndexClient {
@@ -56,7 +64,13 @@ nonisolated extension WorkflowRunIndexClient {
       all: { try store.workflowRuns() },
       find: { try store.workflowRun(id: $0) },
       delete: { try store.deleteWorkflowRuns($0) },
-      interrupted: { store.interruptedRuns }
+      interrupted: { store.interruptedRuns },
+      startGate: { try store.saveWorkflowRun($0, gate: $1) },
+      protectedRuns: { try Set(store.runningGates().compactMap(\.run)) },
+      gateWait: { store.gateWait($0, mission: $1) },
+      wakeGate: { store.wakeGate($0) },
+      deferGateResult: { store.pendingGateResults[$0.id] = $0 },
+      released: { store.gateReleased($0) }
     )
   }
 

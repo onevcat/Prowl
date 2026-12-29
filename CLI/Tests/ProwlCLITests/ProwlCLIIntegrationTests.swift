@@ -47,6 +47,7 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     XCTAssertTrue(help.stdout.contains("close"))
     XCTAssertTrue(help.stdout.contains("skills"))
     XCTAssertTrue(help.stdout.contains("canvas"))
+    XCTAssertFalse(help.stdout.contains("mission "), "Missions must stay out of root help until K4")
     XCTAssertTrue(help.stdout.contains("handoff"), "Retired handoff must remain discoverable for one release")
     XCTAssertTrue(
       help.stdout.contains("prowl skills install"),
@@ -426,6 +427,28 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     let rendered = try jsonObject(from: result.stdout)
     XCTAssertEqual(rendered["command"] as? String, "agents.signal")
     XCTAssertEqual(rendered["schema_version"] as? String, "prowl.cli.agents.signal.v1")
+  }
+
+  func testGateRetryNamesTheAttemptOverTheSocket() throws {
+    var task = TaskReadPayload(
+      id: "t1", assignment: 2, giver: "pane:a", target: makeTabTarget(), prompt: "Review", state: .completed)
+    task.submission = 3
+    task.awaitingDecision = false
+    task.gate = TaskGatePayload(workflow: "pair", attempt: 5, state: .queued, run: nil)
+    let response = try CommandResponse(
+      ok: true, command: "task.gate", schemaVersion: "prowl.cli.task.gate.v1", data: RawJSON(encoding: task))
+    let (request, result) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "gate"), response: response,
+      args: ["task", "gate", "t1", "--retry", "--assignment", "2", "--submission", "3", "--attempt", "4"])
+    XCTAssertEqual(result.exitCode, 0)
+    let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: request)
+    guard case .task(let input) = envelope.command else { return XCTFail("Expected task.gate") }
+    XCTAssertEqual(input.action, .gate)
+    XCTAssertEqual(input.gate, .retry)
+    XCTAssertEqual(input.assignment, 2)
+    XCTAssertEqual(input.submission, 3)
+    XCTAssertEqual(input.attempt, 4)
+    XCTAssertTrue(result.stdout.contains("Gate pair, attempt 5: queued."), result.stdout)
   }
 
   func testDispatchRoundTripsOverSocketWithStdinPrompt() throws {
@@ -1411,6 +1434,14 @@ final class ProwlCLIIntegrationTests: XCTestCase {
   }
 
   // MARK: - mission
+
+  func testMissionForceCloseIsNotACommand() throws {
+    let result = try runProwl(
+      args: ["mission", "close", "m1", "--force"],
+      environment: [ProwlSocket.environmentKey: temporarySocketPath(suffix: "mission-close")])
+    XCTAssertEqual(result.exitCode, 64)
+    XCTAssertTrue(result.stderr.contains("--force"), result.stderr)
+  }
 
   func testMissionStatusRoundTripsOverSocket() throws {
     let mission = MissionStatus(
@@ -3144,7 +3175,9 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     let record = AgentsGoneAgent(
       agentID: "A1", profile: AgentsGoneProfile(id: "P1", name: "Reviewer"), runtime: "claude",
       sessionID: "8d1f6936", worktree: AgentsGoneWorktree(id: "/repo", path: "/repo", branch: "main"),
-      lastPane: "6E1A2A10-D99F-4E3F-920C-D93AA3C05764", goneReason: "agent-exit", changed: "2026-12-22T03:58:42Z")
+      lastPane: "6E1A2A10-D99F-4E3F-920C-D93AA3C05764", goneReason: "agent-exit",
+      // The command uses the real clock and lists only the last 7 days.
+      changed: Date(timeIntervalSinceNow: -3_600).formatted(.iso8601))
     let response = try CommandResponse(
       ok: true,
       command: "agents",

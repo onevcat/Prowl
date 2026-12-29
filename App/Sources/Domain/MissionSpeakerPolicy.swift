@@ -103,7 +103,9 @@ nonisolated enum MissionSpeakerPolicy {
   ) -> MissionBoundaryRefusal? {
     if sender.membership != nil, !isItself {
       return .init(
-        message: "This pane belongs to a member of a Mission. Run the command in the current pane of the member itself."
+        message:
+          "This pane belongs to a member of a Mission. Run the command in the current pane of the member itself. "
+          + "After a resume, Prowl must first confirm the session there. Try again in a moment."
       )
     }
     switch action {
@@ -111,7 +113,8 @@ nonisolated enum MissionSpeakerPolicy {
       guard sender.membership != nil else { return nil }
       return .init(
         message: "A member of a Mission does not start agents with this command. "
-          + "Use prowl mission assign for a seat, or prowl mission start for a separate piece of work.")
+          + "Use prowl mission assign for a seat (with --resume for a member that is gone), "
+          + "or prowl mission start for a separate piece of work.")
     case .startWorkflow, .takeWorkflowRole, .deliverForRole, .cancelWorkflow:
       return workflowRefusal(action, from: sender, to: target)
     case .task:

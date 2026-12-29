@@ -94,7 +94,9 @@ Errors, in the order that Prowl checks them:
 - `TARGET_NOT_UNIQUE`: more than one record starts with the given characters. The message names their IDs.
 - `AGENT_NOT_FOUND`: no record has the ID, or starts with it when it has at least 4 characters.
 - `AGENT_RESUME_UNSUPPORTED`: the runtime of the record has no resume form (every runtime
-  except Claude Code, Codex, and the `prowl-stub` of Debug builds, which takes `--resume <id>`).
+  except Claude Code, Codex, and the `prowl-stub` of Debug builds, which takes `--resume <id>`), or the
+  agent is a member of a Mission. `details.reason` is then `mission-member`, and the message names the member and the
+  [`mission assign`](mission.md) command that resumes it.
 - `AGENT_RESUME_REFUSED`, with `details.reason`: `session-unknown` (Prowl never knew the
   session with `exact` confidence), `live` (the process still runs or the roster still
   shows a live agent), `pane-live` (the last pane of a gone record hosts an agent again),

@@ -352,7 +352,7 @@ extension ProwlApp {
     let attached: PreparedAgentProfileLaunch
     let prepared = await prepareWorkflowLaunch(
       worktree: worktree, frozenPlan: frozenPlan, request: request, terminalManager: terminalManager)
-    switch prepared {
+    switch requirePlace(missionPlace, for: prepared, terminalManager: terminalManager) {
     case .failure(let error):
       rollback(closing: nil)
       return .failure(error)
@@ -417,6 +417,18 @@ extension ProwlApp {
           displayName: request.profile.name,
           agent: request.profile.agent),
         dispatchID: dispatchID))
+  }
+
+  /// The Mission can close during the preparation. Then the role must not start.
+  @MainActor
+  private static func requirePlace(
+    _ place: MissionWorkflowPlace?,
+    for prepared: Result<PreparedAgentProfileLaunch, WorkflowLaunchError>,
+    terminalManager: WorktreeTerminalManager
+  ) -> Result<PreparedAgentProfileLaunch, WorkflowLaunchError> {
+    guard case .success(let launch) = prepared, let failure = place?.launchFailure() else { return prepared }
+    terminalManager.discardPreparedAgentProfileLaunch(launch)
+    return .failure(failure)
   }
 
   /// Placement, A2 preflight with the placeholder prompt, then the kickoff prompt and the
@@ -575,7 +587,16 @@ extension ProwlApp {
     )
     dependencies.missionGuard = makeMissionCommandGuard(
       appStore: appStore, terminalManager: terminalManager, resolveCaller: terminalManager.callerPane(for:))
-    return WorkflowRuntimeCoordinator(dependencies: dependencies)
+    dependencies.gateStore = terminalManager.missions
+    let coordinator = WorkflowRuntimeCoordinator(dependencies: dependencies)
+    if let store = dependencies.gateStore {
+      let runner = GateRunner(store: store, runtime: coordinator) {
+        makeWorkflowRuntimeSnapshot(appStore: appStore, terminalManager: terminalManager)
+      }
+      coordinator.gateRunner = runner
+      runner.install()
+    }
+    return coordinator
   }
 
   /// The `WORKFLOW_DELIVERY_REQUIRED` refusal of `agents dispatch-complete` for a pane whose

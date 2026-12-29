@@ -32,8 +32,7 @@
     ["mission.started", "mission"],
     ["completed", "second"]
   ],
-  "restarts": {
-    "returned first": "The person returned a result, and the lead holds the brief again."
-  },
+  "restarts": {},
+  "summary": ["needs_you", "The lead sent the result. You must accept or return it."],
   "receipts": {}
 }

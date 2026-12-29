@@ -123,7 +123,10 @@ struct MissionCommandGuard {
       return (.agent(party, isItself: false), PaneMaker(surfaceID: pane, agentID: party.agentID))
     }
     let place = try place(pane)
-    if let place, place.isItself { return itself(place.party, at: pane) }
+    // A resumed pane has its place at once. It has the authority of the member only when Prowl confirmed its session.
+    if let place, place.isItself, let id = place.party.agentID, id == agentID(pane) {
+      return itself(place.party, at: pane)
+    }
     let maker = maker(pane)
     // An agent that a member started in its own shell pane is still inside the limits of that member.
     if let maker, let party = try party(of: maker), party.membership != nil {
@@ -214,7 +217,7 @@ struct MissionCommandGuard {
     switch input {
     case .status, .log, .card: []
     // `MissionTeamCommands` checks which agent is the parent or the lead.
-    case .start, .assign: [(.task, nil)]
+    case .start, .assign, .dismiss, .close, .reopen, .resume: [(.task, nil)]
     case .report, .message: [(.report, .caller)]
     case .reply(let input): [(.reply, .asker(questionID: input.id))]
     }
@@ -231,7 +234,7 @@ struct MissionCommandGuard {
   private func checks(for input: TaskInput) -> [(MissionSpeakerAction, Subject?)] {
     switch input.action {
     case .read: []
-    case .done, .fail, .accept, .return, .cancel: [(.task, nil)]
+    case .done, .fail, .accept, .return, .cancel, .gate: [(.task, nil)]
     case .move: [(.task, nil)] + on(input.destination.map { .pane($0) }, .moveTask)
     }
   }

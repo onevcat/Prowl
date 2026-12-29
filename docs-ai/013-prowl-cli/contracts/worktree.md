@@ -423,7 +423,7 @@ The app takes each code from the case of a structured failure, never from locali
 | `TARGET_NOT_UNIQUE` | The reference matches more than one worktree. `details.candidates[]` has `id`, `name` and `path` |
 | `NOT_GIT_REPOSITORY` | The target is a plain folder or a workspace |
 | `WORKTREE_IS_MAIN` | The target is the main worktree of its repository |
-| `WORKTREE_BUSY` | Another operation holds the worktree. `details.reason` is `archiving`, `creating`, `deleting` or `repository_removing` |
+| `WORKTREE_BUSY` | Another operation holds the worktree. `details.reason` is `archiving`, `creating`, `deleting`, `repository_removing` or `mission`. For `mission`, `details.mission_ids` lists the open Missions in the order to close them, including open children in other worktrees. `--force` does not override this refusal |
 | `WORKTREE_PROTECTED` | Without `--force`: the archive would close terminal work that Prowl protects. `details.panes[]` has `id`, `tab_id` and `reasons` (`agent_active`: an agent works or waits; `long_running_command`; `recent_input`) |
 | `ARCHIVE_SCRIPT_FAILED` | The archive script failed. The worktree is not archived, and its terminals stay. `details.output_tail` has the last lines of the script (at most 20, oldest first) and `details.exit_code` its exit code; `details` is absent when the script gave neither |
 | `WORKTREE_ARCHIVE_FAILED` | The archive failed for another reason; see below |
@@ -435,7 +435,9 @@ The app takes each code from the case of a structured failure, never from locali
   a remote folder. The message says which of the two did not end. The worktree is archived:
   do not archive it again.
 - **No details:** the project list did not load in 30 seconds, the worktree was removed
-  while its archive ran, or the command was cancelled.
+  while its archive ran, the command was cancelled, or Prowl could not check Mission use.
+  If another instance owns the coordination data, use that instance. If Prowl could not open
+  the data, repair the storage and restart Prowl. Neither case allows `--force`.
 
 Text mode prints, under the error line: the protected panes with their reasons, the lines of
 `output_tail`, the candidates of an ambiguous reference, or the worktree of the `archived`

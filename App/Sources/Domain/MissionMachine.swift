@@ -9,9 +9,14 @@ nonisolated struct MissionMachine {
     case restart
     /// The parent accepted the result.
     case accepted
-    /// The parent or the lead gave a new task. The first brief comes before the start is complete.
+    /// The parent or the lead gave a new task. The first brief comes before the start is complete, and the first task
+    /// of a new session comes before the lead is back.
     case newTask
     case close(openChildren: [String])
+    /// The places of the members are reserved. The lead then brings it to `running`.
+    case reopen
+    /// The lead lost its pane before the reopen was complete.
+    case reopenFailed
   }
 
   let state: MissionState
@@ -22,14 +27,16 @@ nonisolated struct MissionMachine {
     case (.close(let children), _):
       guard children.isEmpty else { throw MissionRefusal.openChildren(children) }
       return .closed
-    case (.leadStarted, .starting), (.newTask, .completed): return .running
-    case (.restart, .running): return .interrupted
+    case (.leadStarted, .starting), (.leadStarted, .interrupted), (.newTask, .completed): return .running
+    case (.restart, .running), (.reopen, .closed), (.reopenFailed, .running): return .interrupted
     // The person can accept a result while the lead is not resumed. A close stays final.
     case (.accepted, .running), (.accepted, .interrupted): return .completed
-    case (.leadStarted, .running), (.leadStarted, .interrupted), (.leadStarted, .completed),
-      (.newTask, .running), (.newTask, .starting), (.accepted, .completed), (.restart, .interrupted),
+    case (.leadStarted, .running), (.leadStarted, .completed),
+      (.newTask, .running), (.newTask, .starting), (.newTask, .interrupted), (.accepted, .completed),
+      (.restart, .interrupted),
       (.restart, .completed),
-      (.restart, .closed), (.accepted, .closed):
+      (.restart, .closed), (.accepted, .closed), (.reopenFailed, .interrupted),
+      (.reopenFailed, .completed):
       return nil
     default: throw MissionRefusal.wrongState(state)
     }
@@ -44,15 +51,20 @@ nonisolated struct MissionMachine {
 /// Fixed defaults. A coordinator uses one level of the tree and is not a live member.
 nonisolated enum MissionLimits {
   static let depth = 3
+  /// Members that start or are live, with the lead. A member that is gone does not count.
   static let members = 6
   static let live = 20
 }
 
 nonisolated enum MissionRefusal: Error, Equatable {
-  case worktreeInUse([String])
+  case worktreeInUse([MissionRecord])
   case worktreeMissing
+  /// The path has a different worktree than at the start of the Mission.
+  case worktreeChanged
   /// Something else holds the worktree, for example an archive.
   case worktreeBusy(String)
+  case allPaused
+  case paused(String)
   case depthLimit
   case memberLimit
   case liveLimit
@@ -63,6 +75,10 @@ nonisolated enum MissionRefusal: Error, Equatable {
   case notFound
   case wrongState(MissionState)
   case openChildren([String])
+  /// The Mission of the parent agent is closed.
+  case parentClosed(String)
+  /// The Mission closed before its lead had a session, so a reopen has nothing to continue.
+  case neverStarted
   /// The launch was released, or another launch replaced it.
   case launchEnded
   case memberNotGone
@@ -96,7 +112,7 @@ nonisolated struct MissionSeat: Codable, Equatable {
   let profileID: String
 }
 
-nonisolated enum MissionParent: Equatable {
+nonisolated enum MissionParent: Hashable {
   case person
   /// A coordinator or a member of another Mission.
   case agent(agentID: String)
@@ -124,6 +140,12 @@ nonisolated struct MissionRecord: Equatable {
   let seats: [MissionSeat]
   /// The name of the body with the instructions of the team.
   let protocolBody: String?
+  /// The person saw that the Mission is completed.
+  var isSeen = false
+  /// The IDs of the members that ran at the last close.
+  var membersAtClose: [String] = []
+  /// The IDs of the members that ran at the last quit and did not get a pane after it.
+  var membersAtQuit: [String] = []
 }
 
 /// One reserved place among the live members. A new launch of a member has a new ID.
@@ -165,6 +187,18 @@ nonisolated struct MissionMember: Equatable {
   let state: MissionMemberState
 
   var isLead: Bool { seat == MissionSeat.lead }
+  /// It has no pane and no place among the live members, and can come back.
+  var isAway: Bool { state == .gone || state == .dismissed }
+
+  /// The command that gives work to it. The parent and the person must name the Mission.
+  var assignCommand: String {
+    "prowl mission assign \(name)" + (isLead ? " --mission \(missionID)" : "")
+  }
+
+  /// The command that continues its session after a quit. For the lead it brings back the whole team.
+  var resumeCommand: String {
+    isLead ? "prowl mission resume \(missionID)" : assignCommand + " --resume"
+  }
 }
 
 /// What a pane is for the Missions.

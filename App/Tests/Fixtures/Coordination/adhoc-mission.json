@@ -40,8 +40,7 @@
     ["accepted", "brief"],
     ["mission.completed", "mission"]
   ],
-  "restarts": {
-    "completed one": "The team works. The brief is open and one result waits for the lead."
-  },
+  "restarts": {},
+  "summary": ["completed", "The result is accepted."],
   "receipts": {}
 }

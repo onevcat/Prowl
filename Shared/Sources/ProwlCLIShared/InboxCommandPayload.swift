@@ -50,10 +50,14 @@ public struct InboxItem: Codable, Sendable, Equatable {
     case moved
     /// A member of a Mission is gone, and it still held tasks of the recipient.
     case memberGone = "member_gone"
+    /// The last session of a member could not continue after a quit, so it works on in a new one.
+    case memberNewSession = "member_new_session"
     /// The Mission got new work after its result, so the result needs no decision. A new one follows.
     case resultVoid = "result_void"
     /// From the lead of a Mission to its parent. It needs no action.
     case progress
+    /// To the parent agent: the person closed the Mission in the app.
+    case missionClosed = "mission_closed"
   }
 
   public enum State: String, Codable, Sendable {

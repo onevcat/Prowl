@@ -237,7 +237,10 @@ struct RepositoriesFeature {
   enum WorktreeLifecycleAction: Equatable {
     case requestArchiveWorktree(Worktree.ID, Repository.ID)
     case requestArchiveWorktrees([ArchiveWorktreeTarget])
-    case archiveWorktreeConfirmed(Worktree.ID, Repository.ID)
+    case archiveWorktreeConfirmed(Worktree.ID, Repository.ID, automatic: Bool = false)
+    case requestCloseWorktreeMissions([Worktree.ID])
+    case closeWorktreeMissions(MissionProtection)
+    case dismissMissionProtection
     /// Archives for a caller that waits (docs-ai 013.003): no alert and no toast, an alert
     /// that shows stays, and the outcome goes to `backgroundWorktreeArchiveOutcomes`.
     case archiveWorktreeInBackground(requestID: UUID, Worktree.ID, Repository.ID)
@@ -253,7 +256,7 @@ struct RepositoriesFeature {
     case deleteWorktreePromptDeleteBranchChanged(Bool)
     case deleteWorktreePromptConfirmed
     case deleteWorktreePromptDismissed
-    case deleteWorktreeConfirmed(Worktree.ID, Repository.ID, deleteBranch: Bool)
+    case deleteWorktreeConfirmed(Worktree.ID, Repository.ID, deleteBranch: Bool, automatic: Bool = false)
     case worktreeDeleted(
       Worktree.ID,
       repositoryID: Repository.ID,
@@ -458,6 +461,7 @@ struct RepositoriesFeature {
     var pendingWorktrees: [PendingWorktree] = []
     var pendingSetupScriptWorktreeIDs: Set<Worktree.ID> = []
     var pendingTerminalFocusWorktreeIDs: Set<Worktree.ID> = []
+    var missionProtection: MissionProtection?
     var archivingWorktreeIDs: Set<Worktree.ID> = []
     var archiveScriptProgressByWorktreeID: [Worktree.ID: ArchiveScriptProgress] = [:]
     var deletingWorktreeIDs: Set<Worktree.ID> = []
@@ -847,6 +851,7 @@ struct RepositoriesFeature {
     case worktreeCreated(Worktree)
   }
 
+  @Dependency(MissionWorktreeGuard.self) var missionGuard
   @Dependency(TerminalClient.self) var terminalClient
   @Dependency(AnalyticsClient.self) var analyticsClient
   @Dependency(GitClientDependency.self) var gitClient

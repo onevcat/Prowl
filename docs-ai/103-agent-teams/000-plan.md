@@ -867,6 +867,17 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
+- 2026-12-29 — [Close](035-close-and-reopen.md) (B3a, part 1). `mission close` and **Close Missions…** end a Mission with
+  its panes and release its worktree. Only the person can close one that has open work.
+- 2026-12-29 — [The Mission summary](036-mission-summary.md) (B5, part 1). `mission status` has the state and the line that
+  each surface will show. A task at the return limit is not a problem.
+- 2026-12-29 — [Mission pause](038-mission-pause.md) (B4a). The switch for all Missions and the pause of one
+  Mission are independent. Only the person can end a pause.
+- 2026-12-29 — [B13a](030-b13a-worktree-guard.md) (#1340). An open Mission prevents archive and delete.
+  Only the person can close the listed Missions in the app. Cleanup needs a new request.
+  The Release switch moves to a separate PR for the person to decide on at K4.
+- 2026-12-29 — [Member sessions, part 1](034-member-sessions.md) (#1345, B1c). `mission assign --resume | --new` for a member and
+  for the lead. A member that is gone keeps its tasks and gives its place among the six away.
 - 2026-12-29 — [Reports and Needs You](032-reports-and-needs-you.md) (B2, #1344). The lead reports progress and questions,
   and the tree of Missions gives the next party. Requests move to B4b.
 - 2026-12-29 — [A process that left the process tree](031-mission-boundaries.md#a-process-that-left-the-process-tree).
@@ -1008,3 +1019,4 @@ Mission runs normally; a drill-down does not leave the view.
   See [004-worktree-create.md](004-worktree-create.md).
 - Updated 2026-12-20: A1b adds the experimental `prowl worktree archive` command.
   See [005-worktree-archive.md](005-worktree-archive.md).
+- Updated 2026-12-29: C3a records and runs submit gates. See [040-gate-attempts.md](040-gate-attempts.md).

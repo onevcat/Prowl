@@ -38,6 +38,7 @@ The runners resolve each alias to the ID returned at runtime. Do not put dates, 
 | `events` | Pairs of event kind and alias in commit order. Dispatch events omit the prefix. Message events keep `message.`. |
 | `restarts` | Points where the real app also quits and starts again, each with its reason. A point is an event such as `returned x`. A repeated event has a number: `completed x 2`. `inbox-states` adds the points in `deliveryStops`. The Swift harness ignores this field and quits after every event. |
 | `recorded` | Only in a recording: the commands that each agent sent, in order, and the ends of its turns. The runners ignore it. `record.py compare` shows how two recordings differ. |
+| `summary` | Only in a `mission` trace: the state and the line of `prowl mission status` after the last step, when each agent ended its turn. Absent when the Mission is closed then. |
 | `receipts` | Final summary by task alias, checked against the dispatch ID and worker pane. |
 
 A trigger can write at most one event. A worker receiving a dispatch must first
@@ -100,7 +101,8 @@ original app's preferences domain in use.
 
 Run `make test` for the in-process harness and `make acceptance` for real panes.
 The in-process harness also runs once per nonempty event prefix. The real app runs only the prefixes in
-`restarts`, or all of them with `--all`. Restart reads the
+`restarts`, or all of them with `--all`. The events of one step in a `mission` trace are the same stop, so
+`--all` runs it once, with the name of the last event. Restart reads the
 same database with no live workers. A completed receipt survives unchanged and
 a pending dispatch produces one interruption. A task that was already interrupted keeps its
 cause and writes no event. Each inline message still held at quit
@@ -129,6 +131,9 @@ agent. A second role is an agent in no Mission. The members are new panes, and `
 - `reports` sends questions up and answers down, and refuses a result for each kind of open work.
 - `forced-result` sends a result with open work, and gives new work after a result.
 - `boundaries` tries commands from inside and outside of the team.
+- `member-sessions` closes the panes of a member and of the lead, and gives them a session again.
+- `close-reopen` closes a team, opens it again with the same sessions, and gives it a new brief.
+- `restart-tree` quits in the middle of the work and brings back the coordinator and its team with one command.
 
 | Step | Meaning |
 | --- | --- |
@@ -137,6 +142,13 @@ agent. A second role is an agent in no Mission. The members are new panes, and `
 | `["type", "lead"]` | The person types into the pane of the lead. No event. |
 | `["done", alias]`, `["report", alias]` | The holder submits a task, or the lead submits a brief. A new alias in `report` is a brief that the command opens. |
 | `["accept", alias]`, `["return", alias]` | The giver decides. With a third item `parent`, the parent decides, and that answers the question of `limit`. |
+| `["close", member]` | The person closes the pane. The pending task of the member becomes `interrupted`, and the agent that gives work to it reads one notice. |
+| `["resume", member]` | That agent runs `mission assign <member> --resume`. The interrupted task comes back at the next assignment, with the results that arrived meanwhile. |
+| `["renew", alias, member]` | The lead gives a live member a new session with a new task. This is refused until the turn of the member ends. The last pane closes. |
+| `["tell", member]` | The lead sends a message that the member does not read. The next `resume` brings it back, and the member reads it. No event. |
+| `["stays", member]` | `mission dismiss` is refused for open work. No event. |
+| `["dismiss", member]`, `["force-dismiss", member]` | The lead dismisses a member, and its pane closes. Without force it can have only a submission, and a return of that submission changes nothing. With force, its open tasks are cancelled. |
+| `["move", alias, seat]` | The lead gives a submission to the one live member of the seat. |
 | `["end", role]` | The agent ends its turn. No reminder and no "no answer" can follow. |
 | `["ask", question]`, `["reply", question]` | The lead asks its parent, and the parent answers. Each one arrives as one line. |
 | `["forward", question, up]` | The parent passes the question to the person as `up`. |
@@ -146,6 +158,15 @@ agent. A second role is an agent in no Mission. The members are new panes, and `
 | `["force", brief, item…]`, `["refuse-accept", brief, item…]` | The same list for a forced report, and for its accept. |
 | `["limit", alias, question]` | The third return of the lead asks its parent and changes nothing. |
 | `["stale", brief]` | The parent accepts a result that new work made void. Prowl refuses it. |
+| `["refuse-close", caller, item…]` | The caller tries `mission close`. Prowl refuses it with this open work, for example `pane lead` for an agent in a turn. No pane closes. |
+| `["close-mission", caller]` | The Mission closes. The panes of its members close, and all other panes stay. |
+| `["reopen", caller, member…]` | The Mission opens again, and these members continue their sessions, the lead first. They have no task. |
+| `["brief", alias]` | The parent gives the lead a new brief. |
+| `["add", alias, seat]` | The lead gives a task to one more member of the seat. |
+| `["quit", member…]` | The app quits and starts again. The pending tasks become `interrupted`. Prowl does not know the sessions of these members then. |
+| `["stranger"]` | The person starts an agent with the Profile of the parent. Prowl refuses it as the parent. No event. |
+| `["resume-tree", caller]` | `mission resume` brings back the parent, the lead and the members. A member of `quit` gets a new session. The digest of the lead names each submission that it did not decide. A second command changes nothing. |
+| `["archive"]` | The worktree of the closed Mission can be archived. |
 | `["abandon", alias, role]` | An agent that did not give the task tries `agents dispatch-abandon`. |
 
 A member ends its turn after `done`. A task is read at once after each delivery, and so is each line to the parent
@@ -167,6 +188,24 @@ The steps of `boundaries` add no event to the log of the team:
 
 `action` is `message`, `send`, `dispatch`, `launch` (a new agent), `accept` (the target is a task) or `workflow` (the
 target is the source pane). The process layer asks only the policy about these commands, and the real app runs them.
+
+`pause` starts a team and gives a task to a member. The private Debug copy plays the person's
+choices in a fixed order. Only this fixture sets `PROWL_ACCEPTANCE_PAUSE=1`. No CLI command can
+change a pause. On restart, the fixture checks the stored pause without playing those choices again.
+
+| Step | Meaning |
+| --- | --- |
+| `["pause"]` | Pause the team, then pause all Missions. |
+| `["queue-task", alias, member]` | Give another task to the busy member. The member can finish the first task. Neither the new task nor the result reaches its recipient yet. |
+| `["continue", alias, finished]` | End the global pause. Both lines still wait. End the team pause and check that each line arrives once. |
+| `["paused-child", "lead"]` | The lead starts a child Mission. Its result waits while the child is paused. The lead gets one line after the pause and accepts the result. The child has a separate log. |
+
+`merged-while-working` uses the same steps as `adhoc-mission` and `manual-start`. It runs each variant
+with both Archive and Delete. A local `gh` substitute reports a merge for the team and a control worktree.
+For the points in `mergeAfterRestart` it waits until the app has restarted: the Mission is interrupted
+or, with `--all`, already complete. In the other runs it reports the merge before the quit: while the
+lead works, while the parent decides, or after the parent accepts. The first two quit points both finish
+the start step, on opposite sides of the merge.
 
 ### Questions
 

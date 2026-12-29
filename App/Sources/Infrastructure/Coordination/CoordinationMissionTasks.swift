@@ -45,6 +45,8 @@ extension CoordinationStore {
     guard let mission = try mission(id: id) else { throw MissionRefusal.notFound }
     guard let state = try MissionMachine(state: mission.state).apply(event) else { return }
     try setState(state, of: id, actor: actor)
+    // The person that accepts the result knows that the Mission is completed.
+    if event == .accepted { try setSeen(actor == TaskParty.person.stored, of: id) }
   }
 
   /// A task that never reached its member goes away. When it had started a completed Mission again, the Mission is
@@ -97,47 +99,72 @@ extension CoordinationStore {
 
   // MARK: - A member is gone
 
-  /// One notice for each party that gave this member a task without a result. The person gets one for each lead that
-  /// is gone.
+  /// The agent is a member of a Mission that is not closed. Its session can always start again, so it keeps its
+  /// tasks when it is gone.
+  func openMissionMember(agentID: String) throws -> MissionMember? {
+    guard let member = try missionMember(agentID: agentID), let mission = try mission(id: member.missionID),
+      mission.state != .closed
+    else { return nil }
+    return member
+  }
+
+  /// Something waits for this agent, so a new session of it has something to do.
+  func hasOpenWork(agentID: String) throws -> Bool {
+    try !interruptedDispatches(agentID: agentID).isEmpty
+      || !obligations(of: agentID, hasBackgroundWork: false).isEmpty
+  }
+
+  /// One notice for each party that gave this member a task without a result, and for the parent when the lead is gone.
   func memberGoneNotices(memberID: String, reason: AgentRecord.GoneReason) throws -> [TaskNotice] {
     guard
-      let member = try database.run(
-        "SELECT mission_id, name, agent_id, seat FROM mission_members WHERE id = ?", [memberID]
-      ).first, !member[2].isEmpty, let mission = try self.mission(id: member[0])
+      let row = try database.run("SELECT agent_id FROM mission_members WHERE id = ?", [memberID]).first,
+      !row[0].isEmpty,
+      let member = try missionMember(agentID: row[0]), let mission = try mission(id: member.missionID)
     else { return [] }
     let tasks = try dispatches(
       where: """
         json_extract(binding, '$.task.mission') = ? AND json_extract(binding, '$.agent_id') = ?
           AND json_extract(binding, '$.task.decision') IS NULL AND state IN ('pending', 'interrupted', 'gone')
-        """, [member[0], member[2]])
-    var givers: [String] = []
-    // Without its lead a Mission stands still, also when no task is open. A completed one has nothing to do.
-    if member[3] == MissionSeat.lead, mission.parent == .person, ![.completed, .closed].contains(mission.state) {
-      givers.append(Self.personID)
-    }
-    for giver in tasks.compactMap({ $0.binding?.task?.giverID }) where !givers.contains(giver) {
-      givers.append(giver)
-    }
+        """, [mission.id, row[0]])
+    // Without its lead a Mission stands still, also when the brief is submitted. A completed one has nothing to do.
+    let needsLead = member.isLead && ![.completed, .closed].contains(mission.state)
+    let givers = self.givers(of: tasks, startingWith: needsLead ? Self.receiverID(mission.parent) : nil)
     return givers.map { giver in
       let isPerson = giver == Self.personID
       var item = InboxItem(
-        id: UUID().uuidString, kind: .memberGone, sender: "Prowl", senderAgentID: isPerson ? member[2] : nil,
+        id: UUID().uuidString, kind: .memberGone, sender: "Prowl", senderAgentID: isPerson ? member.agentID : nil,
         wake: true)
-      item.missionID = isPerson ? member[0] : nil
+      item.missionID = mission.id
       return TaskNotice(
         recipient: giver, item: item,
         body: Self.memberGoneText(
-          member: member[1], mission: member[0], reason: reason,
+          member, reason: reason,
           tasks: tasks.filter { $0.binding?.task?.giverID == giver }))
     }
   }
 
+  /// The person can be one of them.
+  func givers(of tasks: [AgentDispatchSnapshot], startingWith first: String?) -> [String] {
+    tasks.compactMap { $0.binding?.task?.giverID }.reduce(into: first.map { [$0] } ?? []) { givers, giver in
+      if !givers.contains(giver) { givers.append(giver) }
+    }
+  }
+
   private static func memberGoneText(
-    member: String, mission: String, reason: AgentRecord.GoneReason, tasks: [AgentDispatchSnapshot]
+    _ member: MissionMember, reason: AgentRecord.GoneReason, tasks: [AgentDispatchSnapshot]
   ) -> String {
-    let cause = reason == .paneClosed ? "Its pane closed." : "Its agent ended."
-    var lines = ["Member \(member) of Mission \(mission) is gone. \(cause)"]
-    guard !tasks.isEmpty else { return lines[0] }
+    let cause =
+      switch reason {
+      case .paneClosed: "Its pane closed."
+      case .agentExit: "Its agent ended."
+      case .restart: "Prowl could not start it after the restart."
+      }
+    var lines = [
+      "Member \(member.name) of Mission \(member.missionID) is gone. \(cause)",
+      "It keeps its open tasks. To continue its session: \(member.assignCommand) --resume",
+      "To give it a new session: \(member.assignCommand) --new",
+    ]
+    guard !tasks.isEmpty else { return lines.joined(separator: "\n") }
     lines.append("These tasks have no result:")
     for item in tasks {
       guard let task = item.binding?.task else { continue }

@@ -31,10 +31,25 @@ nonisolated enum AgentLineOutcome: Equatable, Sendable {
   case submitted(replacedDraft: AgentReplacedDraftPayload?)
   /// The input box refused the line, before or after clearing a draft.
   case refused(AgentInputRefusal)
+  /// The draft changed before the automatic line went on hold. Keep its receipt.
+  case heldAfterClearing(AgentReplacedDraftPayload)
   /// Nothing was typed.
   case notInserted
   /// The line may remain in the input box without Enter.
   case notSubmitted
+
+  @MainActor static func submit(
+    replacing draft: AgentReplacedDraftPayload?, origin: TerminalInputOrigin,
+    canInsert: @MainActor () -> Bool, deliver: @MainActor () async -> AgentLineSubmission
+  ) async -> Self {
+    // Clearing a draft can suspend. Once the paste starts, its Enter must still be confirmed.
+    if let draft, origin == .automated, !canInsert() { return .heldAfterClearing(draft) }
+    switch await deliver() {
+    case .submitted: return .submitted(replacedDraft: draft)
+    case .notInserted: return .notInserted
+    case .notSubmitted: return .notSubmitted
+    }
+  }
 }
 
 nonisolated enum AgentDispatchInputProtection {

@@ -5,7 +5,11 @@ import ProwlCLIShared
 struct MissionCommand: ParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "mission", abstract: "Start and run Missions (experimental, off by default).", shouldDisplay: false,
-    subcommands: [Start.self, Assign.self, Report.self, Reply.self, Status.self, Log.self, Card.self])
+    subcommands: [
+      Start.self, Assign.self, Dismiss.self, Report.self, Reply.self, Close.self, Reopen.self, Resume.self, Status.self,
+      Log.self,
+      Card.self,
+    ])
 
   struct Status: ParsableCommand {
     static let configuration = CommandConfiguration(
@@ -116,21 +120,52 @@ struct MissionCommand: ParsableCommand {
         The lead gives tasks to the other seats. The parent gives the next brief to 'lead', after the decision on the \
         last one. The result comes to the inbox of an agent. The person reads it with prowl task read. Decide with \
         prowl task accept or prowl task return.
+
+        A member that is gone keeps its open tasks. --resume continues its session, and --new gives it a new one. \
+        The parent does the same for 'lead'. --new with a seat adds one more member.
         """)
 
     @Argument(help: "A seat, or a member such as dev-1.") var target: String
     @Option(help: "The Mission. Only its parent needs it.") var mission: String?
-    @Option(help: "A file with the task, or '-' for stdin.") var prompt: String
+    @Option(help: "A file with the task, or '-' for stdin. With --resume or --new it is optional.") var prompt: String?
+    @Flag(help: "Continue the session of a member that is gone.") var resume = false
+    @Flag(help: "Give the member a new session. The pane of its last session closes.") var new = false
     @OptionGroup var options: GlobalOptions
+
+    func validate() throws {
+      guard !resume || !new else { throw ValidationError("Use --resume or --new, not both.") }
+      guard prompt != nil || resume || new else { throw ValidationError("Give the task with --prompt.") }
+    }
 
     func run() throws {
       try MissionCommand.execute("mission.assign", options: options) { .assign(try makeInput()) }
     }
 
     func makeInput(read: MissionText.Read = { try MissionText.read($0, option: $1) }) throws -> MissionAssignInput {
-      let input = MissionAssignInput(target: target, mission: mission, prompt: try read(prompt, "--prompt"))
+      let input = MissionAssignInput(
+        target: target, mission: mission, prompt: try prompt.map { try read($0, "--prompt") },
+        session: resume ? .resume : new ? .new : nil)
       try MissionText.check(input.validationErrorMessage)
       return input
+    }
+  }
+
+  struct Dismiss: ParsableCommand {
+    static let configuration = CommandConfiguration(
+      abstract: "End the work of a member and close its pane.",
+      discussion: """
+        Only the lead does this. Prowl refuses it while the member works, holds a task or must answer a question, and \
+        lists this work. A submission that waits for your decision does not stop it. The member can come back with \
+        prowl mission assign <member> --resume or --new.
+        """)
+
+    @Argument(help: "A member such as dev-1.") var member: String
+    @Flag(help: "Cancel the tasks of the member, end the questions to it, and close its pane also while it works.")
+    var force = false
+    @OptionGroup var options: GlobalOptions
+
+    func run() throws {
+      try MissionCommand.execute(.dismiss(.init(member: member, force: force)), options: options)
     }
   }
 
@@ -186,6 +221,63 @@ struct MissionCommand: ParsableCommand {
         task: task, assignment: assignment, force: force)
       try MissionText.check(input.validationErrorMessage)
       return .report(input)
+    }
+  }
+
+  struct Close: ParsableCommand {
+    static let configuration = CommandConfiguration(
+      abstract: "Close a Mission that you started, and its panes.",
+      discussion: """
+        It changes nothing and lists the open work while a task has no decision, a question has no answer, a child \
+        Mission or a workflow run is open, or a pane is protected. A closed Mission releases its worktree. Only the \
+        person can force a close, in the app.
+        """)
+
+    @Argument(help: "Mission ID.") var id: String
+    @OptionGroup var options: GlobalOptions
+
+    func run() throws {
+      try MissionCommand.execute(.close(id: id), options: options)
+    }
+  }
+
+  struct Reopen: ParsableCommand {
+    static let configuration = CommandConfiguration(
+      abstract: "Open a closed Mission again, with the last sessions of its members.",
+      discussion: """
+        The lead starts first, then the members that ran at the close. All of them need a free place, or none \
+        starts. The Mission needs its worktree. It has no task then: give the lead a new brief with prowl mission \
+        assign lead.
+        """)
+
+    @Argument(help: "Mission ID.") var id: String
+    @OptionGroup var options: GlobalOptions
+
+    func run() throws {
+      try MissionCommand.execute(.reopen(id: id), options: options)
+    }
+  }
+
+  struct Resume: ParsableCommand {
+    static let configuration = CommandConfiguration(
+      abstract: "Bring back the sessions of a Mission and of those below it after a quit of Prowl.",
+      discussion: """
+        When the parent agent of the Mission is gone too, the resume starts there. Each lead starts before its team. All \
+        members need a free place, or none starts. You can repeat the command: a live member stays as it is.
+        """)
+
+    @Argument(help: "Mission ID.") var id: String
+    @OptionGroup var options: GlobalOptions
+
+    func run() throws {
+      // An agent can stop at a prompt in its pane, and then the command waits for minutes.
+      let notice = DispatchWorkItem {
+        FileHandle.standardError.write(
+          Data("Prowl waits for the sessions to continue. If a pane shows a prompt, answer it there.\n".utf8))
+      }
+      DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: notice)
+      defer { notice.cancel() }
+      try MissionCommand.execute(.resume(id: id), options: options)
     }
   }
 

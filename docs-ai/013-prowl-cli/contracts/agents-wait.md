@@ -9,6 +9,7 @@ Current versions:
 - `prowl.cli.agents.dispatch-abandon.v1`
 - `prowl.cli.agents.wait.v1`
 
+- `prowl.cli.task.gate.v1`
 - `prowl.cli.task.accept.v1`, `prowl.cli.task.return.v1`, `prowl.cli.task.cancel.v1`, `prowl.cli.task.move.v1`
 - `prowl.cli.task.read.v1`, `prowl.cli.task.done.v1`, `prowl.cli.task.fail.v1`
 
@@ -16,11 +17,12 @@ Current versions:
 
 ```bash
 prowl agents dispatch <pane> --prompt - [--serves <id>] [--on-draft refuse|replace|discard] [--json]
+prowl task gate <id> --assignment <n> --submission <s> --attempt <a> (--retry | --cancel) [--json]
 prowl task read <id> [--json]
-prowl task accept <id> --assignment <n> --submission <s> [--json]
-prowl task return <id> --assignment <n> --submission <s> --reason - [--json]
-prowl task move <id> --to <pane> --assignment <n> [--submission <s>] [--json]
-prowl task cancel <id> --assignment <n> [--submission <s>] [--json]
+prowl task accept <id> --assignment <n> --submission <s> [--attempt <a>] [--json]
+prowl task return <id> --assignment <n> --submission <s> --reason - [--attempt <a>] [--json]
+prowl task move <id> --to <pane, seat or member> --assignment <n> [--submission <s>] [--attempt <a>] [--json]
+prowl task cancel <id> --assignment <n> [--submission <s>] [--attempt <a>] [--json]
 prowl task done <id> --assignment <n> --summary <text> [--json]
 prowl task fail <id> --assignment <n> --summary <text> [--json]
 ```
@@ -34,6 +36,9 @@ An existing agent receives a single pointer line. Working and idle agents receiv
 it immediately. Permission prompts, drafts, composition, recent local edits and
 older queued lines hold it. The default draft policy protects the draft. Explicit
 replacement or discard applies only to the initial attempt. Retries protect input.
+If a Mission pause changes while Prowl clears the draft, the task can queue before
+insertion. The receipt still includes `replaced_draft`. The next attempt checks the
+current pauses and rebuilds the line, including any notices that can now go out.
 The response adds `status` (`delivered` or `queued`) and `assignment` (1) to
 `target`, `dispatch` and optional `replaced_draft`. Pointers and messages share a FIFO
 of 50 per pane (`MESSAGE_QUEUE_FULL`). Concurrent delivery can fail with
@@ -107,6 +112,23 @@ addressed work, `TASK_ID_REQUIRED` lists open IDs and assignments in
 `error.details.tasks`. With no work, the list is empty (`DISPATCH_NOT_FOUND`).
 A workflow step alone retains `WORKFLOW_DELIVERY_REQUIRED`. The launch environment
 never selects a receipt.
+
+## Submit gate attempts
+
+For a gated submission, pass the current `--attempt` from the gate to `task accept`, `return`,
+`move` or `cancel`. Omit it for a task without a gate or a pending assignment.
+
+A successful submission can have a gate. Read the current assignment, submission and
+`gate.attempt` before acting. The gate names a workflow and, once started, its run UUID.
+While queued or running it blocks task decisions (`TASK_INVALID_DECISION`). Only the giver
+or a person can cancel the attempt or retry a finished attempt. This permission also applies
+to `workflow cancel`. A stale attempt returns `TASK_STALE_SUBMISSION`. A retry appends an
+attempt and keeps the previous record. A cancellation ends the attempt and leaves the answer
+for the giver. A gate command returns the same data as a task read. A readable task with no
+attempt or an already decided task returns `TASK_INVALID_DECISION` with the reason.
+
+The completion notice reports the run outcome. Refusal, cancellation, failure, interruption
+and missing files give no verdict. Starting Prowl never repeats interrupted steps.
 
 ## Explicit abandonment
 

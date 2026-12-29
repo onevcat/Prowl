@@ -176,6 +176,8 @@ final class TerminalCloseUndoStack {
     return slot.value
   }
 
+  var retainedSurfaces: [GhosttySurfaceView] { undoSlots.flatMap(\.value.retainedSurfaces) }
+
   /// A retained surface's process exited: drop it from its record and free it.
   /// The record itself goes when nothing restorable remains.
   func discardSurface(id surfaceID: UUID) {
