@@ -53,6 +53,16 @@ struct MissionWorkflowPlace {
     }
   }
 
+  /// Nil while the Mission still has the place. Ask directly before the launch.
+  func launchFailure() -> WorkflowLaunchError? {
+    do {
+      try store.requirePlace(launch)
+      return nil
+    } catch {
+      return Self.failure(error)
+    }
+  }
+
   func bind(to surfaceID: UUID) -> WorkflowLaunchError? {
     do {
       try store.bind(launch, to: surfaceID, agentID: nil)
@@ -74,6 +84,8 @@ struct MissionWorkflowPlace {
           + "prowl mission status shows them. Close one, then relaunch the role")
     case .wrongState(let state):
       .failed("the Mission of this run is \(state.rawValue)")
+    case .launchEnded:
+      .failed("the Mission of this run closed")
     default:
       .failed("the pane could not be added to its Mission: \(error)")
     }

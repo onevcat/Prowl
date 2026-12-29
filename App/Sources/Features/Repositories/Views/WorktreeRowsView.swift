@@ -680,6 +680,7 @@ struct WorktreeRowsView: View {
     }
     .help("Close all terminal tabs in this worktree; the worktree itself stays")
     .disabled(tabCount == 0)
+    closeMissionsContextMenuItem(for: contextRows)
     if !row.isMainWorktree || isBulkSelection {
       Button(archiveTitle) {
         archiveWorktrees(archiveTargets)
@@ -691,6 +692,20 @@ struct WorktreeRowsView: View {
       }
       .help(deleteTitle)
       .disabled(deleteTargets.isEmpty)
+    }
+  }
+
+  @ViewBuilder
+  private func closeMissionsContextMenuItem(for rows: [WorktreeRowModel]) -> some View {
+    // The store of the Missions is not observable. A start and a close change the tabs or this state.
+    let isListOpen = store.missionProtection != nil
+    let ids = rows.map(\.id).filter { (try? terminalManager.missions?.missions(using: $0))?.isEmpty == false }
+    if !ids.isEmpty {
+      Button("Close Missions…") {
+        store.send(.worktreeLifecycle(.requestCloseWorktreeMissions(ids)))
+      }
+      .help("Close the Missions that use this worktree, with their panes; the worktree itself stays")
+      .disabled(isListOpen)
     }
   }
 

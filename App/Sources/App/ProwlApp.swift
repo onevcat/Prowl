@@ -371,13 +371,35 @@ struct ProwlApp: App {
       return appStore.state.repositories.missionWorktreeRefusal(saved)
     }
     return MissionWorktreeGuard(
-      dispatch: terminalManager.agentDispatchStore, missionsEnabled: FeatureFlags.liveValue.missions
-    ) { pane in
-      let owner = terminalManager.allWorktreeStates.first { $0.surfaceView(for: pane) != nil }
-      owner?.closeSurface(id: pane, confirmation: .skip, retainForUndo: false)
-      // Undo can keep a shell alive after the pane has left the layout.
-      terminalManager.closeUndoStack.discardSurface(id: pane)
-    }
+      closer: makeMissionCloser(terminalManager) { storeBox.store }, missionsEnabled: FeatureFlags.liveValue.missions)
+  }
+
+  @MainActor
+  static func makeMissionCloser(
+    _ terminalManager: WorktreeTerminalManager, appStore: @escaping @MainActor () -> StoreOf<AppFeature>?
+  ) -> MissionCloser {
+    MissionCloser(
+      tasks: terminalManager.agentDispatchStore,
+      panes: {
+        terminalManager.allWorktreeStates.flatMap { state in
+          let protected = state.archiveCloseCheck().protectedPanes.map(cliProtectedPane)
+          return state.surfaces.values.map { surface in
+            MissionCloser.Pane(
+              id: surface.id, title: state.paneTitle(surfaceID: surface.id, fallbackTabTitle: ""),
+              maker: surface.maker,
+              reasons: protected.first { $0.id == surface.id.uuidString }?.reasons ?? [])
+          }
+        }
+          // Undo can keep a shell alive after the pane has left the layout.
+          + terminalManager.closeUndoStack.retainedSurfaces.map { .init(id: $0.id, isOpen: false, maker: $0.maker) }
+      },
+      runs: { appStore().map { Array($0.state.workflowRuns.sessions.values) } ?? [] },
+      cancelRun: { appStore()?.send(.workflowRuns(.userAction(runID: $0, .cancel))) },
+      closePane: { pane in
+        let owner = terminalManager.allWorktreeStates.first { $0.surfaceView(for: pane) != nil }
+        owner?.closeSurface(id: pane, confirmation: .skip, retainForUndo: false)
+        terminalManager.closeUndoStack.discardSurface(id: pane)
+      })
   }
 
   /// Reads live store state so outgoing-changes resolvers pick up pull
@@ -834,7 +856,8 @@ struct ProwlApp: App {
             folder: URL(filePath: worktree.path), repositoryRoot: URL(filePath: worktree.root))
         },
         assign: { await dispatch.assign($0, issue: $1) },
-        report: { try await tasks.report($0, pane: $1, isForced: $2) }),
+        report: { try await tasks.report($0, pane: $1, isForced: $2) },
+        closer: makeMissionCloser(terminalManager) { [weak appStore] in appStore }),
       sessions: .init(
         resume: { await resume.resume($0, member: $1, context: $2) },
         agentID: { terminalManager.agentRecords.agentID(surfaceID: $0) },
@@ -1840,8 +1863,8 @@ struct ProwlApp: App {
       let result = appStore.state.repositories.worktreeArchiveReadiness(
         worktreeID: worktreeID, repositoryID: repositoryID)
       let guardClient = MissionWorktreeGuard(
-        dispatch: terminalManager.agentDispatchStore, missionsEnabled: FeatureFlags.liveValue.missions,
-        closePane: { _ in })
+        closer: MissionCloser(tasks: terminalManager.agentDispatchStore),
+        missionsEnabled: FeatureFlags.liveValue.missions)
       if result == .ready, let failure = guardClient.archiveFailure(for: worktreeID) { return .refused(failure) }
       return result
     }

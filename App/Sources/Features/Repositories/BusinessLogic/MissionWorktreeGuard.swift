@@ -1,69 +1,104 @@
 import ComposableArchitecture
 import Foundation
+import ProwlCLIShared
 
-/// The exact set that the person saw, including children in other worktrees, in close order.
+/// What the person saw before a forced close: the Missions in close order, also the children in other worktrees, and
+/// the work that ends with them.
 nonisolated struct MissionProtection: Equatable, Sendable {
+  /// A terminal that a member made. It closes with the Mission, also when nothing protects it.
+  struct Shell: Equatable, Sendable {
+    let id: UUID
+    var member: String?
+    var title = ""
+  }
+
   var worktreeIDs: [Worktree.ID] = []
   var missions: [MissionRecord] = []
+  /// The open panes that close, by the ID of the Mission.
   var panes: [String: [UUID]] = [:]
+  var shells: [String: [Shell]] = [:]
+  var openWork: [String: [MissionOpenWorkItem]] = [:]
+  /// The list shows again, because something is new after the person read it.
+  var isUpdated = false
   var error: String?
+
+  /// What the person agreed to end with one item. Recent input alone is no work that runs.
+  private static func facts(of item: MissionOpenWorkItem) -> [String] {
+    let name = "\(item.kind.rawValue) \(item.id ?? "") \(item.assignment ?? 0) \(item.submission ?? 0)"
+    return [name] + (item.reasons ?? []).filter { $0 != .recentInput }.map { "\(name) \($0.rawValue)" }
+  }
+
+  /// Work that ended does not need a new confirmation.
+  func isCovered(by confirmed: MissionProtection) -> Bool {
+    func isSubset<Value: Hashable>(_ values: (MissionProtection) -> [Value]) -> Bool {
+      Set(values(self)).isSubset(of: values(confirmed))
+    }
+    return isSubset { $0.missions.map(\.id) } && isSubset { $0.panes.values.flatMap(\.self) }
+      && isSubset { $0.openWork.values.joined().flatMap(Self.facts) }
+  }
 }
 
 /// Both directions run on the main actor. Never suspend between a lookup and registration
 /// (or between the lookup and setting the archive/delete bit in the reducer).
 enum MissionWorktreeGuard: DependencyKey, Sendable {
   case empty
-  case checking(CoordinationStore, closePane: @MainActor @Sendable (UUID) -> Void)
+  case checking(MissionCloser)
   case unavailable(MissionCheckFailure)
 
-  init(
-    dispatch: AgentDispatchStore, missionsEnabled: Bool,
-    closePane: @escaping @MainActor @Sendable (UUID) -> Void
-  ) {
-    if let store = dispatch.coordination {
-      self = .checking(store, closePane: closePane)
+  init(closer: MissionCloser, missionsEnabled: Bool) {
+    if closer.tasks.coordination != nil {
+      self = .checking(closer)
     } else {
-      self = .unavailable(dispatch.isStoreOccupied ? .occupied : .openFailed(missionsEnabled: missionsEnabled))
+      self = .unavailable(closer.tasks.isStoreOccupied ? .occupied : .openFailed(missionsEnabled: missionsEnabled))
     }
   }
 
   nonisolated static let liveValue = Self.unavailable(.readFailed)
   nonisolated static let testValue = Self.empty
 
-  func protection(for ids: [Worktree.ID]) throws -> MissionProtection? {
+  /// The Missions that a close of these worktrees ends.
+  func missions(using ids: [Worktree.ID]) throws -> [MissionRecord] {
     if case .unavailable(let failure) = self { throw failure }
-    guard case .checking(let store, _) = self else { return nil }
-    var seen: Set<String> = []
-    var result = MissionProtection(worktreeIDs: ids)
-    func include(_ mission: MissionRecord) throws {
-      guard seen.insert(mission.id).inserted else { return }
-      for child in try store.childMissions(of: mission.id) { try include(child) }
-      result.missions.append(mission)
-      result.panes[mission.id] = try store.missionPanes(of: mission.id)
+    guard case .checking(let closer) = self else { return [] }
+    guard let store = closer.tasks.coordination else { throw CoordinationStore.Failure.database }
+    return try store.missionTrees(of: ids.flatMap(store.missions(using:)))
+  }
+
+  func protection(for ids: [Worktree.ID]) throws -> MissionProtection? {
+    let missions = try missions(using: ids)
+    guard case .checking(let closer) = self, !missions.isEmpty else { return nil }
+    var result = MissionProtection(worktreeIDs: ids, missions: missions)
+    for mission in missions {
+      let scope = try closer.scope(of: mission)
+      result.panes[mission.id] = scope.openPanes.map(\.pane.id)
+      result.shells[mission.id] = scope.openPanes.filter(\.isShell).map {
+        .init(id: $0.pane.id, member: $0.member, title: $0.pane.title)
+      }
+      // The list has the child Missions themselves.
+      result.openWork[mission.id] = try closer.openWork(of: mission, in: scope).filter { $0.kind != .child }
     }
-    for id in ids {
-      for mission in try store.missions(using: id) { try include(mission) }
-    }
-    return result.missions.isEmpty ? nil : result
+    return result
   }
 
   func archiveFailure(for id: Worktree.ID) -> WorktreeArchiveFailure? {
     do {
-      return try protection(for: [id]).map { .missionInUse($0.missions.map(\.id)) }
+      let missions = try missions(using: [id]).map(\.id)
+      return missions.isEmpty ? nil : .missionInUse(missions)
     } catch {
       return .missionCheckFailed(error as? MissionCheckFailure ?? .readFailed)
     }
   }
 
-  /// A prompt cannot authorize the close of a team that started after it appeared.
+  /// A prompt cannot authorize the close of work that started after it appeared.
   func close(_ confirmed: MissionProtection) throws -> MissionProtection? {
-    guard case .checking(let store, let closePane) = self, confirmed.error == nil else { return nil }
-    let current = try protection(for: confirmed.worktreeIDs)
-    guard current == confirmed else { return current }
-    for mission in confirmed.missions {
-      try store.closeMission(id: mission.id, actor: "person")
-      for pane in confirmed.panes[mission.id, default: []] { closePane(pane) }
+    guard case .checking(let closer) = self, confirmed.error == nil,
+      var current = try protection(for: confirmed.worktreeIDs)
+    else { return nil }
+    guard current.isCovered(by: confirmed) else {
+      current.isUpdated = true
+      return current
     }
+    try closer.forceClose(current.missions)
     return nil
   }
 }
@@ -84,6 +119,18 @@ extension RepositoriesFeature.State {
 }
 
 extension RepositoriesFeature {
+  static func missionCheckError(_ error: any Error) -> String {
+    switch error as? MissionCheckFailure {
+    case .occupied:
+      String(
+        localized: "Another Prowl instance owns the coordination data. Use that instance to clean up this worktree.")
+    case .openFailed:
+      String(localized: "Could not open coordination data. Repair the storage and restart Prowl before trying again.")
+    case .readFailed, nil:
+      String(localized: "Could not check which Missions use this worktree. Try again.")
+    }
+  }
+
   /// Automatic cleanup drops the request. A manual batch still settles each row, even if
   /// the user dismisses the dialog without closing a single Mission.
   func blocksCleanup(_ id: Worktree.ID, automatic: Bool, state: inout State) -> Bool {
@@ -91,28 +138,13 @@ extension RepositoriesFeature {
     if !automatic, case .unavailable(.openFailed(missionsEnabled: false)) = missionGuard { return false }
     let problem: MissionProtection
     do {
-      guard let blocked = try missionGuard.protection(for: [id]) else { return false }
+      guard try !missionGuard.missions(using: [id]).isEmpty else { return false }
       guard !automatic else { return true }
-      if let existing = state.missionProtection, !existing.worktreeIDs.contains(id) {
-        problem = try missionGuard.protection(for: existing.worktreeIDs + [id]) ?? blocked
-      } else {
-        problem = blocked
-      }
+      let others = (state.missionProtection?.worktreeIDs ?? []).filter { $0 != id }
+      problem = try missionGuard.protection(for: others + [id]) ?? MissionProtection()
     } catch {
       guard !automatic else { return true }
-      let message: String =
-        switch error as? MissionCheckFailure {
-        case .occupied:
-          String(
-            localized: "Another Prowl instance owns the coordination data. Use that instance to clean up this worktree."
-          )
-        case .openFailed:
-          String(
-            localized: "Could not open coordination data. Repair the storage and restart Prowl before trying again.")
-        case .readFailed, nil:
-          String(localized: "Could not check which Missions use this worktree. Try again.")
-        }
-      problem = MissionProtection(error: message)
+      problem = MissionProtection(error: Self.missionCheckError(error))
     }
     state.missionProtection = problem
     state.recordMergedWorktreeCleanupOutcome(

@@ -49,6 +49,9 @@ def check(replay, action, wait_for, require):
     (app.root / "merge").touch()
 
     def settled():
+        failure = app.logs / "merge-error"
+        if failure.exists():
+            raise AssertionError(failure.read_text())
         items = app.run("worktree", "list", str(replay.repo), "--include-archived")["items"]
         rows = {item["worktree"]["name"]: item["archived"] for item in items}
         done = rows.get("control") if action == "archive" else "control" not in rows and not control.exists()
@@ -73,17 +76,22 @@ def respond(root, args):
     if args == ["--version"]:
         print("gh version 2.80.0")
     elif args[:2] == ["repo", "view"]:
+        # Resolve the remote before Prowl starts its 12 s GraphQL timer. An early empty
+        # answer would keep the unselected control branch out of queries for 5 minutes.
+        if not (root / "defer").exists():
+            deadline = time.monotonic() + 45
+            while not (root / "merge").exists():
+                if time.monotonic() >= deadline:
+                    message = "gh repo view timed out waiting for the Mission step's merge signal"
+                    (root / "logs/merge-error").write_text(message)
+                    sys.exit(message)
+                time.sleep(0.05)
         print(json.dumps(dict(owner=dict(login="prowl-test"), name="fixture",
                               url="https://github.com/prowl-test/fixture")))
     elif args[:2] == ["api", "graphql"]:
         query = next(arg for arg in args if arg.startswith("query="))
         fields = re.findall(r'(r\d+)_b(\d+): pullRequests\([^)]*headRefName: "([^"]+)"', query)
         both = {"team", "control"} <= {branch for _, _, branch in fields}
-        if both and not (root / "defer").exists():
-            # Wait for the Mission step, not for a fixed delay. Stay below the app's query timeout.
-            deadline = time.monotonic() + 10
-            while not (root / "merge").exists() and time.monotonic() < deadline:
-                time.sleep(0.05)
         merged = both and (root / "merge").exists()
         if merged:
             (root / "logs/both").touch()
