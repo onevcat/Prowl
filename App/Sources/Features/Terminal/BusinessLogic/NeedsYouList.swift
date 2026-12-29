@@ -71,10 +71,11 @@ final class NeedsYouList {
       } catch {
         return NeedsYouFailure(error)
       }
-    case .task(let action, let task, let subject, let reason):
+    case .task(let action, let task, let attempt, let subject, let reason):
       return await decide(
         TaskInput(
-          action: action, id: task.id, assignment: task.assignment, submission: task.submission, reason: reason),
+          action: action, id: task.id, assignment: task.assignment, submission: task.submission, reason: reason,
+          attempt: attempt),
         subject)
     }
   }

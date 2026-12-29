@@ -214,11 +214,12 @@ final class MissionTeamFixture {
   }
 
   func decide(
-    _ action: TaskInput.Action, _ task: String, assignment: Int, submission: Int, from pane: UUID
+    _ action: TaskInput.Action, _ task: String, assignment: Int, submission: Int, attempt: Int? = nil,
+    from pane: UUID
   ) async throws {
     let input = TaskInput(
       action: action, id: task, assignment: assignment, submission: submission,
-      reason: action == .return ? "Add a test" : nil)
+      reason: action == .return ? "Add a test" : nil, attempt: attempt)
     _ = try await run(input, from: pane).get(TaskReadPayload.self)
     await queue.flushAll()
   }
