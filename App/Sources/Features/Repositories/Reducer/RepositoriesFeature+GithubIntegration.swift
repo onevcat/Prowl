@@ -222,11 +222,36 @@ extension RepositoriesFeature {
       }
       state.githubIntegrationAvailability = .checking
       let githubIntegration = githubIntegration
+      let githubCLI = githubCLI
       return .run { send in
         let isAvailable = await githubIntegration.isAvailable()
         await send(.githubIntegration(.githubIntegrationAvailabilityUpdated(isAvailable)))
+        // `glab` can wait a long time for a GitLab host, so GitHub refreshes start before it answers.
+        if isAvailable, await githubCLI.loadGitlabHosts() {
+          await send(.githubIntegration(.gitlabHostsFound))
+        }
       }
       .cancellable(id: CancelID.githubIntegrationAvailability, cancelInFlight: true)
+
+    case .gitlabHostsFound:
+      // Everything that looked at a GitLab remote before now took it for an unknown host.
+      var effects: [Effect<Action>] = state.repositories
+        .filter { $0.capabilities.supportsCodeHost && state.githubHostsByRepositoryID[$0.id] == nil }
+        .map { repository in
+          .send(
+            .githubIntegration(
+              .repositoryPullRequestRefreshRequested(
+                repositoryLocation: repository.location,
+                worktreeIDs: repository.worktrees.map(\.id)
+              )
+            )
+          )
+        }
+      if let effect = detectCodeHostsEffect(for: state.repositories) {
+        effects.append(effect)
+      }
+      effects.append(refreshWorkspaceChildrenEffect(state: state))
+      return .merge(effects)
 
     case .githubIntegrationAvailabilityUpdated(let isAvailable):
       guard state.githubIntegrationAvailability != .disabled else {

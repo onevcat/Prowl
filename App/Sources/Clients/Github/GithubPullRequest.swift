@@ -24,3 +24,9 @@ nonisolated struct GithubPullRequest: Decodable, Equatable, Hashable {
   /// The commit at the head of the pull request. `var` for the same reason as `mergeQueueEntry`.
   var headRefOid: String?
 }
+
+extension GithubPullRequest {
+  nonisolated var codeHostName: String {
+    CodeHost.from(host: URL(string: url)?.host).displayName
+  }
+}

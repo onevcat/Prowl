@@ -308,6 +308,7 @@ struct RepositoriesFeature {
     case repositoryPullRequestRefreshRequested(repositoryLocation: RepositoryLocation, worktreeIDs: [Worktree.ID])
     case refreshGithubIntegrationAvailability
     case githubIntegrationAvailabilityUpdated(Bool)
+    case gitlabHostsFound
     case repositoryPullRequestRefreshCompleted(Repository.ID)
     case pullRequestRefreshBatchCountResolved(
       repositoryID: Repository.ID,
