@@ -30,6 +30,7 @@ final class WorktreeTerminalManager {
   @ObservationIgnored let needsYou: NeedsYouList
   /// The Missions of the sidebar (docs-ai 103.036).
   @ObservationIgnored let missionList: MissionList
+  @ObservationIgnored let commandFocus = CommandFocus()
   /// Durable records of the agents launched from a Profile (docs-ai 103 A6a).
   @ObservationIgnored let agentRecords: AgentRecordBook
   @ObservationIgnored private let codexConfigReadProcess: CodexConfigReadProcess
@@ -141,7 +142,8 @@ final class WorktreeTerminalManager {
     missionList.timeToLaunchEnd = { [weak heldMessages] in heldMessages?.timeToLaunchEnd() }
     missionList.pane = { [weak self] in self?.pane(at: $0) }
     missionList.isViewed = { [weak self] pane in
-      self?.states[pane.worktreeID]?.isViewedInItsWindow(pane.surfaceID) == true
+      guard let self, !commandFocus.isUnattended else { return false }
+      return states[pane.worktreeID]?.isViewedInItsWindow(pane.surfaceID) == true
     }
     missionList.prompted = { [weak self] in self?.remind(of: $1, in: $0) }
     missionList.changed = { [weak self] in
