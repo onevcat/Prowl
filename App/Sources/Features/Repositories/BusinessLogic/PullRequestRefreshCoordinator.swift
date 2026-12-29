@@ -282,7 +282,7 @@ final class PullRequestRefreshCoordinator {
           host: key.host,
           requests: chunk,
           accountOverride: key.accountOverride,
-          // `GitlabCLI` limits each query. A limit for all of them would drop the answers that are there.
+          // `GitlabCLI` limits each project. A limit for all of them would drop the answers that are there.
           limit: isGitlab ? nil : softTimeout
         )
         prsByRepo.merge(result.successByRepo) { _, new in new }

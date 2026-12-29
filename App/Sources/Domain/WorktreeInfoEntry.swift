@@ -5,7 +5,7 @@ struct WorktreeInfoEntry: Equatable, Hashable {
   var removedLines: Int?
   var pullRequest: GithubPullRequest?
   var skippedUntrackedFileCount: Int
-  /// The GitLab host that gave no answer about this branch the last time. `pullRequest` can be old then.
+  /// The GitLab host with no answer about this branch in the last refresh, or the one of a `pullRequest` that is old.
   var uncheckedGitlabHost: String?
 
   init(

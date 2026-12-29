@@ -7,8 +7,8 @@ import Foundation
 nonisolated struct GitlabCLI: Sendable {
   private static let logger = ProwlLogger("GitlabCLI")
   private static let maxConcurrentQueries = 4
-  /// For each query, so that one slow project does not take the answers of the other ones with it.
-  static let queryLimit: Duration = .seconds(10)
+  /// For all queries of one project, so that one slow project does not take the answers of the other ones with it.
+  static let projectLimit: Duration = .seconds(10)
 
   private let shell: ShellClient
   private let clock: any Clock<Duration>
@@ -107,6 +107,12 @@ nonisolated struct GitlabCLI: Sendable {
   }
 
   func pullRequests(host: String, request: CrossRepoPullRequestRequest) async throws -> [String: GithubPullRequest] {
+    try await withLimit { try await allPullRequests(host: host, request: request) }
+  }
+
+  private func allPullRequests(
+    host: String, request: CrossRepoPullRequestRequest
+  ) async throws -> [String: GithubPullRequest] {
     var result: [String: GithubPullRequest] = [:]
     for start in stride(from: 0, to: request.branches.count, by: batchPullRequestsChunkSize) {
       let branches = Array(request.branches[start...].prefix(batchPullRequestsChunkSize))
@@ -127,7 +133,7 @@ nonisolated struct GitlabCLI: Sendable {
     detailBranches: [String],
     sourceProjects: Set<RepoKey>
   ) async throws -> [String: GitlabMergeRequestResponse.MergeRequest] {
-    let output = try await runWithLimit([
+    let output = try await run([
       "api", "graphql", "--hostname", remote.host,
       "-f", "query=\(Self.query(remote: remote, branches: branches, detailBranches: detailBranches))",
     ])
@@ -251,16 +257,18 @@ nonisolated struct GitlabCLI: Sendable {
     ["--repo", "https://\(remote.host)/\(remote.owner)/\(remote.repo)"]
   }
 
-  private func runWithLimit(_ arguments: [String]) async throws -> String {
-    try await withThrowingTaskGroup(of: String.self) { group in
+  private func withLimit<Value: Sendable>(
+    _ operation: @escaping @Sendable () async throws -> Value
+  ) async throws -> Value {
+    try await withThrowingTaskGroup(of: Value.self) { group in
       defer { group.cancelAll() }
-      group.addTask { try await run(arguments) }
+      group.addTask { try await operation() }
       group.addTask {
-        try await clock.sleep(for: Self.queryLimit)
+        try await clock.sleep(for: Self.projectLimit)
         throw GithubCLIError.commandFailed(String(localized: "GitLab did not answer in time."))
       }
-      guard let output = try await group.next() else { throw CancellationError() }
-      return output
+      guard let value = try await group.next() else { throw CancellationError() }
+      return value
     }
   }
 

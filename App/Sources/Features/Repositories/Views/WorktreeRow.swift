@@ -340,6 +340,9 @@ private struct WorktreeRowInfoView: View {
 
   private var uncheckedHelp: String {
     guard let uncheckedGitlabHost else { return "" }
+    guard !showsPullRequestTag else {
+      return String(localized: "The status from \(uncheckedGitlabHost) is of an earlier check. Prowl asks again soon.")
+    }
     return String(
       localized: "\(uncheckedGitlabHost) did not answer about merge requests. Prowl asks again at the next refresh.")
   }

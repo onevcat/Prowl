@@ -404,6 +404,64 @@ struct BatchedPullRequestRefreshReducerTests {
     #expect(info(context.mainWorktree) == nil)
   }
 
+  /// The repository has a remote on GitLab, which has no merge request now, and one on GitHub, which fails.
+  @Test(arguments: [true, false])
+  func aMergeRequestThatStaysDoesNotLookCurrent(gitlabIsFirst: Bool) async {
+    let context = makeContext()
+    let host = "git.example.com"
+    var initialState = context.state
+    initialState.inFlightPullRequestRefreshRepositoryIDs = [context.repository.id]
+    initialState.prRefreshBatchCountsByRepositoryID[context.repository.id] = 2
+    initialState.worktreeInfoByID[context.featureWorktree.id] = WorktreeInfoEntry(
+      pullRequest: makePullRequestFixture(url: "https://\(host)/group/app/-/merge_requests/7"),
+      uncheckedGitlabHost: host)
+    let store = TestStore(initialState: initialState) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.date.now = refreshDate
+      $0.pullRequestRefreshCoordinator = .unimplemented
+    }
+    store.exhaustivity = .off
+
+    let outcomes: [PullRequestRefreshCoordinator.Outcome] = [
+      .refreshed(
+        repositoryID: context.repository.id, worktreeIDs: context.worktreeIDs, prsByBranch: [:],
+        confirmedNoPrBranches: ["main", "feature"]),
+      .failed(repositoryID: context.repository.id, worktreeIDs: context.worktreeIDs, message: "GitHub is down"),
+    ]
+    for outcome in gitlabIsFirst ? outcomes : outcomes.reversed() {
+      await store.send(.githubIntegration(.pullRequestRefreshBatchOutcome(outcome)))
+    }
+    await store.finish()
+    await store.skipReceivedActions(strict: false)
+
+    let info = store.state.worktreeInfoByID[context.featureWorktree.id]
+    #expect(info?.pullRequest?.reference == "!7" && info?.uncheckedGitlabHost == host)
+    // GitLab answered, so the failure of GitHub is not a merge request that nobody checked.
+    #expect(store.state.worktreeInfoByID[context.mainWorktree.id]?.uncheckedGitlabHost == nil)
+  }
+
+  @Test func aLateAnswerChangesNothingAfterTheIntegrationIsOff() async {
+    let context = makeContext()
+    var initialState = context.state
+    initialState.githubIntegrationAvailability = .disabled
+    let store = TestStore(initialState: initialState) {
+      RepositoriesFeature()
+    }
+    await store.send(
+      .githubIntegration(
+        .pullRequestRefreshBatchOutcome(
+          .failed(
+            repositoryID: context.repository.id, worktreeIDs: context.worktreeIDs, message: "slow",
+            uncheckedGitlabHost: "git.example.com"))))
+    await store.send(
+      .githubIntegration(
+        .pullRequestRefreshBatchOutcome(
+          .refreshed(
+            repositoryID: context.repository.id, worktreeIDs: context.worktreeIDs,
+            prsByBranch: ["feature": makePullRequestFixture()], confirmedNoPrBranches: []))))
+  }
+
   @Test func pullRequestActionMarksItsWorktreeForTheNextRefresh() async {
     let context = makeContext()
     let store = TestStore(initialState: context.state) {

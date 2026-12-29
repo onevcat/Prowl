@@ -123,7 +123,8 @@ applies, with these differences:
   others. Its rows say **MR not checked**, or **Not updated** in the place of the last known status,
   until GitLab answers. The toolbar shows the last known status after "Not updated". Hold the
   pointer over the text of the row to see the host. A row without this text and
-  without a merge request has none.
+  without a merge request has none. When a repository also has a remote on a different host and
+  that one fails, a merge request that Prowl cannot confirm says **Not updated** too.
 - With the merge strategy **Rebase**, `glab` first rebases the source branch on the server. This
   rewrites the commits of the remote branch, also when the merge then fails. The local branch
   does not change.

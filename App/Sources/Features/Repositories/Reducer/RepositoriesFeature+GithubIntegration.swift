@@ -776,6 +776,8 @@ extension RepositoriesFeature {
       return .none
 
     case .pullRequestRefreshBatchOutcome(let outcome):
+      // A request that was on its way when the person turned the integration off.
+      guard state.githubIntegrationAvailability != .disabled else { return .none }
       return reduceBatchOutcome(state: &state, outcome: outcome)
 
     case .rateLimitBlocksChanged(let blocks):
@@ -851,7 +853,8 @@ extension RepositoriesFeature {
       let confirmedNoPrBranches = hadFailedBatch ? [] : accumulatedConfirmedNoPrBranches
       state.prRefreshResultPrioritiesByRepositoryID.removeValue(forKey: repositoryID)
       markUncheckedMergeRequests(
-        repository: repository, worktreeIDs: worktreeIDs, prsByBranch: mergedPRsByBranch, state: &state)
+        repository: repository, worktreeIDs: worktreeIDs,
+        answeredBranches: confirmedNoPrBranches.union(mergedPRsByBranch.keys), state: &state)
       // A branch's status is settled only when every host batch came back complete: a found pull
       // request or a confirmed absence then records a checkpoint from the answer and drops its mark.
       // Otherwise the branch stays due, and a sent mark goes back on completion.
@@ -896,7 +899,8 @@ extension RepositoriesFeature {
       let repository = state.repositories[id: repositoryID]
       if let repository {
         markUncheckedMergeRequests(
-          repository: repository, worktreeIDs: worktreeIDs, prsByBranch: mergedPRsByBranch, state: &state)
+          repository: repository, worktreeIDs: worktreeIDs, answeredBranches: Set(mergedPRsByBranch.keys),
+          state: &state)
       }
       guard !mergedPRsByBranch.isEmpty, let repository else {
         return .send(.githubIntegration(.repositoryPullRequestRefreshCompleted(repositoryID)))
@@ -920,18 +924,20 @@ extension RepositoriesFeature {
     }
   }
 
-  /// Ends the refresh cycle: a branch with no answer from GitLab must not look like one with no merge request.
+  /// Ends the refresh cycle: a branch with no answer from GitLab must not look like one with no merge request, and a
+  /// merge request that stays from an earlier cycle must not look current, whatever host failed.
   private func markUncheckedMergeRequests(
     repository: Repository,
     worktreeIDs: [Worktree.ID],
-    prsByBranch: [String: GithubPullRequest],
+    answeredBranches: Set<String>,
     state: inout State
   ) {
     let host = state.prRefreshUncheckedHostByRepositoryID.removeValue(forKey: repository.id)
     for worktreeID in worktreeIDs {
       guard let worktree = repository.worktrees[id: worktreeID] else { continue }
       var entry = state.worktreeInfoByID[worktreeID] ?? WorktreeInfoEntry()
-      entry.uncheckedGitlabHost = prsByBranch[worktree.name] == nil ? host : nil
+      let old = entry.pullRequest.flatMap { $0.isMergeRequest ? URL(string: $0.url)?.host : nil }
+      entry.uncheckedGitlabHost = answeredBranches.contains(worktree.name) ? nil : old ?? host
       state.worktreeInfoByID[worktreeID] = entry.isEmpty ? nil : entry
     }
   }
