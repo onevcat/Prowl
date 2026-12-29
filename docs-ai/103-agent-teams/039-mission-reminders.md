@@ -72,8 +72,8 @@ the rows of the sidebar, Active Agents, and the Agent Island.
 - When Prowl does not see the prompt of an agent, a quiet turn gives no reminder of it: the notification of the agent
   itself does not say if it is about a prompt or an end.
 - Two prompts with no work that Prowl can see between them make one reminder. Prowl reads the screen some times each
-  second, so a shorter turn is not seen. The person was in the pane for the first answer, and the row of the Mission and
-  the number of the Dock stay until the last answer.
+  second, so a shorter turn is not seen. The person can answer the first prompt from a phone and then get no reminder of
+  the second. But the row of the Mission and the number of the Dock stay until the last answer.
 - The tab label of the Shelf shows no Waiting.
 
 ## Tests
