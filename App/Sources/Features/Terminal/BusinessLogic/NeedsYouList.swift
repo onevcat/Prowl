@@ -8,7 +8,7 @@ private let needsYouLogger = ProwlLogger("NeedsYou")
 final class NeedsYouList {
   private let store: CoordinationStore?
   private(set) var items: [NeedsYouItem] = []
-  /// Nil until the first read. The items of the last launch are not new.
+  /// The items that need no reminder. Nil until the first read: the items of the last launch are not new.
   private var known: Set<String>?
   private var isScheduled = false
 
@@ -40,15 +40,19 @@ final class NeedsYouList {
   func refresh() {
     guard let store else { return }
     let current: [NeedsYouItem]
+    var new: [NeedsYouItem] = []
     do {
       current = try store.needsYou()
+      if let known {
+        // An item of a paused Mission stays unknown, so the read after the pause gives its reminder.
+        new = try current.filter { try !known.contains($0.version) && !store.holdsReminder(of: $0) }
+      }
     } catch {
       needsYouLogger.warning("Could not read the items for the person.", error: error)
       return
     }
-    let new = known.map { known in current.filter { !known.contains($0.version) } } ?? []
-    known = (known ?? []).union(current.map(\.version))
-    guard current != items else { return }
+    known = (known ?? Set(current.map(\.version))).union(new.map(\.version))
+    guard current != items || !new.isEmpty else { return }
     items = current
     changed(current, new)
   }
