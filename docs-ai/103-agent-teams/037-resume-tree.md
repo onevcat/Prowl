@@ -1,0 +1,100 @@
+# 103.037 — B12: Resume a tree after a restart
+
+The plan has the rules ([000](000-plan.md#mission-lifecycle)), and the [contract](../013-prowl-cli/contracts/mission.md)
+has the wire format. This record has the decisions of the implementation. The app has no button for this yet: the
+second part of the slice adds it, with the action to make an agent the parent of a Mission whose parent is gone.
+
+## Who resumes what
+
+`prowl mission resume <id>` is for the person and for an agent above the Mission. The person can name each Mission. An
+agent can name a Mission that it started, or one below that. A member that started none of them cannot use it.
+
+- **From the top.** When the parent agent of the named Mission is gone, the command goes up, until the parent of a
+  Mission is live or is the person. It then resumes all Missions below that point. A coordinator at the top starts
+  first, with `agents resume`.
+- **An agent that the person started again by hand is not the parent.** It has a different agent ID, also when it has
+  the same Profile and reads the old conversation. Prowl refuses it here, as in `assign` and `close`.
+
+## Which members come back
+
+- A quit saves the members that ran, in the JSON of the Mission (`membersAtQuit`). A member leaves the list when it gets
+  a pane or is dismissed. A member that did not come back before the next quit stays in the list.
+- The lead of a Mission that is not completed always comes back. The other members come back when they are in the list,
+  or when they started a child Mission that is not completed: its reports go to them.
+- A completed Mission stays completed. Only a member that started such a child Mission comes back.
+- A member whose pane closed before the quit stays gone, and the lead can start it.
+
+## What starts
+
+1. Prowl looks at the worktree of each Mission. When it is missing or is a different one, that Mission and the
+   Missions below it do not start, and the result says so.
+2. **All places or none.** One transaction reserves the places of the whole tree. When they do not fit, nothing starts.
+3. The coordinator starts. When it cannot continue its session, the Missions below it start all the same: their
+   results wait.
+4. Each Mission starts from the top down with `resumeTeam` of [035](035-close-and-reopen.md): the lead first, then its
+   other members together. When the lead does not start, its Mission stays `interrupted`, and the Missions below it do
+   not start. A different failure is only that of its member.
+5. **The store is read again at each step**, because a person can close a pane or a Mission while the command waits.
+   Before the Missions below start, their Mission must be open and its lead must have a pane. Otherwise their places go
+   back. At the end, a member whose pane closed is `failed` and not `resumed`. A late write about a failure or a new
+   session does nothing after a close of the Mission, or when the member has a later start.
+6. **A close ends the command for that Mission, also when a reopen follows.** The command compares the event of the last
+   close with the one before the start. The panes of the reopen are not in its result.
+
+**The Mission that the caller named needs its lead.** When that lead has no pane at the end, or the Mission is closed,
+the command fails, and the error has the whole result. A failure in a different Mission of the tree is only in the
+result. When the pane of a lead opened and closed again during the command, its Mission is `interrupted` again, as after
+a reopen, and the log has `mission.resume_failed`.
+
+**A lead with a pane has started, also when Prowl did not confirm its session.** The usual cause is a prompt at the
+start, for example about an update. The members and the Missions below start all the same: they have their own tasks, the
+person answers the prompt in the pane, and the lead then reads what happened. To hold them would need one more command
+for each level of the tree. When the command waits longer than five seconds, it says so on the standard error.
+
+**A lead that starts by a different command holds its tree.** `mission assign lead --resume` can wait before its launch,
+and that launch can fail. The lead then has a place and no pane, so nothing else starts in its Mission or below it, also
+when the command names a Mission below. The command fails and says to try again.
+
+A repeated command is safe. Prowl skips a live member, and joins a pane that still waits for its session. The result
+has one line for each member: resumed, new session, live, waiting, gone or failed, and why.
+
+## A session that cannot continue
+
+Prowl decides this before the launch, from the record of the agent: the runtime has no resume form, or Prowl never
+knew the session. When it cannot read the record, the command fails before it reserves a place: a failed read must not
+replace a session that can continue.
+
+- **With open work, the member gets a new session** and its card, tasks and items. Open work is also a question to
+  answer and a submission to decide. The agents that gave the work get one item of the kind `member_new_session`, which
+  names the member and its tasks. It wakes them, because the new session does not know what the last one learned.
+- **With no open work, the member stays gone.** The lead can start it when it has work.
+- A resume that fails or gets no answer never becomes a new session. The pane can wait at a prompt, and a second
+  session would do the same work two times.
+
+## What each member reads
+
+- The recovery line of the session has its messages, its tasks and its digest, as after `mission assign --resume`. A
+  submission that the lead read before the quit and did not decide is in the digest.
+- For a member, the line says that the tasks were interrupted, that a part of the work can be there, and to continue.
+- **The digest has no interrupted task whose holder has a place or a pane.** The lead starts first. Without this rule
+  its digest would tell it to resume members that the tree starts a moment later. When such a member then does not
+  start, the giver gets the `member_gone` item.
+- **The digest names such a task and says not to give the work again**, when the giver gets a line for another reason.
+  `mission status` says the same next to the task, and has `resuming` in the JSON. Both end when the member fails to
+  start: the task is only `interrupted` then, and the giver gets the `member_gone` item. A run with real agents showed
+  why: the lead woke up two seconds before its member, saw the task as interrupted, and gave the same work a second
+  time.
+- For the brief of a child Mission, the digest names `prowl mission resume`, because that brings back the whole team.
+
+## A parent that is gone
+
+The results of a Mission wait in the inbox of its parent agent. `mission status` and the result of the resume say so
+when that agent is not there, and name the command that brings it back. The person can also decide on the result.
+
+## For the next slices
+
+- **C3a, the recovery of gates.** The launch deletes the panes of the last process. Before that, the store keeps the
+  panes of workflow roles with their run and the member that started it (`interruptedWorkflowPanes`). C3a must read the
+  files of a run before the history cleanup can remove them, and before a resumed member gets its line. `mission resume`
+  is the point that waits for it.
+- **B4a, the pause.** A resume starts sessions. It does not end a pause of the person.

@@ -27,6 +27,7 @@ final class MissionTeamFixture {
   var fault: Fault?
   var trustQuestion: FolderTrustQuestion?
   var undetected: Set<UUID> = []
+  private(set) var resumedCoordinators: [String] = []
   /// Holds each preparation until `finishPreparation`.
   var holdsPreparations = false
   private var preparations: [CheckedContinuation<Bool, Never>] = []
@@ -40,6 +41,12 @@ final class MissionTeamFixture {
   private(set) var heldResumes: [CheckedContinuation<Void, Never>] = []
   /// The agents whose sessions cannot continue.
   var failingResumes: Set<String> = []
+  /// The agents whose sessions Prowl never knew.
+  var sessionless: Set<String> = []
+  /// The records of agents cannot be read.
+  var failsRecordReads = false
+  /// Runs while a new session waits for the end of the last one.
+  var duringSettle: () -> Void = {}
   var working: Set<UUID> = []
   /// The time of each launch.
   var now = Date.now
@@ -71,7 +78,7 @@ final class MissionTeamFixture {
   /// Quits and starts the app: no pane survives.
   func restart() throws {
     (router, missionGuard, messages, closer) = (nil, nil, nil, nil)
-    (agents, shells) = ([], [])
+    (agents, shells, waiting) = ([], [], [:])
     // The store is the owner of the folder, so the old one must go first.
     let empty = root.appending(path: "none")
     store = try CoordinationStore(baseDirectory: empty)
@@ -318,6 +325,7 @@ final class MissionTeamFixture {
   }
 
   private func connect() {
+    queue.isResuming = { [unowned self] in waiting[$0] != nil }
     store.memberActivity = { [unowned self] in
       .init(isWorking: working.contains($0), hasBackgroundWork: background.contains($0))
     }
@@ -391,8 +399,16 @@ final class MissionTeamFixture {
           return await resume($0.agentID, member: $1)
         },
         agentID: { [unowned self] in agentID($0) },
+        resumeAgent: { [unowned self] input, _ in await resumeCoordinator(input.agentID) },
+        canResume: { [unowned self] in
+          if failsRecordReads { throw CoordinationStore.Failure.database }
+          return !sessionless.contains($0)
+        },
         isResuming: { [unowned self] in waiting[$0] != nil },
-        isSettling: { [unowned self] in dispatches.isSettlingLoss(agentID: $0) },
+        isSettling: { [unowned self] in
+          duringSettle()
+          return dispatches.isSettlingLoss(agentID: $0)
+        },
         closePane: { [unowned self] in close($0) }))
     router = CLICommandRouter(
       resolveDispatchCaller: resolveCaller, missionGuard: missionGuard, taskHandler: taskHandler,
@@ -486,6 +502,22 @@ final class MissionTeamFixture {
     store.locateInbox(agentID: id, at: pane)
     agents.removeAll { $0.pane == pane }
     agents.append((pane, id))
+  }
+
+  /// `agents resume` for an agent that is in no Mission.
+  private func resumeCoordinator(_ id: String) async -> CommandResponse {
+    await resume(
+      id,
+      member: .init(
+        worktree: { [unowned self] in .ready(worktrees[0]) },
+        launch: { [unowned self] _, worktree, resume in
+          let pane = UUID()
+          resumedCoordinators.append(id)
+          waiting[resume.agentID] = pane
+          agents.append((pane, nil))
+          _ = worktree
+          return .success(pane)
+        }))
   }
 
   /// The person resumes the agent of a closed Mission with `prowl agents resume`. With `waits`, its pane is open and

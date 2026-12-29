@@ -167,7 +167,7 @@ class ScenarioTests(unittest.TestCase):
                 self.assertEqual(set(points), set(merged) | set(daily) - {None})
                 for event, stop in merged.items():
                     self.assertEqual(points[stop], min(end for end in ends if end >= points[event]))
-                for stop in case["restarts"]:
+                for stop in case.get("restarts", {}):
                     self.assertIn(merged.get(stop, stop), daily)
         case = run.load_scenario("member-sessions") | {"mergeAfterRestart": []}
         self.assertEqual(run.merged_stops(case), {})

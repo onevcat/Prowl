@@ -10,6 +10,10 @@ extension MissionTeamCommands {
       @MainActor (AgentsResumeInput, AgentResumeCommandHandler.MemberLaunch, CLICommandContext) async -> CommandResponse
     /// The agent of a record that runs in the pane now.
     var agentID: @MainActor (UUID) -> String?
+    /// `agents resume`, for a coordinator.
+    var resumeAgent: @MainActor (AgentsResumeInput, CLICommandContext) async -> CommandResponse
+    /// The runtime has a resume form and Prowl knows the session. A failed read is not a "no".
+    var canResume: @MainActor (String) throws -> Bool
     /// A resume opened a pane and waits for the agent there.
     var isResuming: @MainActor (String) -> Bool
     /// The last session did not lose its tasks completely yet.
@@ -86,14 +90,29 @@ extension MissionTeamCommands {
       }
       return try await resume(member, of: mission, launch: launch, task: task, context: context)
     case .new:
-      var next = request(try await free(member, agentID: agentID), .new(agentID: agentID))
-      if let task { next.task = { (try task.make(), body: task.prompt) } }
-      let launched = try await launcher.launch(next)
-      return MissionAssignPayload(
-        mission: mission.id, member: member.name, session: .new, target: TabTarget(from: launched.target),
-        task: launched.task.map { .init(id: $0.record.id, status: .delivered) }, continued: launched.continued,
-        warnings: launched.warnings)
+      return try await startNew(
+        member, of: mission, at: try await free(member, agentID: agentID), agentID: agentID, task: task)
     }
+  }
+
+  /// The last session of the member settled its tasks already. A start that fails gives the place back.
+  func startNew(
+    _ member: MissionMember, of mission: MissionRecord, at place: MissionLaunch, agentID: String, task: NewTask? = nil
+  ) async throws -> MissionAssignPayload {
+    var request: MissionLauncher.Request
+    do {
+      // Read again: the Profile or the worktree can go away while the last session ends.
+      request = try launchRequest(for: member, of: mission)(place, .new(agentID: agentID))
+    } catch {
+      store.release(place, pendingWrites: tasks.pendingWrites)
+      throw error
+    }
+    if let task { request.task = { (try task.make(), body: task.prompt) } }
+    let launched = try await launcher.launch(request)
+    return MissionAssignPayload(
+      mission: mission.id, member: member.name, session: .new, target: TabTarget(from: launched.target),
+      task: launched.task.map { .init(id: $0.record.id, status: .delivered) }, continued: launched.continued,
+      warnings: launched.warnings)
   }
 
   // MARK: - Resume
@@ -102,13 +121,13 @@ extension MissionTeamCommands {
     place: MissionLaunch, request: @MainActor (CLIProfileResume) -> MissionLauncher.Request
   )
 
-  /// Continues the session of a member that has its place already.
+  /// Continues the session of a member that has its place already. `place` is nil when an earlier resume has a pane.
   func resume(
-    _ member: MissionMember, of mission: MissionRecord, at place: MissionLaunch, context: CLICommandContext
+    _ member: MissionMember, of mission: MissionRecord, at place: MissionLaunch?, context: CLICommandContext
   ) async throws -> MissionAssignPayload {
     let request = try launchRequest(for: member, of: mission)
-    return try await resume(
-      member, of: mission, launch: (place, { request(place, .resume($0)) }), task: nil, context: context)
+    let launch = place.map { place in (place, { request(place, .resume($0)) }) as ReservedLaunch }
+    return try await resume(member, of: mission, launch: launch, task: nil, context: context)
   }
 
   private func launchRequest(
@@ -272,8 +291,8 @@ extension MissionMember {
         "is gone. It keeps its open tasks. Continue its session with \(command) --resume, or give it a new one "
           + "with \(command) --new."
       case .dismissed:
-        "is dismissed. Bring it back with \(command) --resume or \(command) --new. Add --prompt - when it has no task "
-          + "to continue."
+        "is dismissed. Bring it back with one of these commands. Add --prompt - when it has no task to continue."
+          + "\n\(command) --resume\n\(command) --new"
       }
     return CommandFailure(CLIErrorCode.missionMemberUnavailable, "The member \(name) \(reason)")
   }

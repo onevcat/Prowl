@@ -37,6 +37,7 @@ PR_SECONDS = {
     "merged-while-working": (23, 16),  # Includes both archive and delete in PR #1340.
     "nudges": (44, 20),
     "reports": (90, 32),
+    "restart-tree": (45, 20),
     "resume": (76, 21),
     "task-and-workflow": (19, 19),
     "two-tasks": (18, 20),

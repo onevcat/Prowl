@@ -198,6 +198,12 @@ enum OutputRenderer {
         print(missionReopenText(payload))
         return
       }
+      if response.command == "mission.resume", let data = response.data,
+        let payload = try? data.decode(as: MissionResumePayload.self)
+      {
+        print(missionResumeText(payload))
+        return
+      }
       if response.command == "mission.log", let data = response.data,
          let payload = try? data.decode(as: MissionLogPayload.self)
       {
@@ -755,6 +761,10 @@ enum OutputRenderer {
       if let summary = mission.summary {
         let state = summary.state.rawValue.replacingOccurrences(of: "_", with: " ")
         lines.append("  \(state)\(summary.seen == false ? " (not seen)" : ""): \(summary.reason)")
+        // The line about a parent that is gone has the same command.
+        if mission.state == .interrupted, summary.state == .problem, mission.parent.gone != true {
+          lines.append("  To bring back its sessions: prowl mission resume \(mission.id)")
+        }
       }
       lines += mission.needsYou.map { need in
         "  waits for the person: \(need.kind.rawValue.replacingOccurrences(of: "_", with: " ")) \(need.id)"
@@ -763,8 +773,11 @@ enum OutputRenderer {
       lines += [
         "  worktree: \(mission.worktree.path) (started on \(mission.worktree.branch))",
         "  parent: \(mission.parent.agentID.map { "agent " + $0 } ?? "person")",
-        "  seats: \(mission.seats.map(\.name).joined(separator: ", "))",
       ]
+      if mission.parent.gone == true, mission.state != .closed {
+        lines.append("  " + goneParentText(mission.id))
+      }
+      lines.append("  seats: \(mission.seats.map(\.name).joined(separator: ", "))")
       lines += mission.members.map { member in
         "  \(member.name): \(member.state.rawValue)" + (member.paneID.map { ", pane " + $0 } ?? "")
       }
@@ -776,6 +789,7 @@ enum OutputRenderer {
         "  \(task.brief ? "brief" : "task") \(task.id): \(task.decision?.rawValue ?? task.state.rawValue)"
           + (task.member.map { ", \($0)" } ?? "") + ", assignment \(task.assignment)"
           + (task.submission.map { ", submission \($0)" } ?? "")
+          + (task.resuming == true ? " (the member starts again and continues it, do not give it again)" : "")
       }
       if let progress = mission.progress { lines.append("  progress (\(progress.time)): \(progress.text)") }
       return readableText(lines.joined(separator: "\n"))
@@ -851,6 +865,46 @@ enum OutputRenderer {
     return readableText(lines.joined(separator: "\n"))
   }
 
+  private static func goneParentText(_ mission: String) -> String {
+    "The parent agent is gone, so results and questions wait for it. To bring it back: prowl mission resume \(mission). "
+      + "The person can also decide on a result with prowl task accept or prowl task return."
+  }
+
+  static func missionResumeText(_ payload: MissionResumePayload) -> String {
+    func text(_ result: MissionResumePayload.Result) -> String {
+      switch result {
+      case .resumed: "resumed"
+      case .newSession: "new session, because the last one cannot continue"
+      case .live: "live, no change"
+      case .waiting: "not confirmed yet"
+      case .gone: "gone"
+      case .failed: "did not start"
+      }
+    }
+    func line(_ name: String, _ result: MissionResumePayload.Result, _ pane: String?, _ problem: String?) -> String {
+      "\(name): \(text(result))" + (pane.map { ", pane " + $0 } ?? "") + (problem.map { ". \($0)" } ?? "")
+    }
+    var lines: [String] = []
+    if let parent = payload.coordinator {
+      lines.append(line("coordinator \(parent.agentID)", parent.result, parent.paneID, parent.problem))
+    }
+    for mission in payload.missions {
+      lines.append("\(mission.id)  \(mission.name) (\(mission.state.rawValue))")
+      if let problem = mission.problem {
+        lines.append("  " + (mission.state == .closed ? "" : "Nothing started here. ") + problem)
+      }
+      lines += mission.members.map { member in
+        "  " + line(member.name, member.result, member.target?.pane.id, member.problem)
+          + (member.continued.isEmpty ? "" : ", open tasks: \(member.continued.joined(separator: ", "))")
+      }
+      if mission.parent.gone == true, mission.state != .closed {
+        lines.append("  " + goneParentText(mission.id))
+      }
+    }
+    lines += payload.warnings.map { "Warning: \($0.message)" }
+    return readableText(lines.joined(separator: "\n"))
+  }
+
   static func missionLogText(_ payload: MissionLogPayload) -> String {
     var lines = payload.events.map { event in
       "\(event.sequence)  \(event.time)  \(event.kind)" + (event.member.map { "  " + $0 } ?? "")
@@ -911,6 +965,9 @@ enum OutputRenderer {
     }
     if command == "worktree.create" || command == "worktree.archive" || command == "worktree.list" {
       return (lines + worktreeErrorDetailLines(error)).joined(separator: "\n")
+    }
+    if command == "mission.resume", let details = try? error.details?.decode(as: MissionResumePayload.self) {
+      return (lines + [missionResumeText(details)]).joined(separator: "\n")
     }
     if command == "agents.resume", let details = try? error.details?.decode(as: AgentsResumeErrorDetails.self) {
       if let reason = details.reason { lines.append("  reason: \(reason)") }

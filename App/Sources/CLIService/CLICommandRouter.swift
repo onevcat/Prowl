@@ -226,12 +226,14 @@ final class CLICommandRouter {
 }
 
 extension Command {
-  /// `open` and `agents resume` also open panes, but they wait in their own handlers.
+  /// `open` and `agents resume` also open panes, but they wait in their own handlers. `mission resume` looks at the
+  /// worktrees first, so they must be there.
   fileprivate var opensPane: Bool {
     switch self {
     case .create: true
     case .tab(let input): input.action == .create
     case .workflow(let input): input.action == .run
+    case .mission(.resume): true
     default: false
     }
   }

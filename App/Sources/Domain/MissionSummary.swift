@@ -256,7 +256,12 @@ nonisolated extension MissionFacts {
     }
     if let member = members.first(where: \.isUnseen) { return .unseen(member.party) }
     if let role = unseenRoles.first { return .unseenRole(role) }
-    return tasks.first { !$0.isOfChildMission && $0.state == .interrupted }.map { .taskInterrupted($0.holder) }
+    // A member that starts again continues its task.
+    let starting = members.filter(isStarting).map(\.party)
+    let interrupted = tasks.first {
+      !$0.isOfChildMission && $0.state == .interrupted && !starting.contains($0.holder)
+    }
+    return interrupted.map { .taskInterrupted($0.holder) }
   }
 
   fileprivate var running: Reason? {
@@ -366,7 +371,9 @@ nonisolated extension MissionSummary.Reason {
 
   private var problemText: String {
     switch self {
-    case .interrupted: String(localized: "Prowl quit while the Mission ran.") + " " + Self.resumeLead
+    case .interrupted:
+      String(localized: "Prowl quit while the Mission ran.") + " "
+        + String(localized: "Resume the Mission to continue.")
     case .leadNotStarted:
       String(localized: "The Mission opened again, but its lead did not start.") + " " + Self.resumeLead
     case .leadGoneWithNoTask: String(localized: "The lead is gone.") + " " + Self.resumeLead
