@@ -51,14 +51,17 @@ public struct MissionStatusParent: Codable, Sendable, Equatable {
   public let kind: Kind
   /// Absent when the parent is the person.
   public let agentID: String?
+  /// True when the agent has no session now, so a result or a question waits for it. Absent when it is there.
+  public let gone: Bool?
 
-  public init(agentID: String?) {
+  public init(agentID: String?, isGone: Bool = false) {
     kind = agentID == nil ? .person : .agent
     self.agentID = agentID
+    gone = isGone ? true : nil
   }
 
   enum CodingKeys: String, CodingKey {
-    case kind
+    case kind, gone
     case agentID = "agent_id"
   }
 }
@@ -111,18 +114,21 @@ public struct MissionStatusTask: Codable, Sendable, Equatable {
   /// The holder. Absent when the holder is not a member.
   public let member: String?
   public let state: DispatchRecordState
+  /// True for an interrupted task whose holder starts again now and continues it. Otherwise absent.
+  public let resuming: Bool?
   public let assignment: Int
   public let submission: Int?
   public let decision: TaskDecision?
 
   public init(
-    id: String, brief: Bool, member: String?, state: DispatchRecordState, assignment: Int, submission: Int?,
-    decision: TaskDecision?
+    id: String, brief: Bool, member: String?, state: DispatchRecordState, isResuming: Bool = false, assignment: Int,
+    submission: Int?, decision: TaskDecision?
   ) {
     self.id = id
     self.brief = brief
     self.member = member
     self.state = state
+    self.resuming = isResuming ? true : nil
     self.assignment = assignment
     self.submission = submission
     self.decision = decision
@@ -552,6 +558,104 @@ public struct MissionReopenPayload: Codable, Sendable, Equatable {
   public init(mission: String, members: [Member], warnings: [MissionWarning] = []) {
     self.mission = mission
     self.members = members
+    self.warnings = warnings
+  }
+}
+
+/// The parent agent at the top of the tree, which is a member of no Mission.
+public struct MissionResumeCoordinator: Codable, Sendable, Equatable {
+  public let agentID: String
+  public let result: MissionResumePayload.Result
+  /// The pane that the command opened or waited for.
+  public let paneID: String?
+  public let problem: String?
+
+  public init(agentID: String, result: MissionResumePayload.Result, paneID: String? = nil, problem: String? = nil) {
+    self.agentID = agentID
+    self.result = result
+    self.paneID = paneID
+    self.problem = problem
+  }
+
+  enum CodingKeys: String, CodingKey {
+    case result, problem
+    case agentID = "agent_id"
+    case paneID = "pane_id"
+  }
+}
+
+public struct MissionResumePayload: Codable, Sendable, Equatable {
+  public enum Result: String, Codable, Sendable {
+    /// The native session continues.
+    case resumed
+    /// The last session cannot continue, and the member has open work.
+    case newSession = "new_session"
+    /// It ran before this command.
+    case live
+    /// It has a pane or gets one, but Prowl has not confirmed its session yet.
+    case waiting
+    /// The command did not try to start it.
+    case gone
+    case failed
+  }
+
+  public struct Member: Codable, Sendable, Equatable {
+    public let name: String
+    public let result: Result
+    /// Only for a member that this command started or waited for.
+    public let target: TabTarget?
+    /// The open tasks that the member took to its session.
+    public let continued: [String]
+    /// Why the member does not run, and what to do.
+    public let problem: String?
+
+    public init(
+      name: String, result: Result, target: TabTarget? = nil, continued: [String] = [], problem: String? = nil
+    ) {
+      self.name = name
+      self.result = result
+      self.target = target
+      self.continued = continued
+      self.problem = problem
+    }
+  }
+
+  public struct Mission: Codable, Sendable, Equatable {
+    public let id: String
+    public let name: String
+    public let state: MissionState
+    public let parent: MissionStatusParent
+    public let members: [Member]
+    /// Why no member of this Mission started.
+    public let problem: String?
+
+    public init(
+      id: String, name: String, state: MissionState, parent: MissionStatusParent, members: [Member],
+      problem: String? = nil
+    ) {
+      self.id = id
+      self.name = name
+      self.state = state
+      self.parent = parent
+      self.members = members
+      self.problem = problem
+    }
+  }
+
+  /// The Mission that the command named. The resume can start above it.
+  public let mission: String
+  /// Absent when it was not gone.
+  public let coordinator: MissionResumeCoordinator?
+  /// Each Mission is before those below it.
+  public let missions: [Mission]
+  public let warnings: [MissionWarning]
+
+  public init(
+    mission: String, coordinator: MissionResumeCoordinator?, missions: [Mission], warnings: [MissionWarning] = []
+  ) {
+    self.mission = mission
+    self.coordinator = coordinator
+    self.missions = missions
     self.warnings = warnings
   }
 }

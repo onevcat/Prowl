@@ -80,6 +80,7 @@ public enum Command: Codable, Sendable {
     case .mission(.reply): "mission.reply"
     case .mission(.close): "mission.close"
     case .mission(.reopen): "mission.reopen"
+    case .mission(.resume): "mission.resume"
     case .mission(.card): "mission.card"
     case .message: "message"
     case .profiles: "profiles"
