@@ -113,7 +113,7 @@ struct MissionSummaryTests {
   @Test func anInterruptedMissionSaysWhyAndWhatToDo() throws {
     var facts = MissionFacts(state: .interrupted, members: [.init(party: .lead, state: .gone)])
     func text() -> String? { MissionSummary(facts)?.text }
-    #expect(text() == "Prowl quit while the Mission ran. Resume the lead to continue.")
+    #expect(text() == "Prowl quit while the Mission ran. Resume the Mission to continue.")
     facts.isReopened = true
     #expect(text() == "The Mission opened again, but its lead did not start. Resume the lead to continue.")
     facts.members[0].state = .starting
@@ -167,6 +167,12 @@ struct MissionSummaryTests {
     #expect(result.reason == .memberGoneWithQuestion(.member("dev-1"), asker: .lead))
     result = try Self.summary { $0.tasks.append(.init(holder: .member("dev-1"), state: .interrupted)) }
     #expect(result.reason == .taskInterrupted(.member("dev-1")))
+    // It continues the task when it is back.
+    result = try Self.summary {
+      $0.members[1].state = .starting
+      $0.tasks.append(.init(holder: .member("dev-1"), state: .interrupted))
+    }
+    #expect(result.state == .running && result.reason == .starting([.member("dev-1")]))
     // A member with no open work can go.
     result = try Self.summary {
       $0.members[1].state = .gone

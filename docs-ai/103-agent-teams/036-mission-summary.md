@@ -54,7 +54,8 @@ A closed Mission has no summary. "Paused" comes with B4a, and the gate of a memb
 - A member that waits for the agent of its workflow has a background job, although its own turn ended. An agent that
   Prowl did not see yet counts only while the run is open: a short role can end before that.
 - An interrupted Mission says why: Prowl quit, or a [reopen](035-close-and-reopen.md) did not bring the lead back. The
-  last of these two events in the log decides. While a reopen or a resume starts the lead, the summary is `running`.
+  last of these two events in the log decides. While a reopen or a [resume](037-resume-tree.md) starts the lead, the
+  Mission is `running`. An interrupted task is no problem while its member starts again, because it continues the task.
 - A coordinator has no summary, because it is not a Mission.
 
 ## Seen

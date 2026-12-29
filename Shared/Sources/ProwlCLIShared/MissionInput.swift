@@ -14,6 +14,8 @@ public enum MissionInput: Codable, Sendable, Equatable {
   case reply(MissionReplyInput)
   case close(id: String)
   case reopen(id: String)
+  /// Brings back the sessions of a Mission and of those below it after a quit.
+  case resume(id: String)
   /// Prints the protocol card of the calling member again.
   case card
 }

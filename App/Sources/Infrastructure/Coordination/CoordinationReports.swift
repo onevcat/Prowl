@@ -328,7 +328,7 @@ extension CoordinationStore {
     return rows.count == 1 ? rows[0][0] : nil
   }
 
-  private static func receiverID(_ parent: MissionParent) -> String {
+  static func receiverID(_ parent: MissionParent) -> String {
     switch parent {
     case .person: personID
     case .agent(let id): id
