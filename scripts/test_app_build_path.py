@@ -126,7 +126,7 @@ pathlib.Path('report').write_text(json.dumps({'testNodes':[{'children':targets}]
         self.assertEqual(count, "9")
 
     def test_ci_uses_three_bundles_including_for_slice_zero(self):
-        for index in range(3):
+        for index in range(2):
             result, args, count = self.run_build(f"PROWL_CI_TEST_SLICE={index}")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(args[args.index("-scheme") + 1], "ProwlCIChecks")

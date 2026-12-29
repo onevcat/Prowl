@@ -107,6 +107,9 @@ extension AppFeature {
     case .toggleLeftSidebar:
       return .send(.toggleLeftSidebar)
 
+    case .missionPause(let command):
+      return .send(.repositories(.activeAgents(.missionPauseTapped(command))))
+
     case .toggleActiveAgentsPanel:
       return .send(.repositories(.activeAgents(.togglePanelVisibility)))
 

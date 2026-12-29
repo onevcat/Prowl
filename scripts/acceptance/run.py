@@ -1777,6 +1777,7 @@ exec cat
 def mission_effects(steps):
     """The events of each step, in the order of the log. `validate_mission` compares them with the scenario."""
     briefs, tasks, holders, completed, members, questions = set(), {}, {}, False, [], set()
+    paused, queued = False, None
     closed = False
     for op, *args in steps:
         events = []
@@ -1791,6 +1792,22 @@ def mission_effects(steps):
             events += [["member.started", "lead"], ["mission.started", "mission"]]
             if brief:
                 events += [["task.delivered", brief], ["task.read", brief]]
+        elif op == "pause":
+            require(not paused and not args, args)
+            paused = True
+            events.append(["mission.paused", "mission"])
+        elif op == "queue-task":
+            alias, target = args
+            require(paused and queued is None and alias not in tasks and target in members, args)
+            queued, tasks[alias], holders[alias] = alias, "pending", target
+            events.append(["bound", alias])
+        elif op == "continue":
+            alias, finished = args
+            require(paused and queued == alias and tasks.get(finished) == "completed", args)
+            paused, queued = False, None
+            events += [["mission.continued", "mission"], ["task.delivered", alias], ["task.read", alias]]
+        elif op == "paused-child":
+            require(not paused and args == ["lead"], args)
         elif op in ("assign", "add"):
             alias, target = args
             require(alias not in tasks, args)
@@ -1932,6 +1949,8 @@ class MissionReplay(InboxCommands):
     def setup(self):
         app = self.app
         app.env["PROWL_MISSIONS"] = "1"
+        if ["pause"] in self.case["steps"]:
+            app.env["PROWL_ACCEPTANCE_PAUSE"] = "1"
         require(not app.start(), "The test instance must start empty")
         self.repo = app.root / "repo"
         subprocess.run(["git", "init", "-q", "-b", "main", self.repo], check=True, env=app.env)
@@ -2059,16 +2078,17 @@ class MissionReplay(InboxCommands):
             db.executemany("INSERT INTO mission_panes VALUES (?, ?, '', ?, 'live', '')",
                            [(f"fill-{n}", self.mission, f"fill-{n}") for n in range(live, MISSION_LIVE_LIMIT)])
 
-    def start_other(self, role):
+    def start_other(self, role, *place):
         """A second team. Its lead is `other`, and its events are not in the log of the first team."""
         result = self.ask(role, "Do other work", "mission", "start", "--adhoc", "--seat", "lead=Acceptance",
-                          "--brief", "-")
+                          *place, "--brief", "-")
         mission, = self.app.run("mission", "status", result["mission"]["id"])["missions"]
         lead, = mission["members"]
         self.panes["other"], self.agent_ids["other"] = lead["pane_id"], lead["agent_id"]
         self.write_script("other")
         self.app.signal_before_input[lead["pane_id"]] = ""
         self.state("other", "working")
+        return mission["id"], result["brief"]
 
     def status(self):
         mission, = self.app.run("mission", "status", self.mission)["missions"]
@@ -2306,6 +2326,78 @@ class MissionReplay(InboxCommands):
                          error="MISSION_BOUNDARY")
         require(self.status()["tasks"] == before, "A refused command changed a task")
 
+    def change_pause(self, marker, mission, paused):
+        """The private copy plays the person's actions once. A restart never replays them."""
+        (self.app.root / marker).touch(exist_ok=False)
+
+        def changed():
+            value, = self.app.run("mission", "status", mission)["missions"]
+            pause = value.get("pause", {})
+            active = pause.get("all", False) if marker.endswith("-all") else pause.get("individual") == "person"
+            return value if active == paused else None
+
+        return wait_for(f"The pause did not change: {marker}", changed)
+
+    def held_result(self, task, role):
+        item, = [item for owner, item in self.inspect()[1]
+                 if owner == self.agent_ids[role] and item["kind"] == "submission" and item["task"]["id"] == task]
+        require(item["state"] == "queued", item)
+        path = self.app.logs / self.panes[role] / "input"
+        require(not path.exists() or item["id"] not in path.read_text(), "A paused result reached its parent")
+        return item["id"]
+
+    def pause_action(self, op, *args):
+        if op == "pause":
+            self.change_pause("pause-team", self.mission, True)
+            both = self.change_pause("pause-all", self.mission, True)
+            require(both["pause"]["individual"] == "person", both)
+        elif op == "queue-task":
+            alias, member = args
+            result = self.ask("lead", f"Do {alias}", "mission", "assign", member, "--prompt", "-")
+            require(result["status"] == "queued" and not result["started"], result)
+            require(any(w["code"] == "MISSION_PAUSED" for w in result["warnings"]), result)
+            self.ids[alias], self.owners[alias], self.senders[alias] = result["task"], member, "lead"
+            self.tasks[alias] = [1, 0]
+        elif op == "continue":
+            alias, finished = args
+            single = self.change_pause("continue-all", self.mission, False)
+            require(single["pause"]["individual"] == "person", single)
+            pending = self.held_result(self.ids[finished], "lead")
+            path = self.app.logs / self.panes[self.owners[alias]] / "input"
+            require(self.ids[alias] not in path.read_text(), "A paused assignment was pasted")
+            self.change_pause("continue-team", self.mission, False)
+            self.task_read(alias)
+            self.notice(finished)
+            raw = (self.app.logs / self.panes["lead"] / "input").read_bytes()
+            require(raw.count(f"prowl inbox read {pending}".encode()) == 1, "Expected one result pointer")
+        else:
+            # The lead becomes the parent of a second team in the original worktree.
+            child, brief = self.start_other("lead", "--worktree", self.worktree)
+            self.change_pause("pause-child", child, True)
+            self.end_turn("lead")
+            self.ask("other", "Done", "mission", "report", "--kind", "result", "--summary", "-")
+
+            def paused_child(detail):
+                status, = self.app.run("mission", "status", child)["missions"]
+                require(status["pause"]["waiting_reports"] == 1, status)
+                summary = status["summary"]
+                require(summary["state"] == "problem" and summary["reason"].startswith(status["pause"]["reason"] + " ")
+                        and detail in summary["reason"], status)
+                return status
+
+            # Reporting a result does not end the turn.
+            paused_child("The lead is working.")
+            self.end_turn("other")
+            status = paused_child("accept or return")
+            parent = self.status()["summary"]
+            require(parent["state"] == "waiting" and status["name"] in parent["reason"]
+                    and "paused" in parent["reason"], parent)
+            pending = self.held_result(brief, "lead")
+            self.change_pause("continue-child", child, False)
+            item, _ = self.line("lead", "submission")
+            require(item["id"] == pending, item)
+            self.ask("lead", "", "task", "accept", brief, "--assignment", "1", "--submission", "1")
+
     def close(self, role):
         """The panes of the members close, and all other panes stay."""
         members = {member["pane_id"] for member in self.status()["members"]}
@@ -2421,7 +2513,9 @@ class MissionReplay(InboxCommands):
         return task["state"] == "interrupted"
 
     def action(self, op, *args):
-        if op in ("ask", "reply", "forward", "limit"):
+        if op in ("pause", "queue-task", "continue", "paused-child"):
+            self.pause_action(op, *args)
+        elif op in ("ask", "reply", "forward", "limit"):
             self.question(op, *args)
         elif op == "close-mission":
             self.close(*args)
@@ -2587,9 +2681,13 @@ class MissionReplay(InboxCommands):
                     self.tasks[alias] = [1, 0]
                 require(result["task"] == self.ids[alias] and result["assignment"] == self.tasks[alias][0], result)
             self.tasks[alias][1] += 1
-            members = {member["name"]: member["state"] for member in self.status()["members"]}
+            status = self.status()
+            members = {member["name"]: member["state"] for member in status["members"]}
             if members.get(self.senders[alias], "live") == "live":
-                self.notice(alias)
+                if "pause" in status:
+                    self.held_result(self.ids[alias], self.senders[alias])
+                else:
+                    self.notice(alias)
             if op != "done":
                 # The result withdraws the questions of the lead about the brief.
                 self.for_person = None
@@ -2646,6 +2744,7 @@ class MissionReplay(InboxCommands):
         if merge and not deferred:
             merged_worktree.check(self, merge, wait_for, require)
         before, log = self.status(), self.log()
+        self.app.env.pop("PROWL_ACCEPTANCE_PAUSE", None)
         require(before["state"] != "closed" or "summary" not in before, before)
         self.check_person()
         self.app.stop()
@@ -2655,6 +2754,7 @@ class MissionReplay(InboxCommands):
         self.app.run("open", str(self.repo))
         require(not self.app.run("agents")["agents"], "A stub survived restart")
         after = self.status()
+        require(before.get("pause") == after.get("pause"), (before, after))
         require(after["state"] == (before["state"] if before["state"] in ("completed", "closed") else "interrupted"), after)
         away = {member["name"]: "dismissed" if member["state"] == "dismissed" else "gone" for member in before["members"]}
         require({member["name"]: member["state"] for member in after["members"]} == away, after)
@@ -2998,7 +3098,7 @@ if __name__ == "__main__":
     require({"delivery-states", "two-workers", "message-states", "task-and-workflow", "two-tasks", "adjudicate",
              "resume", "inbox-states", "questions", "nudges", "adhoc-mission", "manual-start", "reports",
              "forced-result", "boundaries", "member-sessions", "merged-while-working",
-             "close-reopen", "restart-tree"}.issubset(names), "Missing required scenarios")
+             "close-reopen", "restart-tree", "pause"}.issubset(names), "Missing required scenarios")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
     selection = parser.add_mutually_exclusive_group()

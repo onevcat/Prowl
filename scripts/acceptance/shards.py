@@ -36,6 +36,7 @@ PR_SECONDS = {
     "member-sessions": (88, 25),
     "merged-while-working": (23, 16),  # Includes both archive and delete in PR #1340.
     "nudges": (44, 20),
+    "pause": (65, 30),  # Local runs scaled by 1.61 until the first CI sample.
     "reports": (90, 32),
     "restart-tree": (45, 20),
     "resume": (76, 21),

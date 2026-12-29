@@ -36,6 +36,8 @@ struct TerminalClient {
   /// The person saw the end of a Mission.
   var markMissionSeen: @MainActor @Sendable (String) -> Void = { _ in }
 
+  var setMissionPause: @MainActor @Sendable (MissionPauseCommand) -> Bool = { _ in false }
+
   enum Command: Equatable {
     case createTab(Worktree, runSetupScriptIfNew: Bool)
     case createTabWithInput(
@@ -112,6 +114,7 @@ struct TerminalClient {
     case missionNotice(MissionNotice)
     /// The Missions that are not closed. Prowl sends it only with the switch of Missions (docs-ai 103.036).
     case missionsChanged([MissionRow])
+    case missionPauseCommandsChanged([MissionPauseCommand])
     /// A pane's `ssh` waits for the user's answer before Prowl connects (docs-ai 082).
     case remoteAgentConsentNeeded(worktreeID: Worktree.ID, surfaceID: UUID, destination: String)
     /// A remote folder's tab did not start, so it closed (docs-ai 084 C3b).

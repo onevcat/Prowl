@@ -135,7 +135,7 @@ extension CoordinationStore {
       var item = InboxItem(
         id: UUID().uuidString, kind: .memberGone, sender: "Prowl", senderAgentID: isPerson ? member.agentID : nil,
         wake: true)
-      item.missionID = isPerson ? mission.id : nil
+      item.missionID = mission.id
       return TaskNotice(
         recipient: giver, item: item,
         body: Self.memberGoneText(

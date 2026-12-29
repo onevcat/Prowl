@@ -22,8 +22,7 @@ SUPPORT = {
 }
 
 # Keep files that share internal fixtures together. Spread the slow suites across
-# the runners. Hash the rest so adding a file does not invalidate other slices.
-RUNNERS = 3
+# the bundles. Hash the rest so adding a file does not invalidate other bundles.
 GROUPS = (
     {
         "GitClientCreateWorktreeStreamTests", "GlobalCustomCommandsFeatureTests",
@@ -78,6 +77,14 @@ GROUPS = (
     },
 )
 
+# Each CI runner has about three cores, so it hosts three bundles. Join the groups to balance
+# both the compile time (source size) and the slowest host of each runner. The largest group is
+# already the slowest host, so it stays alone.
+CI_SLICES = (
+    ((8,), (4, 7), (5,)),
+    ((6,), (0, 1), (2, 3)),
+)
+
 
 def partition(names):
     parts = [set() for _ in GROUPS]
@@ -109,8 +116,7 @@ def verify(root, inputs, expected):
 def bundles(names, index):
     parts = partition(names)
     if index is not None:
-        width = len(parts) // RUNNERS
-        parts = parts[index * width:(index + 1) * width]
+        parts = [set().union(*(parts[group] for group in groups)) for groups in CI_SLICES[index]]
     return {"ProwlTests" if i == 0 else f"ProwlTests{i}": part for i, part in enumerate(parts)}
 
 
@@ -170,7 +176,7 @@ def verify_results(report, selected):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--slice", type=int, choices=range(RUNNERS))
+    parser.add_argument("--slice", type=int, choices=range(len(CI_SLICES)))
     parser.add_argument("--config", type=Path)
     parser.add_argument("--derived-data", type=Path)
     parser.add_argument("--result", type=Path)

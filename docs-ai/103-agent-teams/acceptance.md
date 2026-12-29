@@ -7,10 +7,14 @@ It needs no model, account, Accessibility permission or installed CLI.
 The app opens a window and can take focus.
 
 In CI, `scripts/ci_test_scope.py` selects changes that need acceptance. The pack includes each
-full trace and its listed restarts. Three Mac jobs also run the App tests. A fourth builds only the
-Debug app, and only when the pack is required. Each job runs one part on its own copy of the app
-(`run.py --shard <index>/4`). Look for **Run coordination acceptance** in **build (0–3)** and the
+full trace and its listed restarts. The job **build (0)** packs the Debug app that it tested. When both
+**build** jobs pass, four **scenarios** jobs download that app, and each runs one part on its own copy
+(`run.py --shard <index>/4`). Look for **Run coordination acceptance** in **scenarios (0–3)** and the
 **acceptance-logs-…-shard<index>** artifacts.
+
+The pack does not run on a draft pull request. The **acceptance** check is then skipped, not passed.
+Mark the pull request as ready for review to run everything on the current head. A re-run of an old
+workflow run keeps the draft state of that run, so it does not start the pack.
 
 A scenario and its restarts stay together. `scripts/acceptance/shards.py` assigns the longest
 scenario first, then puts each remaining scenario on the lightest shard. `PR_SECONDS` estimates
@@ -22,7 +26,7 @@ limit. Aim for at most seven minutes per shard. The daily run still uses the num
 The **acceptance** job requires all four parts and checks that they cover the pack. Each part writes
 the runs that passed to `build/acceptance/manifest.json`. `scripts/acceptance/shards.py` takes the newest attempt of
 each part and compares them with the scenario files. **Re-run failed jobs** therefore repeats only
-the failed part. "Shard N did not finish" means that the job **build (N)** has the failure.
+the failed part. "Shard N did not finish" means that the job **scenarios (N)** has the failure.
 
 ## Restarts in the real app
 
