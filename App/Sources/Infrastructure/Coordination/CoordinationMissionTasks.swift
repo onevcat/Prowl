@@ -131,7 +131,6 @@ extension CoordinationStore {
     var givers = self.givers(of: tasks, startingWith: needsLead ? Self.receiverID(mission.parent) : nil)
     if try knowsMemberIsGone(row[0], in: mission.id) { givers.removeAll { $0 == Self.personID } }
     return givers.map { giver in
-      let isPerson = giver == Self.personID
       var item = InboxItem(
         id: UUID().uuidString, kind: .memberGone, sender: "Prowl", senderAgentID: row[0], wake: true)
       item.missionID = mission.id
