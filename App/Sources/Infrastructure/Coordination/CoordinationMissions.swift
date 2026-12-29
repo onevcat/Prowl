@@ -123,6 +123,7 @@ extension CoordinationStore {
       try database.run("DELETE FROM mission_members WHERE mission_id = ? AND agent_id = ''", [id])
       try database.run("UPDATE mission_panes SET state = 'ended' WHERE mission_id = ?", [id])
     }
+    missionListChanged()
     withdrawals.forEach(offerQuestion)
   }
 
@@ -219,6 +220,7 @@ extension CoordinationStore {
         try setState(state, of: mission.id, actor: Self.actor)
       }
     }
+    if mission.state == .starting { missionListChanged() }
   }
 
   /// Gives a place back after a failed launch. A new member goes with it, and for the lead of a new Mission

@@ -24,6 +24,37 @@ struct ActiveAgentsPanel: View {
   @State private var dragStartHeight: Double?
   @State private var dragIndicatorPillOpacity: CGFloat = 0.4
 
+  private var missionMenu: some View {
+    let commands = store.missionPauseCommands
+    let paused = commands.contains { !$0.paused }
+    return Menu {
+      ForEach(commands) { command in
+        pauseButton(command)
+        if command.missionID == nil && commands.count > 1 { Divider() }
+      }
+    } label: {
+      Image(systemName: paused ? "pause.circle.fill" : "pause.circle")
+        .font(.caption)
+        .foregroundStyle(paused ? .primary : .secondary)
+        .frame(width: 20, height: 16)
+    }
+    .menuStyle(.borderlessButton)
+    .menuIndicator(.hidden)
+    .fixedSize()
+    .help("Pause or resume Missions")
+    .accessibilityLabel("Mission Controls")
+    .accessibilityIdentifier("active-agents-mission-controls")
+  }
+
+  private func pauseButton(_ command: MissionPauseCommand) -> some View {
+    Button {
+      store.send(.missionPauseTapped(command))
+    } label: {
+      Label(command.title, systemImage: command.icon)
+    }
+    .help(command.detail)
+  }
+
   var body: some View {
     VStack(spacing: 0) {
       resizeHandle
@@ -32,6 +63,9 @@ struct ActiveAgentsPanel: View {
           .font(.caption)
           .foregroundStyle(.secondary)
         Spacer()
+        if !store.missionPauseCommands.isEmpty {
+          missionMenu
+        }
         ZStack(alignment: .trailing) {
           if isCommandKeyPressed {
             if let navigationShortcutHint, !store.entries.isEmpty {

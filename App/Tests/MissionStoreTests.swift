@@ -518,6 +518,31 @@ struct MissionStoreTests {
     _ = try store.registerMission(registration("m1", makeWorktree("one")))
   }
 
+  @Test func bothPauseMenusUseTheSameOpenMissionsAndDisappearWithoutTheFeature() throws {
+    defer { cleanUp() }
+    let store = try CoordinationStore(baseDirectory: root)
+    var state = RepositoriesFeature.State()
+    func commands(_ source: CoordinationStore?) throws -> [MissionPauseCommand] {
+      let menu = try MissionPauseCommand.commands(in: source)
+      state.activeAgents.missionPauseCommands = menu
+      let palette = CommandPaletteFeature.commandPaletteItems(from: state).filter { $0.id.hasPrefix("mission.") }
+      #expect(palette.map(\.id) == menu.map(\.id))
+      #expect(palette.map(\.title) == menu.map(\.title))
+      return menu
+    }
+    #expect(try commands(nil).isEmpty)
+    #expect(try commands(store).map(\.id) == ["mission.pause.all"])
+    try launch(registration("m1", makeWorktree("one")), in: store) { ("a0", UUID()) }
+    try launch(registration("m2", makeWorktree("two")), in: store) { ("a1", UUID()) }
+    try store.closeMission(id: "m2", actor: "person")
+    try store.setPaused(true, missionID: "m1")
+    try store.setPaused(true)
+    #expect(try commands(store).map(\.id) == ["mission.continue.all", "mission.continue.one.m1"])
+    try store.setPaused(false)
+    #expect(try commands(store).map(\.id) == ["mission.pause.all", "mission.continue.one.m1"])
+    #expect(try commands(nil).isEmpty)
+  }
+
   @Test func onlyACommittedChangePublishesTheNewPause() throws {
     defer { cleanUp() }
     let store = try CoordinationStore(baseDirectory: root)

@@ -128,6 +128,11 @@ final class WorktreeTerminalManager {
       return MirrorShellPrompt.refusal(for: job) != nil
     }
     agentRecords.stoppedAgentsChanged = { [weak self] in self?.emit(.stoppedAgentsChanged($0)) }
+    missions?.missionListChanged = { [weak self] in self?.refreshMissionPauseCommands() }
+    missions?.pausesChanged = { [weak self] in
+      self?.refreshMissionPauseCommands()
+      Task { [weak self] in await self?.heldMessages.flushAll() }
+    }
     configureDispatchEvidence()
     // A remembered size equal to the config's size means "follow the config".
     // Builds that read the config size as 0 saved such sizes, so clear them here
@@ -1120,6 +1125,7 @@ final class WorktreeTerminalManager {
       }
     }
     emitNotificationIndicatorCountIfNeeded()
+    refreshMissionPauseCommands()
     if !agentRecords.stoppedAgents.isEmpty {
       emit(.stoppedAgentsChanged(agentRecords.stoppedAgents))
     }
@@ -1753,6 +1759,11 @@ final class WorktreeTerminalManager {
   }
 
   private static let previewBaselineFontSize: Float32 = 13
+
+  private func refreshMissionPauseCommands() {
+    guard let missions, let commands = try? MissionPauseCommand.commands(in: missions) else { return }
+    emit(.missionPauseCommandsChanged(commands))
+  }
 
   private func emit(_ event: TerminalClient.Event) {
     guard eventCoalescer.shouldEmit(event) else { return }

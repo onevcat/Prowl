@@ -37,6 +37,7 @@ struct ActiveAgentsFeature {
     var projectOrder: [Repository.ID] = []
     /// The agents that stopped when Prowl last quit and were not resumed yet (docs-ai 103.028).
     var stoppedAgents: [StoppedAgent] = []
+    var missionPauseCommands: [MissionPauseCommand] = []
     /// The resumes that a person started here, by agent ID, until the agent is back.
     var agentResumes: [StoppedAgent.ID: AgentResumeStatus] = [:]
     var isStoppedAgentsNoticeDismissed = false
@@ -70,6 +71,8 @@ struct ActiveAgentsFeature {
   enum Action: Equatable {
     case agentEntryChanged(ActiveAgentEntry, autoShowPanel: Bool)
     case agentEntryRemoved(ActiveAgentEntry.ID)
+    case missionPauseCommandsChanged([MissionPauseCommand])
+    case missionPauseTapped(MissionPauseCommand)
     case stoppedAgentsChanged([StoppedAgent])
     case stoppedAgentsNoticeDismissed
     case resumeStoppedAgentsTapped([StoppedAgent.ID])
@@ -125,6 +128,13 @@ struct ActiveAgentsFeature {
         } else if state.isIslandRosterExpanded {
           state.islandNavigation.reconcile(entries: state.orderedEntries)
         }
+        return .none
+
+      case .missionPauseCommandsChanged(let commands):
+        state.missionPauseCommands = commands
+        return .none
+
+      case .missionPauseTapped:
         return .none
 
       case .stoppedAgentsChanged(let agents):

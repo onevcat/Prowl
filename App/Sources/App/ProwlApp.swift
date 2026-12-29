@@ -519,6 +519,15 @@ struct ProwlApp: App {
       },
       resumeAgent: { agentID in
         await terminalManager.agentRecords.resumeAgent(agentID)
+      },
+      setMissionPause: { command in
+        guard let store = terminalManager.missions else { return false }
+        do {
+          try store.setPaused(command.paused, missionID: command.missionID)
+          return true
+        } catch {
+          return false
+        }
       }
     )
   }

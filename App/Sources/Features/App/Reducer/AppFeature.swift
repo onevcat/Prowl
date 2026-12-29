@@ -1242,6 +1242,16 @@ struct AppFeature {
         }
         return .none
 
+      case .repositories(.activeAgents(.missionPauseTapped(let command))):
+        guard state.repositories.activeAgents.missionPauseCommands.contains(command) else { return .none }
+        return .run { send in
+          guard await terminalClient.setMissionPause(command) else {
+            let message = String(localized: "Couldn’t change the pause. Check Mission status and try again.")
+            await send(.repositories(.showToast(.warning(message))))
+            return
+          }
+        }
+
       case .repositories(.activeAgents(.islandToggleEnabledTapped)):
         return .send(.settings(.setAgentIslandEnabled(!state.settings.agentIslandEnabled)))
 
