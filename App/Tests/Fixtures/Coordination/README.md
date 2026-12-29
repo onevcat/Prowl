@@ -101,7 +101,8 @@ original app's preferences domain in use.
 
 Run `make test` for the in-process harness and `make acceptance` for real panes.
 The in-process harness also runs once per nonempty event prefix. The real app runs only the prefixes in
-`restarts`, or all of them with `--all`. Restart reads the
+`restarts`, or all of them with `--all`. The events of one step in a `mission` trace are the same stop, so
+`--all` runs it once, with the name of the last event. Restart reads the
 same database with no live workers. A completed receipt survives unchanged and
 a pending dispatch produces one interruption. A task that was already interrupted keeps its
 cause and writes no event. Each inline message still held at quit
