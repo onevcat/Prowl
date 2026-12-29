@@ -9,7 +9,7 @@ public enum MissionState: String, Codable, Sendable, CaseIterable {
   /// Registered. Its lead has no pane yet.
   case starting
   case running
-  /// Prowl quit while the Mission ran.
+  /// Prowl quit while the Mission ran, or the lead did not start at a reopen.
   case interrupted
   /// The parent accepted the result. The Mission still uses its worktree.
   case completed
@@ -552,6 +552,33 @@ public struct MissionClosePayload: Codable, Sendable, Equatable {
     self.mission = mission
     self.panes = panes
     self.replayed = replayed
+  }
+}
+
+public struct MissionReopenPayload: Codable, Sendable, Equatable {
+  /// A member that the command started. The lead is first.
+  public struct Member: Codable, Sendable, Equatable {
+    public let name: String
+    /// Absent when the member did not start.
+    public let target: TabTarget?
+    /// Why Prowl did not confirm the session, and what to do. Absent when the member runs.
+    public let problem: String?
+
+    public init(name: String, target: TabTarget?, problem: String? = nil) {
+      self.name = name
+      self.target = target
+      self.problem = problem
+    }
+  }
+
+  public let mission: String
+  public let members: [Member]
+  public let warnings: [MissionWarning]
+
+  public init(mission: String, members: [Member], warnings: [MissionWarning] = []) {
+    self.mission = mission
+    self.members = members
+    self.warnings = warnings
   }
 }
 

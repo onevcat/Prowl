@@ -132,7 +132,7 @@ agent. A second role is an agent in no Mission. The members are new panes, and `
 - `forced-result` sends a result with open work, and gives new work after a result.
 - `boundaries` tries commands from inside and outside of the team.
 - `member-sessions` closes the panes of a member and of the lead, and gives them a session again.
-- `close-reopen` closes a team. Reopen comes with the next part of B3a.
+- `close-reopen` closes a team, opens it again with the same sessions, and gives it a new brief.
 
 | Step | Meaning |
 | --- | --- |
@@ -159,6 +159,8 @@ agent. A second role is an agent in no Mission. The members are new panes, and `
 | `["stale", brief]` | The parent accepts a result that new work made void. Prowl refuses it. |
 | `["refuse-close", caller, item…]` | The caller tries `mission close`. Prowl refuses it with this open work, for example `pane lead` for an agent in a turn. No pane closes. |
 | `["close-mission", caller]` | The Mission closes. The panes of its members close, and all other panes stay. |
+| `["reopen", caller, member…]` | The Mission opens again, and these members continue their sessions, the lead first. They have no task. |
+| `["brief", alias]` | The parent gives the lead a new brief. |
 | `["archive"]` | The worktree of the closed Mission can be archived. |
 | `["abandon", alias, role]` | An agent that did not give the task tries `agents dispatch-abandon`. |
 

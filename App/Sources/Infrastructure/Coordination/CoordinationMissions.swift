@@ -11,6 +11,8 @@ nonisolated private struct MissionBody: Codable {
   var isSeen: Bool?
   /// The IDs of the dismissed members.
   var dismissed: [String]?
+  /// The IDs of the members that ran at the last close. A reopen starts only them and the lead.
+  var membersAtClose: [String]?
 }
 
 /// Missions, their members and their panes (docs-ai 103.029).
@@ -111,13 +113,14 @@ extension CoordinationStore {
     guard try missionDepth(row[0]) < MissionLimits.depth else { throw MissionRefusal.depthLimit }
   }
 
-  func setState(_ state: MissionState, of id: String, actor: String) throws {
+  func setState(_ state: MissionState, of id: String, event kind: String? = nil, actor: String) throws {
     let now = Date()
     try database.run(
       "UPDATE missions SET state = ?, changed = ? WHERE id = ?",
       [state.rawValue, String(now.timeIntervalSinceReferenceDate), id])
     try requireChange()
-    try event("mission." + (state == .running ? "started" : state.rawValue), id: id, actor: actor, at: now)
+    let kind = kind ?? (state == .running ? "started" : state.rawValue)
+    try event("mission." + kind, id: id, actor: actor, at: now)
   }
 
   /// The person saw the end of a completed Mission. It stays seen after a quit.
@@ -168,29 +171,7 @@ extension CoordinationStore {
       try pauses.checkLaunch(in: missionID)
     }
     var launches: [MissionLaunch] = []
-    try database.transaction {
-      for place in places {
-        try requireLivePlace()
-        let memberID: String?
-        var memberName: String?
-        var detail = ""
-        switch place {
-        case .member(let seat): (memberID, memberName) = try addMember(seat: seat, to: mission)
-        case .relaunch(let id):
-          guard let member = try missionMembers(of: missionID).first(where: { $0.id == id }) else {
-            throw MissionRefusal.notFound
-          }
-          guard member.isAway else { throw MissionRefusal.memberNotGone }
-          try requireMemberPlace(in: missionID)
-          (memberID, memberName) = (id, member.name)
-        case .pane(let text): (memberID, detail) = (nil, text)
-        }
-        let launch = MissionLaunch(
-          id: UUID().uuidString, missionID: missionID, memberID: memberID, memberName: memberName)
-        try insertLaunch(launch, detail: detail)
-        launches.append(launch)
-      }
-    }
+    try database.transaction { launches = try insertPlaces(places, in: mission) }
     return launches
   }
 
@@ -199,6 +180,31 @@ extension CoordinationStore {
   func requirePlace(_ launch: MissionLaunch) throws {
     guard try database.run("SELECT state FROM mission_panes WHERE id = ?", [launch.id]) == [["starting"]] else {
       throw MissionRefusal.launchEnded
+    }
+  }
+
+  /// A part of a transaction.
+  func insertPlaces(_ places: [MissionPlace], in mission: MissionRecord) throws -> [MissionLaunch] {
+    try places.map { place in
+      try requireLivePlace()
+      let memberID: String?
+      var memberName: String?
+      var detail = ""
+      switch place {
+      case .member(let seat): (memberID, memberName) = try addMember(seat: seat, to: mission)
+      case .relaunch(let id):
+        guard let member = try missionMembers(of: mission.id).first(where: { $0.id == id }) else {
+          throw MissionRefusal.notFound
+        }
+        guard member.isAway else { throw MissionRefusal.memberNotGone }
+        try requireMemberPlace(in: mission.id)
+        (memberID, memberName) = (id, member.name)
+      case .pane(let text): (memberID, detail) = (nil, text)
+      }
+      let launch = MissionLaunch(
+        id: UUID().uuidString, missionID: mission.id, memberID: memberID, memberName: memberName)
+      try insertLaunch(launch, detail: detail)
+      return launch
     }
   }
 
@@ -227,12 +233,13 @@ extension CoordinationStore {
   }
 
   /// Gives a place back after a failed launch. A new member goes with it, and for the lead of a new Mission
-  /// also the Mission. Safe to repeat.
-  func release(_ launch: MissionLaunch, pendingWrites: CoordinationPendingWrites) {
+  /// also the Mission. Safe to repeat. With `onlyUnstarted`, a launch that has its pane keeps its place.
+  func release(_ launch: MissionLaunch, onlyUnstarted: Bool = false, pendingWrites: CoordinationPendingWrites) {
     pendingWrites.save(id: "mission-release:" + launch.id, onFailure: "Could not release a place of a Mission.") {
       let state = try self.database.run("SELECT state FROM mission_panes WHERE id = ?", [launch.id]).first?.first
       guard let state else { return }
       guard state == "starting" else {
+        guard !onlyUnstarted else { return }
         try self.end(launchID: launch.id, memberID: launch.memberID, reason: .paneClosed)
         return
       }
@@ -454,7 +461,8 @@ extension CoordinationStore {
       return MissionRecord(
         id: row[0], name: body.name, created: Date(timeIntervalSinceReferenceDate: created), state: state,
         parent: row[4].isEmpty ? .person : .agent(agentID: row[4]), parentMissionID: row[3].isEmpty ? nil : row[3],
-        worktree: body.worktree, seats: body.seats, protocolBody: body.protocolBody, isSeen: body.isSeen == true)
+        worktree: body.worktree, seats: body.seats, protocolBody: body.protocolBody, isSeen: body.isSeen == true,
+        membersAtClose: body.membersAtClose ?? [])
     }
   }
 

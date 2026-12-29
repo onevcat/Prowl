@@ -1,7 +1,7 @@
 import Foundation
 import ProwlCLIShared
 
-/// `mission start`, `assign`, `report`, `close` and `card` (docs-ai 103.029).
+/// `mission start`, `assign`, `report`, `close` and `card` (docs-ai 103.029). Extensions have the other commands.
 @MainActor
 final class MissionTeamCommands {
   struct Environment {
@@ -204,6 +204,12 @@ final class MissionTeamCommands {
     guard input.target == MissionSeat.lead else {
       throw CommandFailure(
         CLIErrorCode.missionNotPermitted, "The parent gives work only to the lead. The lead gives it to its team.")
+    }
+    // Before the hints about the lead: none of them helps while the Mission is closed.
+    guard mission.state != .closed else {
+      throw CommandFailure(
+        CLIErrorCode.missionStateConflict,
+        "The Mission is closed. Continue its team with prowl mission reopen \(mission.id), then give the lead a brief.")
     }
     return try await assignBrief(input, to: mission, isPerson: parent == .person, context: context)
   }
@@ -476,7 +482,7 @@ final class MissionTeamCommands {
     return member
   }
 
-  private func parent(_ caller: MissionCaller, pane: CallerPane?) throws -> MissionParent {
+  func parent(_ caller: MissionCaller, pane: CallerPane?) throws -> MissionParent {
     switch caller {
     case .person: return .person
     case .agent(let party, isItself: true):

@@ -192,6 +192,12 @@ enum OutputRenderer {
         print(missionCloseText(payload))
         return
       }
+      if response.command == "mission.reopen", let data = response.data,
+        let payload = try? data.decode(as: MissionReopenPayload.self)
+      {
+        print(missionReopenText(payload))
+        return
+      }
       if response.command == "mission.log", let data = response.data,
          let payload = try? data.decode(as: MissionLogPayload.self)
       {
@@ -829,6 +835,17 @@ enum OutputRenderer {
     payload.replayed
       ? "The Mission \(payload.mission) was closed before."
       : "Closed the Mission \(payload.mission) and \(payload.panes.count) panes. Its worktree is free."
+  }
+
+  static func missionReopenText(_ payload: MissionReopenPayload) -> String {
+    var lines = ["Reopened the Mission \(payload.mission). It has no open task."]
+    lines += payload.members.map { member in
+      let place = member.target.map { "pane \($0.pane.id)" } ?? "gone"
+      return "  \(member.name): \(place)" + (member.problem.map { ". \($0)" } ?? "")
+    }
+    lines += payload.warnings.map { "Warning: \($0.message)" }
+    lines.append("Give the lead a new brief: prowl mission assign lead --mission \(payload.mission) --prompt -")
+    return readableText(lines.joined(separator: "\n"))
   }
 
   static func missionLogText(_ payload: MissionLogPayload) -> String {

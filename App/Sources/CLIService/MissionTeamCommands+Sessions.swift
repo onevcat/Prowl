@@ -78,18 +78,13 @@ extension MissionTeamCommands {
       throw CommandFailure(
         CLIErrorCode.missionStateConflict, "The member \(member.name) has no open task. Give it one with --prompt.")
     }
-    let profile = try profile(profileID(of: member, in: mission))
-    let place = try worktree(of: mission)
-    let request = { (launch: MissionLaunch, session: MissionLauncher.Session) in
-      MissionLauncher.Request(
-        place: launch, mission: mission, member: .init(name: member.name, seat: member.seat), profile: profile,
-        worktree: place.target, session: session)
-    }
+    let request = try launchRequest(for: member, of: mission)
     switch session {
     case .resume:
-      return try await resume(member, of: mission, task: task, context: context) {
-        request($0, .resume($1))
+      let launch = try placeForResume(of: member, agentID: agentID).map { place in
+        (place, { request(place, .resume($0)) }) as ReservedLaunch
       }
+      return try await resume(member, of: mission, launch: launch, task: task, context: context)
     case .new:
       try store.pauses.checkLaunch(in: mission.id)
       var next = request(try await free(member, agentID: agentID), .new(agentID: agentID))
@@ -104,12 +99,37 @@ extension MissionTeamCommands {
 
   // MARK: - Resume
 
+  private typealias ReservedLaunch = (
+    place: MissionLaunch, request: @MainActor (CLIProfileResume) -> MissionLauncher.Request
+  )
+
+  /// Continues the session of a member that has its place already.
+  func resume(
+    _ member: MissionMember, of mission: MissionRecord, at place: MissionLaunch, context: CLICommandContext
+  ) async throws -> MissionAssignPayload {
+    let request = try launchRequest(for: member, of: mission)
+    return try await resume(
+      member, of: mission, launch: (place, { request(place, .resume($0)) }), task: nil, context: context)
+  }
+
+  private func launchRequest(
+    for member: MissionMember, of mission: MissionRecord
+  ) throws -> (MissionLaunch, MissionLauncher.Session) -> MissionLauncher.Request {
+    let profile = try profile(profileID(of: member, in: mission))
+    let worktree = try worktree(of: mission).target
+    return { launch, session in
+      .init(
+        place: launch, mission: mission, member: .init(name: member.name, seat: member.seat), profile: profile,
+        worktree: worktree, session: session)
+    }
+  }
+
+  /// `launch` is nil when an earlier resume has a pane and waits there.
   private func resume(
-    _ member: MissionMember, of mission: MissionRecord, task: NewTask?, context: CLICommandContext,
-    request: @escaping @MainActor (MissionLaunch, CLIProfileResume) -> MissionLauncher.Request
+    _ member: MissionMember, of mission: MissionRecord, launch: ReservedLaunch?, task: NewTask?,
+    context: CLICommandContext
   ) async throws -> MissionAssignPayload {
     guard let agentID = member.agentID else { throw unavailable(member) }
-    let launch = try placeForResume(of: member, agentID: agentID)
     let outcome = LaunchOutcome()
     let response = await sessions.resume(
       AgentsResumeInput(agentID: agentID),
@@ -127,7 +147,7 @@ extension MissionTeamCommands {
           guard let launch else { return .failure(.createFailed("The earlier resume of the member ended. Try again.")) }
           outcome.didStart = true
           do {
-            let launched = try await launcher.launch(request(launch, resume))
+            let launched = try await launcher.launch(launch.request(resume))
             outcome.launched = launched
             return UUID(uuidString: launched.target.paneID).map { .success($0) }
               ?? .failure(.createFailed("The new pane of the member could not be resolved."))
@@ -137,7 +157,7 @@ extension MissionTeamCommands {
           }
         }), context)
     // A failed launch gave its place back. After a launch, the end of the pane does it.
-    if let launch, !outcome.didStart { store.release(launch, pendingWrites: tasks.pendingWrites) }
+    if let launch, !outcome.didStart { store.release(launch.place, pendingWrites: tasks.pendingWrites) }
     if let failure = outcome.failure { throw failure }
     if let error = response.error {
       let hint = task == nil ? "" : " The new task was not given."
