@@ -93,7 +93,7 @@ in this worktree, with its seats. The team starts, and the person answers in the
 - The lead gives a task to a seat or a member. The first task of a seat starts its member (`dev-1`). A seat means
   its one live member. With more than one, name the member.
 - The parent, or the person, gives the next brief: `prowl mission assign lead --mission <id> --prompt -`. It is
-  refused while the last brief has no decision.
+  refused while the last brief has no decision. A closed Mission needs a `prowl mission reopen` first.
 - `--resume` continues the native session of a member that is gone. `--new` gives a member a new session, and
   closes the pane of a live one first; it is refused while the member works. In both cases the member keeps its
   agent ID, so its open tasks, its questions and its inbox stay. Each open task has the next assignment number.
@@ -228,6 +228,8 @@ The command changes nothing and fails with `MISSION_OPEN_WORK` while the Mission
 | `child` | A child Mission is not closed | `id` |
 | `workflow` | A workflow run of a member, or with a pane of the Mission, did not end | `id` |
 | `pane` | The close confirmation protects a pane | `id`, `reasons` as in [`worktree archive`](worktree.md), `member` when it is known |
+
+`recent_input` ends 10 seconds after the last input to the pane, so a close soon after a turn can need a second try.
 
 A shell pane that a member made belongs to the Mission here. Items that a member did not read and results that the
 person did not look at do not prevent the close.

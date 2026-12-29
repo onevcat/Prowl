@@ -169,6 +169,17 @@ struct MissionCloseTests {
     #expect(team.fixture.ended == [team.lead, team.dev])
   }
 
+  @Test func aRefusalForRecentInputSaysHowLongToWait() async throws {
+    let team = try await Team()
+    try await team.finish()
+    team.fixture.protected = [team.dev: [.longRunningCommand]]
+    #expect(await team.close(from: team.root).error?.message.contains("10 seconds") == false)
+    team.fixture.protected = [team.lead: [.recentInput]]
+    for pane in [team.root, team.fixture.person] {
+      #expect(await team.close(from: pane).error?.message.contains("10 seconds after the last input") == true)
+    }
+  }
+
   // MARK: - A forced close
 
   @Test func aForcedCloseEndsTheTreeWithItsWork() async throws {

@@ -205,6 +205,12 @@ final class MissionTeamCommands {
       throw CommandFailure(
         CLIErrorCode.missionNotPermitted, "The parent gives work only to the lead. The lead gives it to its team.")
     }
+    // Before the hints about the lead: none of them helps while the Mission is closed.
+    guard mission.state != .closed else {
+      throw CommandFailure(
+        CLIErrorCode.missionStateConflict,
+        "The Mission is closed. Continue its team with prowl mission reopen \(mission.id), then give the lead a brief.")
+    }
     return try await assignBrief(input, to: mission, isPerson: parent == .person, context: context)
   }
 

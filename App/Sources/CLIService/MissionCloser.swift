@@ -121,7 +121,7 @@ struct MissionCloser {
     }
     let work = try openWork()
     guard work.isEmpty else {
-      throw CommandFailure(.missionOpenWork(work, advice: closer == .person ? Self.advice : Self.agentAdvice))
+      throw CommandFailure(.missionOpenWork(work, advice: Self.advice(for: work, to: closer)))
     }
     guard let mission = try store.mission(id: id), mission.state != .closed else {
       return MissionClosePayload(mission: id, panes: [], replayed: true)
@@ -144,7 +144,15 @@ struct MissionCloser {
     return scopes.flatMap(\.openPanes).map(\.pane.id)
   }
 
-  private static let advice =
+  private static func advice(for work: [MissionOpenWorkItem], to closer: MissionParent) -> String {
+    let advice = closer == .person ? personAdvice : agentAdvice
+    guard work.contains(where: { $0.reasons?.contains(.recentInput) == true }) else { return advice }
+    // The end of a task often comes some seconds after a person or an agent typed in the pane.
+    let seconds = Int(TerminalCloseConfirmationPolicy.recentEditingThreshold)
+    return advice + " recent_input ends \(seconds) seconds after the last input to the pane. Wait, then try again."
+  }
+
+  private static let personAdvice =
     "Settle it first, or close the Mission with this work in Prowl: Close Missions… in the context menu of the "
     + "worktree."
 
