@@ -114,6 +114,8 @@ final class CoordinationStore {
   /// The last check of a new task in a Mission. A throw refuses the task before anything is written.
   var willAssign: (_ missionID: String) throws -> Void = { _ in }
   var memberActivity: (_ pane: UUID) -> MemberActivity = { _ in .init() }
+  /// A dismissed prompt stops being actionable even if its history has not been saved yet.
+  var retiringPermissionNotices: Set<String> = []
   private var cancelledDispatches: Set<String> = []
   // Never reconstruct a live recipient from a pane saved by a previous process.
   private var inboxOwners: [UUID: String] = [:]

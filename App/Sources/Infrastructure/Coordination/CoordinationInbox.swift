@@ -42,6 +42,14 @@ extension CoordinationStore {
       """, [agentID])
   }
 
+  func endPermissionNotice(id: String, pendingWrites: CoordinationPendingWrites) {
+    retiringPermissionNotices.insert(id)
+    pendingWrites.save(id: "end:" + id, onFailure: "Could not retire a permission request.", retry: .afterAnyFailure) {
+      try self.retirePermissionNotice(id: id)
+      self.retiringPermissionNotices.remove(id)
+    }
+  }
+
   /// End one prompt, or all the prompts of the previous app process. No pane survives a quit.
   func retirePermissionNotice(id: String? = nil) throws {
     try database.run(
@@ -83,7 +91,7 @@ extension CoordinationStore {
 
   private func inboxItem(_ row: [String]) throws -> InboxItem {
     var item = try JSONDecoder().decode(InboxItem.self, from: Data(row[0].utf8))
-    if row[1] == "1" { item.historical = true }
+    if row[1] == "1" || retiringPermissionNotices.contains(item.id) { item.historical = true }
     return item
   }
 
@@ -117,7 +125,10 @@ extension CoordinationStore {
           OR \(isCurrent("task")) AND \(isCurrent("undecided")))
       ORDER BY rowid
       """, [agentID]
-    ).map { try inboxItem($0) }
+    ).compactMap { row in
+      let item = try inboxItem(row)
+      return item.kind == .memberBlocked && item.historical == true ? nil : item
+    }
   }
 
   func readInbox(id: String, for agentID: String) throws -> InboxReadPayload? {

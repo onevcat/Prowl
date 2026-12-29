@@ -403,14 +403,13 @@ final class HeldMessageQueue {
       guard permissions[target] == nil else { return }
       let id = UUID().uuidString
       permissions[target] = id
-      pendingWrites.save(id: id, onFailure: "Could not notify the lead of a permission request.") { [weak self] in
+      let failure = "Could not notify the lead of a permission request."
+      pendingWrites.save(id: id, onFailure: failure, retry: .afterAnyFailure) { [weak self] in
         guard self?.permissions[target] == id else { return }
         try store.notifyLeadOfPermission(at: pane, id: id)
       }
     } else if let id = permissions.removeValue(forKey: target) {
-      pendingWrites.save(id: "end:" + id, onFailure: "Could not retire a permission request.") {
-        try store.retirePermissionNotice(id: id)
-      }
+      store.endPermissionNotice(id: id, pendingWrites: pendingWrites)
     }
   }
 

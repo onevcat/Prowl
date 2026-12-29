@@ -145,6 +145,9 @@ can still show the existing generic prompt state. The lead cannot approve a requ
 member. Do not send the lead a notice about its own pane. A notice is current only while that prompt lasts. A new prompt can produce
 a new notice. A failed turn is different: show a problem until the next turn starts or the pane ends.
 
+Retry a failed notice write only while the same prompt is active. When the prompt ends, exclude its
+notice from unread items and delivery immediately, even if the database cannot save the change yet.
+
 A failed turn reports the error to the task giver without using the holder's nudge. If the first
 retry ends normally without a submission, only the holder gets the nudge, not the giver
 ([103.022](022-nudges.md)).

@@ -145,4 +145,54 @@ struct MissionSignalTests {
     #expect(try team.store.unreadInbox(for: giver).isEmpty)
     #expect(team.typed.count { $0.pane == lead } == 1)
   }
+
+  @Test(arguments: [true, false])
+  func aDelayedNoticeStillRequiresTheSamePrompt(active: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission.id
+    let lead = try team.pane(of: "lead", in: mission)
+    let owner = try #require(team.agentID(lead))
+    _ = try await team.assignTask("dev", "One", from: lead)
+    let dev = try team.pane(of: "dev-1", in: mission).uuidString
+    try team.store.database.run(
+      """
+      CREATE TRIGGER refuse BEFORE INSERT ON inbox_items WHEN json_extract(NEW.header, '$.kind') = 'member_blocked'
+      BEGIN SELECT RAISE(ABORT, 'test'); END
+      """)
+    team.queue.targetChanged(dev, state: .blocked, reason: .programStatus(.blocked(.permission)))
+    #expect(try team.store.unreadInbox(for: owner).isEmpty)
+    if !active { team.queue.targetChanged(dev, state: .working) }
+    try team.store.database.run("DROP TRIGGER refuse")
+    await team.queue.flushAll()
+    await team.queue.flushAll()
+    let items = try team.store.unreadInbox(for: owner)
+    #expect(items.map(\.kind) == (active ? [.memberBlocked] : []))
+    #expect(team.typed.count { $0.pane == lead } == (active ? 1 : 0))
+  }
+
+  @Test func aFailedWithdrawalCannotDeliverAStalePrompt() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission.id
+    let lead = try team.pane(of: "lead", in: mission)
+    let owner = try #require(team.agentID(lead))
+    _ = try await team.assignTask("dev", "One", from: lead)
+    let dev = try team.pane(of: "dev-1", in: mission).uuidString
+    try team.store.setPaused(true, missionID: mission)
+    team.queue.targetChanged(dev, state: .blocked, reason: .programStatus(.blocked(.permission)))
+    let item = try #require(try team.store.unreadInbox(for: owner).first)
+    try team.store.database.run(
+      """
+      CREATE TRIGGER refuse BEFORE UPDATE ON inbox_items WHEN json_extract(NEW.header, '$.historical') = 1
+      BEGIN SELECT RAISE(ABORT, 'test'); END
+      """)
+    team.queue.targetChanged(dev, state: .working)
+    try team.store.setPaused(false, missionID: mission)
+    await team.queue.flushAll()
+    #expect(try team.store.unreadInbox(for: owner).isEmpty)
+    #expect(try team.store.inboxEntry(id: item.id, for: owner)?.0.historical == true)
+    try team.store.database.run("DROP TRIGGER refuse")
+    await team.queue.flushAll()
+    #expect(!team.typed.contains { $0.line.contains(item.id) })
+    #expect(try team.store.unreadInbox(for: owner).isEmpty)
+  }
 }
