@@ -146,6 +146,7 @@ final class MissionCommandTests: XCTestCase {
             protocolText: "p", name: "n")), "mission.start"
       ),
       (.assign(.init(target: "dev", mission: "m1", prompt: "p")), "mission.assign"),
+      (.dismiss(.init(member: "dev-1", force: true)), "mission.dismiss"),
       (
         .report(.init(kind: .result, outcome: .failed, summary: "s", task: "t", assignment: 1)), "mission.report"
       ),
@@ -235,7 +236,8 @@ final class MissionCommandTests: XCTestCase {
     for text in [
       try encoded("mission.start", started),
       try encoded("mission.start", MissionStartPayload(mission: mission(parent: nil), brief: nil)),
-      try encoded("mission.assign", assigned), try encoded("mission.assign", resumed), try encoded("mission.report", reported),
+      try encoded("mission.assign", assigned), try encoded("mission.assign", resumed),
+      try encoded("mission.dismiss", dismissed), try encoded("mission.report", reported),
       try encoded("mission.card", MissionCardPayload(mission: "m1", member: "lead", text: "You are lead")),
       try encoded("mission.report", MissionMessagePayload(mission: "m1")),
       try encoded("mission.report", MissionMessagePayload(mission: "m1", question: question)),
@@ -314,6 +316,30 @@ final class MissionCommandTests: XCTestCase {
       OutputRenderer.missionAssignText(renewed),
       "dev-1 has a new session with task t1\n  status: delivered\n  pane: P")
   }
+
+  func testDismissNamesWhatItEnded() throws {
+    XCTAssertFalse(try MissionCommand.Dismiss.parse(["dev-1"]).force)
+    XCTAssertTrue(try MissionCommand.Dismiss.parse(["dev-1", "--force"]).force)
+    XCTAssertEqual(
+      OutputRenderer.missionDismissText(dismissed),
+      "Dismissed dev-1.\n  cancelled tasks: t1, t2\n  questions with no answer: q1\nWarning: w")
+    XCTAssertEqual(
+      OutputRenderer.missionDismissText(.init(mission: "m1", member: "dev-1", replayed: true)),
+      "dev-1 was dismissed before.")
+  }
+
+  func testMoveTakesAPaneOrAMember() {
+    func problem(_ destination: String) -> String? {
+      TaskInput(action: .move, id: "t1", assignment: 1, destination: destination).validationErrorMessage
+    }
+    for name in ["p3", UUID().uuidString, "dev", "dev-1"] { XCTAssertNil(problem(name), name) }
+    for name in ["", "Dev", "p0 x", "-1"] { XCTAssertNotNil(problem(name), name) }
+    XCTAssertFalse(TaskInput.isMember("p3"))
+  }
+
+  private let dismissed = MissionDismissPayload(
+    mission: "m1", member: "dev-1", cancelled: ["t1", "t2"], unanswered: ["q1"],
+    warnings: [.init(code: "W", message: "w")])
 
   private let reported = MissionReportPayload(
     mission: "m1", kind: .result, task: "b1", assignment: 1, submission: 1, outcome: .succeeded, replayed: false)

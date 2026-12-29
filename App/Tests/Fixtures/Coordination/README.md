@@ -142,6 +142,10 @@ agent. A second role is an agent in no Mission. The members are new panes, and `
 | `["close", member]` | The person closes the pane. The pending task of the member becomes `interrupted`, and the agent that gives work to it reads one notice. |
 | `["resume", member]` | That agent runs `mission assign <member> --resume`. The interrupted task comes back at the next assignment, with the results that arrived meanwhile. |
 | `["renew", alias, member]` | The lead gives a live member a new session with a new task. This is refused until the turn of the member ends. The last pane closes. |
+| `["tell", member]` | The lead sends a message that the member does not read. The next `resume` brings it back, and the member reads it. No event. |
+| `["stays", member]` | `mission dismiss` is refused for open work. No event. |
+| `["dismiss", member]`, `["force-dismiss", member]` | The lead dismisses a member, and its pane closes. Without force it can have only a submission, and a return of that submission changes nothing. With force, its open tasks are cancelled. |
+| `["move", alias, seat]` | The lead gives a submission to the one live member of the seat. |
 | `["end", role]` | The agent ends its turn. No reminder and no "no answer" can follow. |
 | `["ask", question]`, `["reply", question]` | The lead asks its parent, and the parent answers. Each one arrives as one line. |
 | `["forward", question, up]` | The parent passes the question to the person as `up`. |

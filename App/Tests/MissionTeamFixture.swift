@@ -36,6 +36,7 @@ final class MissionTeamFixture {
   var working: Set<UUID> = []
   /// The time of each launch.
   var now = Date.now
+  var background: Set<UUID> = []
   private(set) var typed: [(pane: UUID, line: String)] = []
   private(set) var createdWorktrees: [String] = []
   /// The open panes of agents, with the ID of the agent. A pane whose agent ended has nil.
@@ -304,6 +305,9 @@ final class MissionTeamFixture {
   }
 
   private func connect() {
+    store.memberActivity = { [unowned self] in
+      .init(isWorking: working.contains($0), hasBackgroundWork: background.contains($0))
+    }
     dispatches.canResumeAgent = { [unowned self] in (try? store.openMissionMember(agentID: $0)) != nil }
     dispatches.liveAgentID = { [unowned self] in agentID($0) }
     dispatches.offerNotice = { [weak queue] in queue?.offerNotice($0) }
@@ -374,7 +378,6 @@ final class MissionTeamFixture {
         agentID: { [unowned self] in agentID($0) },
         isResuming: { [unowned self] in waiting[$0] != nil },
         isSettling: { [unowned self] in dispatches.isSettlingLoss(agentID: $0) },
-        isWorking: { [unowned self] target in working.contains { $0.uuidString == target.paneID } },
         closePane: { [unowned self] in close($0) }))
     router = CLICommandRouter(
       resolveDispatchCaller: resolveCaller, missionGuard: missionGuard, taskHandler: taskHandler,
@@ -438,7 +441,7 @@ final class MissionTeamFixture {
   private var waiting: [String: UUID] = [:]
 
   /// The record of a gone agent is live again in the pane.
-  private func restart(_ id: String, in pane: UUID, newRuntime: String? = nil) throws {
+  func restart(_ id: String, in pane: UUID, newRuntime: String? = nil) throws {
     try store.resumeAgent(
       id: id, lastPane: pane.uuidString, worktree: .init(id: "/w", path: "/w", root: "/w", branch: "main"),
       newRuntime: newRuntime, actor: "app")
