@@ -378,6 +378,8 @@ struct MissionAdoptTests {
     _ = try team.resumeOutside("root")
     let before = try records()
     #expect(desk.adopt(offer, by: "next")?.contains("is back") == true)
+    // The sheet must not ask for one more agent then.
+    #expect(offer.isParentGone && desk.offer(for: mission)?.isParentGone == false)
     #expect(try records() == before)
   }
 }

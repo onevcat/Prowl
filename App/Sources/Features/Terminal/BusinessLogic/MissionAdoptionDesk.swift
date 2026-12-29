@@ -19,7 +19,8 @@ struct MissionAdoptionDesk {
       return MissionAdoptionOffer(
         missionID: missionID, missionName: mission.name, handover: try store.handover(of: mission),
         brief: brief.flatMap(MissionRow.firstLine),
-        candidates: try store.agents(state: .live).compactMap { try candidate($0, for: mission, in: store) })
+        candidates: try store.agents(state: .live).compactMap { try candidate($0, for: mission, in: store) },
+        isParentGone: try store.hasLostParent(mission))
     } catch {
       adoptionLogger.warning("Could not read what a new parent of a Mission gets.", error: error)
       return nil

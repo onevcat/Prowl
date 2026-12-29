@@ -12,12 +12,16 @@ struct MissionAdoptionView: View {
       VStack(alignment: .leading, spacing: 4) {
         Text("Choose a New Parent")
           .font(.title3)
-        Text("The agent that started “\(store.offer.missionName)” is gone. The agent that you choose gets its place.")
-          .foregroundStyle(.secondary)
-          .fixedSize(horizontal: false, vertical: true)
+        if store.offer.isParentGone {
+          Text("The agent that started “\(store.offer.missionName)” is gone. The agent that you choose gets its place.")
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
       }
-      moves
-      candidates
+      if store.offer.isParentGone {
+        moves
+        candidates
+      }
       if let failure = store.failure {
         Text(verbatim: failure)
           .font(.footnote)

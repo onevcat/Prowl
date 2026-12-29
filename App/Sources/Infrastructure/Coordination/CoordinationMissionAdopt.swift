@@ -32,12 +32,16 @@ extension CoordinationStore {
     return handover
   }
 
+  /// A resume can bring the parent back at each moment, so its parent is not lost while one runs.
+  func hasLostParent(_ mission: MissionRecord) throws -> Bool {
+    guard case .agent(let parent) = mission.parent else { return false }
+    return try isAway(agentID: parent) && !resumingMissions.contains(mission.id)
+  }
+
   /// Writes nothing, so the app can use it for the list of the agents. `adoptMission` decides.
   func checkAdoption(of mission: MissionRecord, by agentID: String) throws {
     guard ![.starting, .closed].contains(mission.state) else { throw MissionRefusal.wrongState(mission.state) }
-    // A resume can bring the parent back at each moment.
-    guard case .agent(let parent) = mission.parent, try isAway(agentID: parent), !resumingMissions.contains(mission.id)
-    else { throw MissionRefusal.parentNotGone(mission.id) }
+    guard try hasLostParent(mission) else { throw MissionRefusal.parentNotGone(mission.id) }
     guard let agent = try agent(id: agentID), agent.state == .live, agent.sessionID != nil,
       inboxPane(for: agentID) != nil
     else { throw MissionRefusal.parentNotDurable }

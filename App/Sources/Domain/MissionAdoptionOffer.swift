@@ -20,4 +20,6 @@ nonisolated struct MissionAdoptionOffer: Equatable, Sendable {
   /// The first line of the brief.
   var brief: String?
   let candidates: [Candidate]
+  /// False when the parent came back since the sheet opened. Then no agent can be the parent.
+  var isParentGone = true
 }
