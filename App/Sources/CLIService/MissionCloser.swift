@@ -76,11 +76,6 @@ struct MissionCloser {
       maker.map { name($0.agentID) != nil || own.contains($0.surfaceID) } == true
     }
     for pane in all where !own.contains(pane.id) && isMember(pane.maker) {
-      // The first pane of a child Mission has a member as its maker, but it ends with the child Mission.
-      switch try store.missionPane(at: pane.id) {
-      case .member, .other: continue
-      case .coordinator, .none: break
-      }
       scope.panes.append(.init(pane: pane, member: name(pane.maker?.agentID), kind: .shell))
     }
     let closing = Set(scope.panes.map(\.pane.id))
