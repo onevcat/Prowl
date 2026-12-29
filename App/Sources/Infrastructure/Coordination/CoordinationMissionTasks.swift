@@ -128,7 +128,9 @@ extension CoordinationStore {
         """, [mission.id, row[0]])
     // Without its lead a Mission stands still, also when the brief is submitted. A completed one has nothing to do.
     let needsLead = member.isLead && ![.completed, .closed].contains(mission.state)
-    return givers(of: tasks, startingWith: needsLead ? Self.receiverID(mission.parent) : nil).map { giver in
+    var givers = self.givers(of: tasks, startingWith: needsLead ? Self.receiverID(mission.parent) : nil)
+    if try knowsMemberIsGone(row[0], in: mission.id) { givers.removeAll { $0 == Self.personID } }
+    return givers.map { giver in
       let isPerson = giver == Self.personID
       var item = InboxItem(
         id: UUID().uuidString, kind: .memberGone, sender: "Prowl", senderAgentID: isPerson ? member.agentID : nil,
@@ -140,6 +142,20 @@ extension CoordinationStore {
           member, reason: reason,
           tasks: tasks.filter { $0.binding?.task?.giverID == giver }))
     }
+  }
+
+  /// The person got a notice, and the member had no session after it. A resume that fails again is no news.
+  private func knowsMemberIsGone(_ agentID: String, in missionID: String) throws -> Bool {
+    try !database.run(
+      """
+      SELECT 1 FROM inbox_items i JOIN events e ON e.record_id = i.id AND e.kind = 'inbox.queued'
+      WHERE i.agent_id = ?1 AND json_extract(i.header, '$.kind') = 'member_gone'
+        AND json_extract(i.header, '$.mission') = ?2 AND json_extract(i.header, '$.sender_agent_id') = ?3
+        AND e.sequence > (SELECT coalesce(max(sequence), 0) FROM events
+          WHERE record_id = ?3 AND kind IN ('agent.started', 'agent.resumed', 'agent.restarted'))
+      LIMIT 1
+      """, [Self.personID, missionID, agentID]
+    ).isEmpty
   }
 
   /// The person can be one of them.

@@ -245,6 +245,23 @@ struct NeedsYouListTests {
     #expect(received() == (work == .accepted ? [] : [notice]))
   }
 
+  /// Nothing shows the item after the notice, so it must not stay in the queue.
+  @Test func aNoticeThatThePersonGotIsDelivered() async throws {
+    let (team, name) = try await makeStoppedTeam()
+    let manager = WorktreeTerminalManager(
+      runtime: GhosttyRuntime(), agentDispatchStore: team.fixture.dispatches, skipsSurfaceCreationForTesting: true)
+    let events = manager.eventStream()
+    team.fixture.close(team.lead)
+    // A new stream ends the first one.
+    _ = manager.eventStream()
+    var notices: [MissionNotice] = []
+    for await case .missionNotice(let notice) in events { notices.append(notice) }
+    #expect(notices == [MissionNotice(kind: .leadGone(hasResult: false), missionName: name, agentID: "lead")])
+    let states = try team.fixture.store.database.run(
+      "SELECT json_extract(header, '$.state') FROM inbox_items WHERE agent_id = ?", [CoordinationStore.personID])
+    #expect(states == [["delivered"]])
+  }
+
   /// A stop with an error and a stop without a result are the same for the person.
   @Test(arguments: [
     [AgentTurnEnd.finished, .finished, .finished, .finished], [.finished, .failed, .finished, .failed],
