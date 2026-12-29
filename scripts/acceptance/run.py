@@ -399,12 +399,26 @@ def stops(scenario):
     return result | {name: name for name in scenario.get("deliveryStops", [])}
 
 
+def merged_stops(scenario):
+    """The names of the same stop. `MissionReplay` stops at the end of a step, so the last event of the step stands
+    for the others."""
+    # A merge during the restart gives a meaning to the event.
+    if scenario.get("trace") != "mission" or "merge" in scenario:
+        return {}
+    names, merged = iter(stops(scenario)), {}
+    for events in mission_effects(scenario["steps"]):
+        *others, last = [next(names) for _ in events] or [None]
+        merged |= dict.fromkeys(others, last)
+    return merged
+
+
 def variants(scenario, every=False):
     """The daily pack also restarts at each distinct recovery point."""
     points = stops(scenario)
     selected = scenario.get("restarts", {})
     if every:
-        selected = (name for name in points if name not in scenario.get("coveredBy", {}))
+        covered = scenario.get("coveredBy", {}) | merged_stops(scenario)
+        selected = (name for name in points if name not in covered)
     return {None: None} | {name: points[name] for name in selected}
 
 
@@ -2583,6 +2597,8 @@ def run_pack(bundle, names, export_window=None, shard=None, every=False):
         compile_stub(stub)
         for name in names:
             case = load_scenario(name)
+            for event, stop in merged_stops(case).items() if every else ():
+                print(f"{tag}{run_label(name, event)}: the same stop as {stop}", flush=True)
             for stop, prefix in variants(case, every).items():
                 label = run_label(name, stop)
                 try:
