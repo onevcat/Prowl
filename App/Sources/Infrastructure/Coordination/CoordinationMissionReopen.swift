@@ -34,6 +34,7 @@ extension CoordinationStore {
       guard let record = try self.mission(id: mission.id) else { throw MissionRefusal.notFound }
       opened = record
     }
+    missionListChanged()
     return (opened, places)
   }
 

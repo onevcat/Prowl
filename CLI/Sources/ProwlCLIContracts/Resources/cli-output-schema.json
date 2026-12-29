@@ -4624,21 +4624,7 @@
             }
           }
         },
-        "pause": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["all", "waiting_reports", "reason"],
-          "properties": {
-            "all": { "type": "boolean" },
-            "individual": { "const": "person" },
-            "waiting_reports": { "type": "integer", "minimum": 0 },
-            "reason": { "type": "string", "minLength": 1 }
-          },
-          "anyOf": [
-            { "properties": { "all": { "const": true } } },
-            { "required": ["individual"] }
-          ]
-        },
+        "pause": { "$ref": "#/$defs/missionPause" },
         "workflow_panes": {
           "type": "array",
           "items": {
@@ -4991,6 +4977,21 @@
         }
       }
     },
+    "missionPause": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["all", "waiting_reports", "reason"],
+      "properties": {
+        "all": { "type": "boolean" },
+        "individual": { "const": "person" },
+        "waiting_reports": { "type": "integer", "minimum": 0 },
+        "reason": { "type": "string", "minLength": 1 }
+      },
+      "anyOf": [
+        { "properties": { "all": { "const": true } } },
+        { "required": ["individual"] }
+      ]
+    },
     "missionReopenData": {
       "type": "object",
       "additionalProperties": false,
@@ -5003,6 +5004,7 @@
         "mission": {
           "type": "string"
         },
+        "pause": { "$ref": "#/$defs/missionPause" },
         "members": {
           "type": "array",
           "minItems": 1,

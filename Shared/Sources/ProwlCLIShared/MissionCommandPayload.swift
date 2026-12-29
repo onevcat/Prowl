@@ -574,11 +574,13 @@ public struct MissionReopenPayload: Codable, Sendable, Equatable {
   public let mission: String
   public let members: [Member]
   public let warnings: [MissionWarning]
+  public let pause: MissionStatusPause?
 
-  public init(mission: String, members: [Member], warnings: [MissionWarning] = []) {
+  public init(mission: String, members: [Member], warnings: [MissionWarning] = [], pause: MissionStatusPause? = nil) {
     self.mission = mission
     self.members = members
     self.warnings = warnings
+    self.pause = pause
   }
 }
 

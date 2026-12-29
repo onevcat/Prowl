@@ -844,7 +844,11 @@ enum OutputRenderer {
       return "  \(member.name): \(place)" + (member.problem.map { ". \($0)" } ?? "")
     }
     lines += payload.warnings.map { "Warning: \($0.message)" }
-    lines.append("Give the lead a new brief: prowl mission assign lead --mission \(payload.mission) --prompt -")
+    if let pause = payload.pause {
+      lines.append(pause.reason)
+    } else {
+      lines.append("Give the lead a new brief: prowl mission assign lead --mission \(payload.mission) --prompt -")
+    }
     return readableText(lines.joined(separator: "\n"))
   }
 

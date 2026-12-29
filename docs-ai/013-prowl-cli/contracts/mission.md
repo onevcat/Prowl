@@ -285,6 +285,9 @@ started cannot open again. Each of these refusals leaves the Mission closed.
 }
 ```
 
+- Reopening restores sessions, not permission to work. It keeps the individual pause and uses the current global
+  switch. While either applies, `pause` has the same fields as in `mission status`. Its `reason` tells the person
+  how to continue. A new brief stays queued until both pauses end.
 - `members` has the members that the command tried to start, the lead first.
 - `target` is absent when the member did not start. It is then gone, and `problem` says why and gives the command for a
   new try. The other members continue.

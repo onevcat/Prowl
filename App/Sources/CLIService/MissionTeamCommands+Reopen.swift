@@ -31,9 +31,12 @@ extension MissionTeamCommands {
       mission, in: worktree(of: mission).worktree, actor: CoordinationStore.actor)
 
     let starts = await resumeTeam(places, of: opened, context: context)
+    // A person can change either pause while the native sessions start.
+    let pause = try store.pauseStatus(of: opened)
     if let lead = starts.first, lead.target == nil, let failure = lead.failure {
+      let next = pause.map { "\($0.reason) After the pause ends, start" } ?? "Start"
       let advice =
-        " The Mission is open again, but its lead did not start, so no other member started. Start the lead with "
+        " The Mission is open again, but its lead did not start, so no other member started. \(next) the lead with "
         + "\(Self.leadCommand(id)) --resume --prompt -, or with --new for a new session."
       throw CommandFailure(
         CommandError(
@@ -43,12 +46,14 @@ extension MissionTeamCommands {
       mission: id,
       members: starts.map { start in
         // Prowl knows the next step for a pane that waits. For a member with no pane, only the lead can start it.
+        let subject = pause == nil ? "The lead" : "After the pause ends, the lead"
         let advice =
           start.target == nil
-          ? " The lead can start it with prowl mission assign \(start.member) --resume --prompt -, or with --new." : ""
+          ? " \(subject) can start it with prowl mission assign \(start.member) --resume --prompt -, or with --new."
+          : ""
         return .init(name: start.member, target: start.target, problem: start.failure.map { $0.error.message + advice })
       },
-      warnings: starts.flatMap(\.warnings))
+      warnings: starts.flatMap(\.warnings), pause: pause)
   }
 
   /// Continues the sessions of members whose places were reserved together. The first is the lead: the others start
