@@ -24,6 +24,7 @@ final class MissionTeamFixture {
 
   let person = UUID()
   let clock = TestClock()
+  var currentFacts = TaskFacts()
   var fault: Fault?
   var trustQuestion: FolderTrustQuestion?
   var undetected: Set<UUID> = []
@@ -360,6 +361,7 @@ final class MissionTeamFixture {
         return binding
       },
       available: { [unowned self] in agentID($0.surfaceID) != nil },
+      facts: { [unowned self] _ in currentFacts },
       missionsEnabled: true, isPerson: { (try? missionGuard.caller($0)) == .person })
     self.taskHandler = taskHandler
     let resolvePane: @MainActor (String) -> Result<TabResolvedTarget, TargetResolverError> = { [unowned self] pane in

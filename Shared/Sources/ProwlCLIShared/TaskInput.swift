@@ -81,12 +81,13 @@ public struct TaskInput: Codable, Sendable {
       guard submission.map({ $0 > 0 }) ?? (action == .cancel || action == .move) else {
         return "Supply a positive --submission."
       }
-      if action == .return {
+      if action == .accept, reason != nil, attempt == nil { return "Supply --attempt when accepting with a reason." }
+      if action == .return || (action == .accept && reason != nil) {
         guard let reason, !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
           reason.utf8.count <= 32768, !reason.contains("\0")
         else { return "Supply a reason of up to 32768 bytes." }
       } else if reason != nil {
-        return "Only return takes a reason."
+        return "Only accept and return take a reason."
       }
       return nil
     }
@@ -175,6 +176,10 @@ public struct TaskGatePayload: Codable, Sendable, Equatable {
   public let attempt: Int
   public let state: State
   public let run: UUID?
+  public var attention: String?
+  public var detail: String?
+  public var review: TaskGateReview?
+  public var acceptance: TaskGateReview.Decision?
 
   public init(workflow: String, attempt: Int, state: State, run: UUID?) {
     self.workflow = workflow
@@ -186,10 +191,26 @@ public struct TaskGatePayload: Codable, Sendable, Equatable {
   public var isOpen: Bool { state == .queued || state == .running }
 
   public var description: String {
+    if let review {
+      return "\(review.headline(at: acceptance?.facts ?? review.end)). Gate \(workflow), attempt \(attempt)."
+        + (run.map { " Run \($0.uuidString)." } ?? "")
+        + "\n" + review.report(acceptance: acceptance)
+    }
+    if let attention { return "Gate \(workflow), attempt \(attempt) needs attention. \(attention)" }
+    let explanation: String? =
+      switch state {
+      case .cancelled: "The gate was cancelled before it returned a verdict."
+      case .interrupted: "Prowl stopped before the gate finished."
+      case .missing: "The saved workflow result could not be read."
+      case .failed: detail ?? "The workflow stopped with an error."
+      default: detail
+      }
     let outcome =
       isOpen || state == .completed
       ? state.rawValue
       : "no verdict: " + state.rawValue.replacingOccurrences(of: "_", with: " ")
     return "Gate \(workflow), attempt \(attempt): \(outcome)." + (run.map { " Run \($0.uuidString)." } ?? "")
+      + (explanation.map { " " + $0 } ?? "")
+      + (acceptance.map { "\n" + $0.description } ?? "")
   }
 }

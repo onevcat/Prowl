@@ -132,6 +132,7 @@ nonisolated struct MissionRegistration {
   let seats: [MissionSeat]
   /// The same instructions for each member, also for one that starts later.
   var protocolText: String?
+  var submitGates: [String: String]?
 }
 
 nonisolated struct MissionRecord: Equatable {
@@ -146,6 +147,7 @@ nonisolated struct MissionRecord: Equatable {
   let seats: [MissionSeat]
   /// The name of the body with the instructions of the team.
   let protocolBody: String?
+  var submitGates: [String: String]?
   /// The person saw that the Mission is completed.
   var isSeen = false
   /// The IDs of the members that ran at the last close.

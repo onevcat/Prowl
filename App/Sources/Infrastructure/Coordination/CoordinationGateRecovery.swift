@@ -42,7 +42,7 @@ extension CoordinationStore {
     guard row.finishedAt != nil else { return }
     let history = WorkflowHistoryStorage.configured
     guard let record = try? WorkflowRunStore.readRecord(row, storage: history),
-      let evidence = try? gateEvidence(record, directory: row.directory, storage: history)
+      let evidence = try? gateEvidence(record, gate: gate, directory: row.directory, storage: history)
     else {
       try finishGate(gate, outcome: .missing)
       return
@@ -58,22 +58,18 @@ extension CoordinationStore {
   }
 
   private func gateEvidence(
-    _ record: WorkflowRunRecord, directory: String, storage: WorkflowHistoryStorage
+    _ record: WorkflowRunRecord, gate: GateAttempt, directory: String, storage: WorkflowHistoryStorage
   ) throws -> String {
-    struct Evidence: Encodable {
-      let state: [String: WorkflowJSONValue]?
-      let summary: String?
-    }
-    var summary: String?
+    var evidence = try gateEvidence(for: gate)
+    evidence.state = record.state
+    evidence.failure = record.steps.compactMap(\.error).last
     if let delivery = record.deliveries["summary"] {
       let url = WorkflowRunPaths.deliveryURL(
         runDirectory: storage.baseURL.appending(path: directory), name: "summary", ordinal: delivery.ordinal)
       let data = try storage.read(url, limit: 64 * 1024 * 1024)
       guard let text = String(data: data, encoding: .utf8) else { throw Failure.invalidRecord }
-      summary = text
+      evidence.summary = text
     }
-    let data = try JSONEncoder().encode(Evidence(state: record.state, summary: summary))
-    guard let json = String(data: data, encoding: .utf8) else { throw Failure.invalidRecord }
-    return json
+    return try evidence.encoded()
   }
 }

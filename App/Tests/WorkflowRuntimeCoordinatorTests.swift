@@ -259,6 +259,15 @@ struct WorkflowRuntimeCoordinatorTests {
       return
     }
     #expect(listing.body.contains("resource-1-file-1"))
+    let unknown = WorkflowInput(
+      action: .read, invocation: old.invocation, contentResource: "task", runID: old.runID.uuidString)
+    let missing = await fixture.coordinator.read(unknown, callerPane: Self.authorCaller)
+    #expect(missing.error?.code == CLIErrorCode.workflowFailed)
+    #expect(
+      missing.error?.message == "No such resource for this step. Available IDs: prompt, resource-1, resource-1-file-1.")
+    let denied = await fixture.coordinator.read(unknown, callerPane: Self.strangerCaller)
+    #expect(denied.error?.code == CLIErrorCode.stepNotExpecting)
+    #expect(denied.error?.message.contains("resource-1") == false)
     let file = await fixture.coordinator.read(
       .init(
         action: .read, invocation: old.invocation, contentResource: "resource-1-file-1", runID: old.runID.uuidString),

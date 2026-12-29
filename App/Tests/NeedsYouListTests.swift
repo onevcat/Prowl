@@ -164,15 +164,15 @@ struct NeedsYouListTests {
 
   /// A task whose last result the lead does not accept after the limit, so the person got a question.
   private func reachReturnLimit(
-    _ team: Team, hasGate: Bool = false, beforeTheQuestion: () throws -> Void = {}
+    _ team: Team, hasGate: Bool = false, review: GateEvidence? = nil, beforeTheQuestion: () throws -> Void = {}
   ) async throws -> (task: String, dev: UUID) {
     let store = team.fixture.store
     if hasGate {
       try store.database.run(
         """
-        UPDATE missions SET body = json_set(body, '$.submitGates', json_object('dev', 'stub-review'))
+        UPDATE missions SET body = json_set(body, '$.submitGates', json_object('dev', ?))
         WHERE id = ?
-        """, [team.mission])
+        """, [review == nil ? "stub-review" : MissionStartInput.reviewLoop, team.mission])
     }
     let task = try await team.fixture.assignTask("dev", "Write it", from: team.lead)
     let dev = try team.fixture.pane(of: "dev-1", in: team.mission)
@@ -181,7 +181,7 @@ struct NeedsYouListTests {
       #expect(await team.fixture.run(done, from: dev).ok)
       let gate = try store.latestGate(task, submission: number)
       #expect((gate != nil) == hasGate)
-      if let gate { try store.finishGate(gate, outcome: .completed) }
+      if let gate { try store.finishGate(gate, outcome: .completed, evidence: review?.encoded() ?? "") }
       if number == 3 { try beforeTheQuestion() }
       try await team.fixture.decide(
         .return, task, assignment: number, submission: number, attempt: gate?.attempt, from: team.lead)
@@ -278,6 +278,32 @@ struct NeedsYouListTests {
     _ = try await reachReturnLimit(team, hasGate: true)
     #expect(try await answer(decision, "Stop", team) == nil)
     #expect(try team.fixture.store.needsYou().isEmpty)
+  }
+
+  @Test(arguments: ["clean", "not clean"], ["A", "B"])
+  func acceptingInTheBellChecksTheCurrentVersionAndKeepsTheReason(verdict: String, head: String) async throws {
+    let team = try await makeTeam()
+    let store = team.fixture.store
+    let reviewed = TaskFacts(head: "A", changedFiles: 0)
+    let review = GateEvidence(
+      state: ["outcome": .string(verdict)], summary: "Reviewed.", review: reviewed, end: reviewed)
+    let (task, _) = try await reachReturnLimit(team, hasGate: true, review: review)
+    team.fixture.currentFacts = TaskFacts(head: head, changedFiles: 0)
+    let refusal = try await answer(.accept, "  ", team)
+    let needsReason = head != "A" || verdict != "clean"
+    if needsReason {
+      #expect(refusal == .gateReason(head == "A" ? .notClean : nil))
+      #expect(try store.needsYou().count == 1)
+      #expect(try store.dispatch(id: task)?.binding?.task?.gateAcceptance == nil)
+      #expect(try await answer(.accept, " Checked by hand ", team) == nil)
+    } else {
+      #expect(refusal == nil)
+    }
+    let decision = try #require(try store.dispatch(id: task)?.binding?.task?.gateAcceptance)
+    #expect(decision.reason == (needsReason ? "Checked by hand" : nil))
+    #expect(decision.actor == TaskParty.person.stored)
+    #expect(decision.facts == team.fixture.currentFacts)
+    #expect(try store.needsYou().isEmpty)
   }
 
   // MARK: - A pause

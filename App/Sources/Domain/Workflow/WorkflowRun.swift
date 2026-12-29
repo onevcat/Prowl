@@ -346,6 +346,7 @@ nonisolated enum WorkflowInjectionFailure: Equatable, Sendable {
 nonisolated enum WorkflowAttentionReason: Equatable, Sendable {
   case needsInput
   case idleWithoutDelivery
+  case turnFailed
   case blocked
   case agentGone(WorkflowAgentGoneReason)
   case injectionFailed(WorkflowInjectionFailure)

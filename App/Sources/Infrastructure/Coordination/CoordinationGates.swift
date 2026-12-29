@@ -131,15 +131,18 @@ extension CoordinationStore {
     else { throw TaskReviewFailure.stale }
     switch input.gate {
     case .retry:
-      guard !gate.isOpen else { throw TaskReviewFailure.gateOpen }
+      guard !gate.isOpen else { throw TaskReviewFailure.gateOpen(gate) }
       var next = gate
       next.attempt += 1
       next.state = .queued
       next.run = nil
+      var notices: [TaskNotice] = []
       try database.transaction {
         guard try latestGate(input.id) == gate else { throw TaskReviewFailure.stale }
+        notices = try withdrawGateQuestion(gate)
         try enqueueGate(next)
       }
+      for notice in notices { offerQuestion(notice) }
       gatesChanged()
     case .cancel:
       guard gate.isOpen else { throw TaskReviewFailure.invalid }
@@ -162,24 +165,34 @@ extension CoordinationStore {
     guard !ended.isOpen, let task = try dispatch(id: gate.task)?.binding?.task, task.decision == nil,
       let answer = task.current, task.number == gate.submission, task.assignment == gate.assignment
     else { throw Failure.invalidRecord }
+    var payload = ended.payload
+    payload.detail = Self.gateFailure(outcome, evidence: evidence)
+    if gate.workflow == MissionStartInput.reviewLoop, outcome == .completed {
+      payload.review = try JSONDecoder().decode(GateEvidence.self, from: Data(evidence.utf8)).verdict()
+    }
     let text =
-      ended.payload.description + "\n"
+      payload.description + "\n"
       + TaskChange.submissionBody(
         id: gate.task, submission: gate.submission, returns: task.returns, answer: answer,
-        summary: try readBody(answer.body), isMission: true, attempt: gate.attempt)
+        summary: try readBody(answer.body), isMission: true, gate: payload)
     let version = InboxItem.TaskVersion(id: gate.task, assignment: gate.assignment, submission: gate.submission)
-    let item = InboxItem(
-      id: UUID().uuidString, kind: .submission, sender: "Prowl", senderAgentID: gate.member, wake: true, task: version)
+    let asks = payload.review?.verdict == .decision
+    var item = InboxItem(
+      id: UUID().uuidString, kind: asks ? .question : .submission, sender: "Prowl", senderAgentID: gate.member,
+      wake: true, task: version)
+    if asks { item.question = .init(id: item.id, state: .open) }
     let result = UUID().uuidString
-    try stageBody(evidence.isEmpty ? ended.payload.description : evidence, name: result) {
+    try stageBody(evidence.isEmpty ? (payload.detail ?? ended.payload.description) : evidence, name: result) {
       try writeBody(text) { name in
         guard try latestGate(gate.task) == gate else { throw TaskReviewFailure.stale }
+        try clearGateAttention(gate)
         try database.run(
           """
           UPDATE gate_attempts SET state = ?, result = ?, notice = ?
           WHERE task = ? AND submission = ? AND attempt = ?
           """, [outcome.rawValue, result, item.id] + gate.key)
         try event("gate.\(outcome.rawValue)", id: gate.task, actor: Self.actor)
+        if asks { try registerQuestion(item, from: gate.member, to: gate.giver) }
         try insertInbox(item, for: gate.giver, name: name, actor: Self.actor)
       }
     }

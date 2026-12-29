@@ -41,6 +41,7 @@ extension CoordinationStore {
   func registerMission(_ request: MissionRegistration) throws -> MissionReservation {
     if let mission = try mission(id: request.id) {
       guard mission.name == request.name, mission.parent == request.parent, mission.seats == request.seats,
+        mission.submitGates == request.submitGates,
         mission.worktree.id == Self.missionWorktreeID(request.worktree.id),
         try mission.protocolBody.map(readBody) == request.protocolText
       else { throw MissionRefusal.duplicateID }
@@ -62,7 +63,9 @@ extension CoordinationStore {
     guard
       let body = String(
         data: try JSONEncoder().encode(
-          MissionBody(name: request.name, worktree: worktree, seats: request.seats, protocolBody: protocolBody)),
+          MissionBody(
+            name: request.name, worktree: worktree, seats: request.seats, submitGates: request.submitGates,
+            protocolBody: protocolBody)),
         encoding: .utf8)
     else { throw Failure.invalidRecord }
     var registered: MissionRecord?
@@ -567,7 +570,8 @@ extension CoordinationStore {
       return MissionRecord(
         id: row[0], name: body.name, created: Date(timeIntervalSinceReferenceDate: created), state: state,
         parent: row[4].isEmpty ? .person : .agent(agentID: row[4]), parentMissionID: row[3].isEmpty ? nil : row[3],
-        worktree: body.worktree, seats: body.seats, protocolBody: body.protocolBody, isSeen: body.isSeen == true,
+        worktree: body.worktree, seats: body.seats, protocolBody: body.protocolBody,
+        submitGates: body.submitGates, isSeen: body.isSeen == true,
         membersAtClose: body.membersAtClose ?? [], membersAtQuit: body.membersAtQuit ?? [])
     }
   }
