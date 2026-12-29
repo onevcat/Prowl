@@ -107,7 +107,7 @@ nonisolated struct MissionSeat: Codable, Equatable {
   let profileID: String
 }
 
-nonisolated enum MissionParent: Equatable {
+nonisolated enum MissionParent: Hashable {
   case person
   /// A coordinator or a member of another Mission.
   case agent(agentID: String)
@@ -137,6 +137,8 @@ nonisolated struct MissionRecord: Equatable {
   let protocolBody: String?
   /// The IDs of the members that ran at the last close.
   var membersAtClose: [String] = []
+  /// The IDs of the members that ran at the last quit and did not get a pane after it.
+  var membersAtQuit: [String] = []
 }
 
 /// One reserved place among the live members. A new launch of a member has a new ID.
@@ -184,6 +186,11 @@ nonisolated struct MissionMember: Equatable {
   /// The command that gives work to it. The parent and the person must name the Mission.
   var assignCommand: String {
     "prowl mission assign \(name)" + (isLead ? " --mission \(missionID)" : "")
+  }
+
+  /// The command that continues its session after a quit. For the lead it brings back the whole team.
+  var resumeCommand: String {
+    isLead ? "prowl mission resume \(missionID)" : assignCommand + " --resume"
   }
 }
 

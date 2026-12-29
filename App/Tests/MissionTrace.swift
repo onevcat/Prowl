@@ -11,16 +11,23 @@ enum MissionTrace {
   /// Stops at the end of the step that makes event `count`, then restarts.
   static func play(role: String, steps: [[String]], events: [[String]], count: Int) async throws {
     let trace = try MissionTracePlayer(role: role)
-    var seen = 0
-    for step in steps where seen < count {
+    var seen: [[String]] = []
+    for step in steps where seen.count < count {
       try await trace.play(step)
       let log = try trace.log()
-      #expect(log == Array(events.prefix(log.count)), "\(step)")
-      #expect((log.count > seen) != MissionTracePlayer.silentSteps.contains(step[0]), "\(step)")
-      seen = log.count
+      #expect(Array(log.prefix(seen.count)) == seen, "\(step)")
+      let (new, expected) = (log.dropFirst(seen.count), events.prefix(log.count).dropFirst(seen.count))
+      if step[0] == "resume-tree" {
+        // The members start at the same time.
+        #expect(new.sorted { $0.lexicographicallyPrecedes($1) } == expected.sorted { $0.lexicographicallyPrecedes($1) })
+      } else {
+        #expect(new == expected, "\(step)")
+      }
+      #expect(new.isEmpty == MissionTracePlayer.silentSteps.contains(step[0]), "\(step)")
+      seen = log
     }
-    #expect(seen >= count)
-    try trace.checkRestart(events: Array(events.prefix(seen)))
+    #expect(seen.count >= count)
+    try trace.checkRestart(events: seen)
   }
 }
 
@@ -39,10 +46,11 @@ private final class MissionTracePlayer {
   static let silentSteps: Set = [
     "type", "end", "ask", "reply", "forward", "message", "read", "refused", "refuse-accept", "stale", "abandon",
     "limit", "allow", "refuse", "shell", "other", "workflow", "fill", "refuse-close", "archive", "tell", "stays",
+    "stranger",
   ]
 
   let team: MissionTeamFixture
-  let parent: UUID
+  private(set) var parent: UUID
   /// An agent in no Mission, the lead of its team, and the shell of a member.
   var others: [String: UUID] = [:]
   var mission = ""
@@ -78,9 +86,11 @@ private final class MissionTracePlayer {
         brief: step[3].isEmpty ? nil : "Do " + step[3])
       mission = payload.mission.id
       if let brief = payload.brief { try await add(step[3], brief, holder: "lead", giver: parent) }
-    case "assign":
+    case "assign", "add":
       let lead = try team.pane(of: "lead", in: mission)
-      let payload = try await team.assign(step[2], "Do " + step[1], from: lead)
+      let input = MissionAssignInput(
+        target: step[2], prompt: "Do " + step[1], session: step[0] == "add" ? .new : nil)
+      let payload = try await team.run(.assign(input), from: lead).get(MissionAssignPayload.self)
       try await add(step[1], #require(payload.task), holder: payload.member, giver: lead)
       tasks[step[1]]?.givenBy = "lead"
     case "type": break
@@ -138,7 +148,45 @@ private final class MissionTracePlayer {
       let input = MissionAssignInput(target: "lead", mission: mission, prompt: "Do " + step[1])
       let payload = try await team.run(.assign(input), from: parent).get(MissionAssignPayload.self)
       try await add(step[1], #require(payload.task), holder: "lead", giver: parent)
+    case "quit", "stranger", "resume-tree": try await playQuit(step)
     default: try await playSilent(step)
+    }
+  }
+
+  private func playQuit(_ step: [String]) async throws {
+    switch step[0] {
+    case "quit":
+      team.sessionless = try Set(step.dropFirst().map(agent))
+      try team.restart()
+      working = []
+    case "stranger":
+      let copy = try team.openAgent("copy")
+      let resume = MissionAssignInput(target: "lead", mission: mission, session: .resume)
+      for input in [MissionInput.resume(id: mission), .assign(resume)] {
+        #expect(await team.run(input, from: copy).error?.code == CLIErrorCode.missionNotPermitted)
+      }
+    default:
+      let interrupted = try team.tasks(mission).filter { $0.state == .interrupted }.map(\.id)
+      let undecided = ids.filter { (tasks[$0.key]?.submissions ?? 0) > 0 }.values
+      let payload = try await team.run(.resume(id: mission), from: pane(step[1])).get(MissionResumePayload.self)
+      await team.queue.flushAll()
+      parent = try #require(team.store.inboxPane(for: "parent"))
+      let members = try #require(payload.missions.first?.members)
+      for member in members {
+        let isNew = try team.sessionless.contains(agent(member.name))
+        #expect(member.result == (isNew ? .newSession : .resumed))
+        if isNew { try receive(.memberNewSession, by: "lead") }
+      }
+      #expect(Set(members.flatMap(\.continued)) == Set(interrupted))
+      let lead = try team.pane(of: "lead", in: mission)
+      for alias in tasks.keys {
+        let giver = tasks[alias]?.givenBy == nil ? parent : lead
+        tasks[alias]?.giver = giver
+        if let id = ids[alias], interrupted.contains(id) { tasks[alias]?.assignment += 1 }
+      }
+      let line = try #require(team.typed.first { $0.pane == lead }?.line)
+      #expect(undecided.allSatisfy { line.contains("Decide task \($0) ") } && !line.contains("Interrupted task"))
+      for alias in ids.filter({ interrupted.contains($0.value) }).keys.sorted() { try await read(alias) }
     }
   }
 

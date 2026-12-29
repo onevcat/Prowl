@@ -41,7 +41,8 @@ any state. Any caller can read.
   `pane_id` is present only for a `live` or `unconfirmed` member.
 - `tasks` has each brief and each task of the Mission, the oldest first. `brief` is true for the work that the
   parent gave to the lead. `member` is absent when the holder is not a member. `submission` and `decision`
-  (`accepted` or `cancelled`) are absent until they exist.
+  (`accepted` or `cancelled`) are absent until they exist. `resuming` is `true` for an `interrupted` task whose member
+  starts again now and continues it: do not give this work again. It is absent when the member did not come back.
 - `progress` has the `time` and the `text` of the last progress report. It is absent before the first one.
 - `workflow_panes` has the open panes of the workflow runs that a member started, and `member` is that member. Such a
   pane counts for the limit of 20 live panes until it closes or its agent ends, also when its run ended or was cancelled.
@@ -271,6 +272,51 @@ started cannot open again. Each of these refusals leaves the Mission closed.
   [`agents resume`](agents.md). The Mission is then `interrupted`: start its lead with `prowl mission assign lead`, or
   close it.
 
+## `prowl mission resume <id>`
+
+Brings back the sessions of a Mission and of the Missions below it after a quit of Prowl. The caller is the person, or
+an agent that started this Mission or one above it. An agent that the person started again by hand is not that agent.
+
+When the parent agent of the Mission is gone too, the resume starts above it, up to the first parent that is live or is
+the person. A coordinator that is in no Mission continues first, as with `agents resume`. Then each Mission starts
+before those below it, and in each Mission the lead starts first.
+
+- The lead comes back, and the members that ran at the quit. A member that was gone before stays gone. In a completed
+  Mission, only a member whose own child Mission is not completed comes back.
+- All members need a free place, or nothing starts (`MISSION_LIMIT`).
+- A member whose session cannot continue gets a new one when it has open work. The agents that gave it that work get
+  one inbox item of the kind `member_new_session`, which wakes them. Without open work it stays gone.
+- You can repeat the command. It does not touch a live member, and it waits in a pane that an earlier resume opened.
+
+```json
+{
+  "mission": "…",
+  "coordinator": { "agent_id": "…", "result": "resumed", "pane_id": "…" },
+  "missions": [
+    {
+      "id": "…", "name": "…", "state": "running", "parent": { "kind": "agent", "agent_id": "…" },
+      "members": [
+        { "name": "lead", "result": "resumed", "target": {}, "continued": ["…"] },
+        { "name": "dev-1", "result": "failed", "continued": [], "problem": "…" }
+      ]
+    }
+  ],
+  "warnings": []
+}
+```
+
+- `coordinator` is absent when the resume does not start at an agent outside of the Missions. When it fails, the
+  Missions below it start all the same, and their results wait.
+- `missions` has each Mission before those below it. `problem` says why nothing started in one of them: its worktree is
+  missing or is a different one, its lead did not start, or the Mission above it did not start.
+- `result` is `resumed`, `new_session`, `live` (it ran before), `waiting` (the pane is open and Prowl waits for the
+  session there), `gone` (the command did not try) or `failed`. `problem` says why, and gives the next command.
+- `continued` has the open tasks that the member took to its session.
+- `parent.gone` is `true` when the parent agent has no session. Results and questions wait for it. The person can decide
+  on a result with `prowl task accept` or `prowl task return`. `mission status` has the same field.
+
+The command succeeds also when a member did not start, so read `result`.
+
 ## `prowl mission card`
 
 Prints the rules and commands of the calling member again. `data` has `mission`, `member` and `text`.
@@ -285,7 +331,7 @@ Prints the rules and commands of the calling member again. `data` has `mission`,
 | `INBOX_NOT_FOUND` | The caller of `reply` did not get this question |
 | `MISSION_CONTEXT_REQUIRED` | The calling pane cannot do this: it is outside Prowl, an agent made it, it is not a member, it is not the lead (`report`), it is not an agent (`reply`), or `--mission` is missing |
 | `MISSION_NOT_PERMITTED` | The seat of the caller does not permit it, or the caller is not the parent |
-| `MISSION_BOUNDARY` | A member of a Mission made the pane that runs `start`, `assign` or `dismiss`, its member ended, an agent that is not the lead uses `report`, an agent that is not the parent uses `reply`, or Prowl did not confirm the resumed session there yet |
+| `MISSION_BOUNDARY` | A member of a Mission made the pane that runs `start`, `assign`, `dismiss` or `resume`, its member ended, an agent that is not the lead uses `report`, an agent that is not the parent uses `reply`, or Prowl did not confirm the resumed session there yet |
 | `MISSION_PARENT_NOT_DURABLE` | The calling agent has no record or no native session, so it cannot be a parent |
 | `MISSION_WORKTREE_IN_USE` | A Mission that is not closed holds the worktree, also when it is completed. Use `--new-worktree`, or close that Mission: its parent with `prowl mission close`, or the person with **Close Missions…** in the context menu of the worktree |
 | `MISSION_LIMIT` | The depth, the live members of the Mission (six) or those of the app are at the limit. A member that is gone does not count, and needs a free place to come back |

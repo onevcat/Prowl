@@ -132,6 +132,7 @@ agent. A second role is an agent in no Mission. The members are new panes, and `
 - `boundaries` tries commands from inside and outside of the team.
 - `member-sessions` closes the panes of a member and of the lead, and gives them a session again.
 - `close-reopen` closes a team, opens it again with the same sessions, and gives it a new brief.
+- `restart-tree` quits in the middle of the work and brings back the coordinator and its team with one command.
 
 | Step | Meaning |
 | --- | --- |
@@ -160,6 +161,10 @@ agent. A second role is an agent in no Mission. The members are new panes, and `
 | `["close-mission", caller]` | The Mission closes. The panes of its members close, and all other panes stay. |
 | `["reopen", caller, member…]` | The Mission opens again, and these members continue their sessions, the lead first. They have no task. |
 | `["brief", alias]` | The parent gives the lead a new brief. |
+| `["add", alias, seat]` | The lead gives a task to one more member of the seat. |
+| `["quit", member…]` | The app quits and starts again. The pending tasks become `interrupted`. Prowl does not know the sessions of these members then. |
+| `["stranger"]` | The person starts an agent with the Profile of the parent. Prowl refuses it as the parent. No event. |
+| `["resume-tree", caller]` | `mission resume` brings back the parent, the lead and the members. A member of `quit` gets a new session. The digest of the lead names each submission that it did not decide. A second command changes nothing. |
 | `["archive"]` | The worktree of the closed Mission can be archived. |
 | `["abandon", alias, role]` | An agent that did not give the task tries `agents dispatch-abandon`. |
 

@@ -273,7 +273,8 @@ struct MissionSessionTests {
       + "or prowl task fail \(task) --assignment 1 --summary \"<reason>\"."
     let read = "[Prowl] Run prowl inbox read q1."
     // The line of the other agent is the one of the released version.
-    let parts = (isMember ? [read, work] : [work, read]) + ["[Prowl] Still open: Answer question q1."]
+    let goOn = "[Prowl] This work was interrupted. Look at the parts that exist, and then continue."
+    let parts = (isMember ? [read, work, goOn] : [work, read]) + ["[Prowl] Still open: Answer question q1."]
     #expect(lines.first == parts.joined(separator: " "))
   }
 

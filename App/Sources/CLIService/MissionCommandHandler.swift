@@ -61,7 +61,7 @@ final class MissionCommandHandler: CommandHandler {
       return try RawJSON(encoding: log(input, from: store))
     case .message(let input): return try RawJSON(encoding: send(input, from: sender(context), in: store))
     case .reply(let input): return try RawJSON(encoding: reply(input, from: sender(context), in: store))
-    case .start, .assign, .dismiss, .report, .close, .reopen, .card:
+    case .start, .assign, .dismiss, .report, .close, .reopen, .resume, .card:
       break
     }
     guard let team else {
@@ -74,6 +74,7 @@ final class MissionCommandHandler: CommandHandler {
     case .report(let input): return try RawJSON(encoding: await team.report(input, context: context))
     case .close(let id): return try RawJSON(encoding: await team.close(id, context: context))
     case .reopen(let id): return try RawJSON(encoding: await team.reopen(id, context: context))
+    case .resume(let id): return try RawJSON(encoding: await team.resumeTree(id, context: context))
     case .card, .status, .log, .message, .reply: return try RawJSON(encoding: team.card(context: context))
     }
   }
@@ -209,15 +210,18 @@ final class MissionCommandHandler: CommandHandler {
 
   private func status(of id: String?, in store: CoordinationStore) throws -> [MissionStatus] {
     let state = { [team] (member: MissionMember) in team?.shownState(of: member) ?? member.state }
-    guard let id else { return try store.openMissions().map { try Self.status(of: $0, in: store, state: state) } }
+    let isResuming = { [team] (member: MissionMember) in team?.isResuming(member) ?? (member.state == .starting) }
+    guard let id else {
+      return try store.openMissions().map { try Self.status(of: $0, in: store, state: state, isResuming: isResuming) }
+    }
     guard let mission = try store.mission(id: id) else { throw MissionRefusal.notFound }
-    return [try Self.status(of: mission, in: store, state: state)]
+    return [try Self.status(of: mission, in: store, state: state, isResuming: isResuming)]
   }
 
   static func status(
-    of mission: MissionRecord, in store: CoordinationStore, state: (MissionMember) -> MissionMemberState = \.state
+    of mission: MissionRecord, in store: CoordinationStore, state: (MissionMember) -> MissionMemberState = \.state,
+    isResuming: (MissionMember) -> Bool = { $0.state == .starting }
   ) throws -> MissionStatus {
-    let agentID: String? = if case .agent(let id) = mission.parent { id } else { nil }
     let members = try store.missionMembers(of: mission.id)
     return MissionStatus(
       id: mission.id, name: mission.name, state: mission.state,
@@ -225,7 +229,7 @@ final class MissionCommandHandler: CommandHandler {
       worktree: .init(
         id: mission.worktree.id, path: mission.worktree.path, root: mission.worktree.root,
         branch: mission.worktree.branch),
-      parent: .init(agentID: agentID),
+      parent: try .init(mission.parent, in: store),
       seats: mission.seats.map { .init(name: $0.name, profileID: $0.profileID) },
       members: members.map {
         .init(
@@ -234,9 +238,10 @@ final class MissionCommandHandler: CommandHandler {
       },
       tasks: try store.missionTasks(of: mission.id).compactMap { item in
         guard let binding = item.binding, let task = binding.task else { return nil }
+        let holder = members.first { $0.agentID != nil && $0.agentID == binding.agentID }
         return .init(
-          id: item.record.id, brief: task.isBrief == true,
-          member: members.first { $0.agentID != nil && $0.agentID == binding.agentID }?.name, state: item.record.state,
+          id: item.record.id, brief: task.isBrief == true, member: holder?.name, state: item.record.state,
+          isResuming: item.record.state == .interrupted && holder.map(isResuming) == true,
           assignment: task.assignment, submission: task.number, decision: task.decision)
       },
       progress: try store.latestProgress(of: mission.id).map {
@@ -259,5 +264,14 @@ final class MissionCommandHandler: CommandHandler {
       next = events.last?.sequence
     }
     return MissionLogPayload(id: input.id, events: events, next: next)
+  }
+}
+
+extension MissionStatusParent {
+  init(_ parent: MissionParent, in store: CoordinationStore) throws {
+    switch parent {
+    case .person: self.init(agentID: nil)
+    case .agent(let id): self.init(agentID: id, isGone: try store.isAway(agentID: id))
+    }
   }
 }

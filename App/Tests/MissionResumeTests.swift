@@ -1,0 +1,343 @@
+import Foundation
+import ProwlCLIShared
+import Testing
+
+@testable import Prowl
+
+/// `prowl mission resume` (docs-ai 103.037), with a real store that restarts.
+@MainActor
+struct MissionResumeTests {
+  /// The agent `root` started `mission`. Its lead has `dev-1` and `dev-2`, and started `child` with a `dev-1`.
+  private struct Tree {
+    let team: MissionTeamFixture
+    let mission: String
+    let child: String
+    /// The tasks of `dev-1` and `dev-2`.
+    let tasks: [String]
+
+    @MainActor
+    init() async throws {
+      team = try MissionTeamFixture()
+      mission = try await team.start(from: team.openAgent("root")).mission.id
+      let lead = try team.pane(of: "lead", in: mission)
+      var tasks = [try await team.assignTask("dev", "One", from: lead)]
+      let more = MissionAssignInput(target: "dev", prompt: "Two", session: .new)
+      tasks.append(try #require(try await team.run(.assign(more), from: lead).get(MissionAssignPayload.self).task))
+      self.tasks = tasks
+      child = try await team.start(from: lead, place: .new(.init(repository: "repo"))).mission.id
+      _ = try await team.assign("dev", "Three", from: team.pane(of: "lead", in: child))
+      await team.queue.flushAll()
+    }
+
+    @MainActor
+    func resume(_ id: String? = nil, from pane: UUID? = nil) async throws -> MissionResumePayload {
+      let payload = try await team.run(.resume(id: id ?? mission), from: pane ?? team.person)
+        .get(MissionResumePayload.self)
+      await team.queue.flushAll()
+      return payload
+    }
+
+    @MainActor
+    func agentID(_ name: String, in id: String? = nil) throws -> String {
+      try #require(try team.store.missionMembers(of: id ?? mission).first { $0.name == name }?.agentID)
+    }
+
+    @MainActor
+    func states(_ id: String? = nil) throws -> [String: MissionMemberState] {
+      try team.store.missionMembers(of: id ?? mission).reduce(into: [:]) { $0[$1.name] = $1.state }
+    }
+
+    @MainActor
+    func state(_ id: String? = nil) throws -> MissionState? { try team.store.mission(id: id ?? mission)?.state }
+
+    /// The members whose interrupted task continues without the giver.
+    @MainActor
+    func resuming() async throws -> [String: Bool] {
+      let status = try await team.run(.status(id: mission), from: team.person).get(MissionStatusPayload.self)
+      return status.missions[0].tasks.reduce(into: [:]) { result, task in
+        if let member = task.member, let resuming = task.resuming { result[member] = resuming }
+      }
+    }
+
+    /// The lines that the current pane of the member got.
+    @MainActor
+    func lines(_ name: String, in id: String? = nil) throws -> [String] {
+      let pane = try team.pane(of: name, in: id ?? mission)
+      return team.typed.filter { $0.pane == pane }.map(\.line)
+    }
+  }
+
+  private func results(_ mission: MissionResumePayload.Mission?) -> [String: MissionResumePayload.Result] {
+    (mission?.members ?? []).reduce(into: [:]) { $0[$1.name] = $1.result }
+  }
+
+  // MARK: - The tree
+
+  @Test func theWholeTreeComesBackFromTheTop() async throws {
+    let tree = try await Tree()
+    let team = tree.team
+    // The lead read this submission and did not decide.
+    let dev = try team.pane(of: "dev-1", in: tree.mission)
+    #expect(
+      await team.run(TaskInput(action: .done, id: tree.tasks[0], assignment: 1, summary: "ok"), from: dev).error == nil)
+    let lead = try team.pane(of: "lead", in: tree.mission)
+    for item in try team.store.unreadInbox(for: tree.agentID("lead")) {
+      _ = try team.store.readInbox(id: item.id, for: tree.agentID("lead"))
+    }
+    _ = try await team.read(tree.tasks[0], from: lead)
+    let agents = try ["lead", "dev-1", "dev-2"].map { try tree.agentID($0) }
+    try team.restart()
+    #expect(try tree.state() == .interrupted && tree.state(tree.child) == .interrupted)
+
+    // The command names the lowest Mission.
+    let payload = try await tree.resume(tree.child)
+    #expect(payload.coordinator?.agentID == "root" && payload.coordinator?.result == .resumed)
+    #expect(team.resumedCoordinators == ["root"])
+    #expect(payload.missions.map(\.id) == [tree.mission, tree.child])
+    #expect(results(payload.missions.first) == ["lead": .resumed, "dev-1": .resumed, "dev-2": .resumed])
+    #expect(results(payload.missions.last) == ["lead": .resumed, "dev-1": .resumed])
+    #expect(payload.missions.allSatisfy { $0.parent.gone == nil && $0.problem == nil && $0.state == .running })
+    #expect(try ["lead", "dev-1", "dev-2"].map { try tree.agentID($0) } == agents)
+    #expect(team.launches.suffix(5).first?.resume?.agentID == agents[0])
+
+    let digest = try #require(try tree.lines("lead").first)
+    #expect(digest.contains("Decide task \(tree.tasks[0]) (assignment 1, submission 1)"))
+    // The tree starts this member too, so the lead must not.
+    #expect(!digest.contains("Interrupted task"))
+    #expect(digest.contains("Task \(tree.tasks[1]) needs nothing from you: dev-2 starts again and continues it."))
+    let line = try #require(try tree.lines("dev-2").first)
+    #expect(line.contains("prowl task read \(tree.tasks[1])") && line.contains("This work was interrupted."))
+    // It has no open task.
+    #expect(try tree.lines("dev-1").isEmpty)
+  }
+
+  @Test func aSecondCommandStartsNothing() async throws {
+    let tree = try await Tree()
+    try tree.team.restart()
+    _ = try await tree.resume()
+    let (launches, typed) = (tree.team.launches.count, tree.team.typed.count)
+    let payload = try await tree.resume()
+    #expect(payload.coordinator == nil)
+    #expect(payload.missions.flatMap(\.members).map(\.result) == Array(repeating: .live, count: 5))
+    #expect(tree.team.launches.count == launches && tree.team.typed.count == typed)
+    #expect(try tree.team.store.mission(id: tree.mission)?.membersAtQuit.isEmpty == true)
+  }
+
+  @Test func onlyTheMembersOfTheQuitComeBack() async throws {
+    let tree = try await Tree()
+    let team = tree.team
+    team.close(try team.pane(of: "dev-1", in: tree.mission))
+    try team.restart()
+    // A second quit does not lose the list.
+    try team.restart()
+    let payload = try await tree.resume()
+    #expect(results(payload.missions.first) == ["lead": .resumed, "dev-1": .gone, "dev-2": .resumed])
+    #expect(payload.missions[0].members[1].problem?.contains("prowl mission assign dev-1 --resume") == true)
+    // The lead has to know about this one.
+    #expect(try tree.lines("lead").first?.contains("Interrupted task \(tree.tasks[0])") == true)
+  }
+
+  @Test func aCompletedMissionStaysCompleted() async throws {
+    let tree = try await Tree()
+    let team = tree.team
+    let root = try #require(team.store.inboxPane(for: "root"))
+    let brief = try #require(try team.tasks(tree.mission).first { $0.brief }?.id)
+    let lead = try team.pane(of: "lead", in: tree.mission)
+    let forced = MissionReportInput(kind: .result, outcome: .succeeded, summary: "Done", force: true)
+    #expect(await team.run(.report(forced), from: lead).error == nil)
+    for task in tree.tasks {
+      #expect(await team.run(TaskInput(action: .cancel, id: task, assignment: 1), from: lead).error == nil)
+    }
+    try team.store.database.transaction {
+      try team.store.setState(.completed, of: tree.mission, actor: "test")
+    }
+    _ = (root, brief)
+    try team.restart()
+    let payload = try await tree.resume(tree.child)
+    // Its lead gets the reports of the child. Nothing waits for the others.
+    #expect(results(payload.missions.first) == ["lead": .resumed])
+    #expect(try tree.state() == .completed && tree.state(tree.child) == .running)
+    #expect(try tree.states() == ["lead": .live, "dev-1": .gone, "dev-2": .gone])
+  }
+
+  // MARK: - A session that cannot continue
+
+  @Test func aMemberWithOpenWorkGetsANewSession() async throws {
+    let tree = try await Tree()
+    let team = tree.team
+    let lead = try team.pane(of: "lead", in: tree.mission)
+    let dev = try team.pane(of: "dev-1", in: tree.mission)
+    #expect(
+      await team.run(TaskInput(action: .done, id: tree.tasks[0], assignment: 1, summary: "ok"), from: dev).error == nil)
+    try await team.decide(.accept, tree.tasks[0], assignment: 1, submission: 1, from: lead)
+    team.sessionless = try [tree.agentID("dev-1"), tree.agentID("dev-2")]
+    try team.restart()
+    let payload = try await tree.resume()
+    #expect(results(payload.missions.first) == ["lead": .resumed, "dev-1": .gone, "dev-2": .newSession])
+    #expect(payload.missions[0].members[1].problem?.contains("no open work") == true)
+    #expect(payload.missions[0].members[2].continued == [tree.tasks[1]])
+    #expect(try tree.lines("dev-2").contains { $0.contains(tree.tasks[1]) && $0.contains("was interrupted") })
+    let items = try team.store.unreadInbox(for: tree.agentID("lead")).filter { $0.kind == .memberNewSession }
+    #expect(items.count == 1 && items[0].wake)
+    let body = try #require(try team.store.readInbox(id: items[0].id, for: tree.agentID("lead"))?.body)
+    #expect(body.contains("Member dev-2") && body.contains(tree.tasks[1]))
+  }
+
+  @Test func aLeadWithNothingToDoDoesNotStart() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission.id
+    team.sessionless = ["lead"]
+    try team.restart()
+    let launches = team.launches.count
+    let payload = try await team.run(.resume(id: mission), from: team.person).get(MissionResumePayload.self)
+    #expect(payload.missions.first?.members.first?.result == .gone && payload.missions.first?.problem != nil)
+    #expect(team.launches.count == launches)
+    #expect(try team.store.mission(id: mission)?.state == .interrupted)
+  }
+
+  // MARK: - A start that fails
+
+  @Test func allPlacesOrNone() async throws {
+    let tree = try await Tree()
+    let team = tree.team
+    try team.restart()
+    // Four places are free, and the tree needs five.
+    let other = try await team.start(from: team.person, place: .new(.init(repository: "repo"))).mission.id
+    while try team.store.missionPanesInUse() < MissionLimits.live - 4 {
+      _ = try team.store.reserve([.pane(detail: "")], in: other)
+    }
+    let launches = team.launches.count
+    #expect(await team.run(.resume(id: tree.mission), from: team.person).error?.code == CLIErrorCode.missionLimit)
+    #expect(team.launches.count == launches && team.resumedCoordinators.isEmpty)
+    #expect(try tree.states().values.allSatisfy { $0 == .gone } && tree.state() == .interrupted)
+  }
+
+  @Test func aLeadThatFailsKeepsTheMissionsBelowItGone() async throws {
+    let tree = try await Tree()
+    let team = tree.team
+    team.failingResumes = [try tree.agentID("lead")]
+    try team.restart()
+    let payload = try await tree.resume()
+    #expect(results(payload.missions.first) == ["lead": .failed, "dev-1": .gone, "dev-2": .gone])
+    #expect(payload.missions[1].problem != nil && payload.missions[1].members.isEmpty)
+    #expect(try tree.state() == .interrupted && tree.state(tree.child) == .interrupted)
+    #expect(try team.store.missionPanesInUse() == 0)
+    // The coordinator is there, and only this item tells it.
+    #expect(try team.store.unreadInbox(for: "root").contains { $0.kind == .memberGone })
+    team.failingResumes = []
+    #expect(try await tree.resume().missions.flatMap(\.members).allSatisfy { $0.result == .resumed })
+  }
+
+  @Test func aMemberThatFailsStaysGoneAloneAndCanTryAgain() async throws {
+    let tree = try await Tree()
+    let team = tree.team
+    team.failingResumes = [try tree.agentID("dev-1")]
+    try team.restart()
+    let payload = try await tree.resume()
+    #expect(results(payload.missions.first) == ["lead": .resumed, "dev-1": .failed, "dev-2": .resumed])
+    #expect(payload.missions[1].members.allSatisfy { $0.result == .resumed })
+    let notice = try team.store.unreadInbox(for: tree.agentID("lead")).filter { $0.kind == .memberGone }
+    #expect(notice.count == 1)
+    // The member does not start any more, so the lead must not wait for it.
+    #expect(try await tree.resuming() == [:])
+    #expect(try team.store.interruptedTasks(givenBy: tree.agentID("lead")).map(\.startingMember) == [nil])
+    team.failingResumes = []
+    #expect(try results(await tree.resume().missions.first) == ["lead": .live, "dev-1": .resumed, "dev-2": .live])
+  }
+
+  @Test func anInterruptedTaskSaysThatItsMemberStartsAgain() async throws {
+    let tree = try await Tree()
+    let team = tree.team
+    try team.restart()
+    #expect(try await tree.resuming() == [:])
+    team.isWaitingForAgent = true
+    _ = try await tree.resume()
+    #expect(try await tree.resuming() == ["lead": true, "dev-1": true, "dev-2": true])
+    // A member that ends before its session is there does not continue its task.
+    team.close(try team.pane(of: "dev-1", in: tree.mission))
+    #expect(try await tree.resuming() == ["lead": true, "dev-2": true])
+    team.isWaitingForAgent = false
+    _ = try await tree.resume()
+    #expect(try await tree.resuming() == [:])
+  }
+
+  @Test func aSecondCommandWaitsInTheSamePane() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission.id
+    try team.restart()
+    team.isWaitingForAgent = true
+    let first = try await team.run(.resume(id: mission), from: team.person).get(MissionResumePayload.self)
+    #expect(first.missions.first?.members.first?.result == .waiting)
+    let launches = team.launches.count
+    team.isWaitingForAgent = false
+    let second = try await team.run(.resume(id: mission), from: team.person).get(MissionResumePayload.self)
+    #expect(second.missions.first?.members.first?.result == .resumed && team.launches.count == launches)
+    #expect(
+      second.missions.first?.members.first?.target?.pane.id == first.missions.first?.members.first?.target?.pane.id)
+  }
+
+  @Test func aMissingWorktreeStopsOnlyItsPartOfTheTree() async throws {
+    let tree = try await Tree()
+    let team = tree.team
+    let folder = URL(filePath: try #require(try team.store.mission(id: tree.child)).worktree.path)
+    try FileManager.default.removeItem(at: folder)
+    try team.restart()
+    let payload = try await tree.resume()
+    #expect(payload.missions[0].members.allSatisfy { $0.result == .resumed })
+    #expect(payload.missions[1].problem != nil && payload.missions[1].members.allSatisfy { $0.result == .gone })
+  }
+
+  // MARK: - The parent
+
+  @Test func theMissionsRunWithoutTheirCoordinator() async throws {
+    let tree = try await Tree()
+    let team = tree.team
+    team.failingResumes = ["root"]
+    try team.restart()
+    let payload = try await tree.resume()
+    #expect(payload.coordinator?.result == .failed && payload.coordinator?.problem != nil)
+    #expect(payload.missions.flatMap(\.members).allSatisfy { $0.result == .resumed })
+    #expect(payload.missions.map(\.parent.gone) == [true, nil])
+    let status = try await team.run(.status(id: tree.mission), from: team.person).get(MissionStatusPayload.self)
+    #expect(status.missions.first?.parent.gone == true)
+  }
+
+  @Test func onlyAnAgentAboveTheMissionResumesIt() async throws {
+    let tree = try await Tree()
+    let team = tree.team
+    let dev = try team.pane(of: "dev-1", in: tree.mission)
+    #expect(await team.run(.resume(id: tree.child), from: dev).error?.code == CLIErrorCode.missionNotPermitted)
+    let lead = try team.pane(of: "lead", in: tree.mission)
+    #expect(await team.run(.resume(id: tree.mission), from: lead).error?.code == CLIErrorCode.missionNotPermitted)
+    #expect(try await tree.resume(tree.child, from: lead).missions.map(\.id) == [tree.child])
+    try team.restart()
+    // The person started the coordinator again by hand. It has the same Profile and a different identity.
+    let copy = try team.openAgent("root-again")
+    #expect(await team.run(.resume(id: tree.mission), from: copy).error?.code == CLIErrorCode.missionNotPermitted)
+    let brief = MissionAssignInput(target: "lead", mission: tree.mission, session: .resume)
+    #expect(await team.run(.assign(brief), from: copy).error?.code == CLIErrorCode.missionNotPermitted)
+    #expect(try tree.states().values.allSatisfy { $0 == .gone })
+    // The real one can.
+    let root = try team.resumeOutside("root")
+    let payload = try await tree.resume(tree.child, from: root)
+    #expect(payload.coordinator == nil && payload.missions.map(\.id) == [tree.mission, tree.child])
+  }
+
+  @Test func aQuitKeepsTheRunOfEachWorkflowPane() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission.id
+    let role = MissionWorkflowPane(runID: UUID(), role: "reviewer")
+    let maker = PaneMaker(surfaceID: try team.pane(of: "lead", in: mission), agentID: "lead")
+    let place = try #require(try team.store.reserve(role, startedBy: maker))
+    try team.store.bind(place, to: UUID(), agentID: nil)
+    try team.restart()
+    let saved = try #require(team.store.interruptedWorkflowPanes.first)
+    #expect(saved.missionID == mission && saved.pane.runID == role.runID && saved.pane.startedBy == "lead")
+  }
+}
+
+extension CoordinationStore {
+  fileprivate func missionPanesInUse() throws -> Int {
+    Int(try database.run("SELECT count(*) FROM mission_panes WHERE state != 'ended'")[0][0]) ?? 0
+  }
+}

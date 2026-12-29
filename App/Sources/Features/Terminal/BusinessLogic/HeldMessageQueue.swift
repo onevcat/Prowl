@@ -50,6 +50,9 @@ final class HeldMessageQueue {
     var checkpoint = InboxCheckpoint.privateInstance()
   #endif
 
+  /// True while a resume of the agent waits for its session.
+  var isResuming: (String) -> Bool = { _ in false }
+
   /// Take one snapshot before publishing the location. A locked read retries without ever pasting twice.
   func restoreInbox(_ agentID: String, at pane: UUID, moved: [InboxItem.TaskVersion]) throws {
     guard let store else { return }
@@ -74,7 +77,7 @@ final class HeldMessageQueue {
       pointers.append(pointer)
     }
     let owed = try store.obligations(of: agentID, hasBackgroundWork: background.contains(target))
-    let interrupted = try store.interruptedTasks(givenBy: agentID)
+    let interrupted = try store.interruptedTasks(givenBy: agentID, isResuming: isResuming)
     // The same pane can already hold an unread pointer from the previous conversation.
     // Keep inline messages in order. Only replace the pointers represented in this recovery.
     let replacing = Set(unread.filter(\.wake).map(\.id))
@@ -512,14 +515,14 @@ final class HeldMessageQueue {
     let isMember: Bool
     do {
       current = try pending.pendingAssignments(in: tasks)
-        .current(store: store, hasBackgroundWork: background.contains(target))
+        .current(store: store, hasBackgroundWork: background.contains(target), isResuming: isResuming)
       isMember = try store.openMissionMember(agentID: current.owner) != nil
     } catch {
       heldMessageLogger.warning("Could not recheck the agent's obligations.", error: error)
       return false
     }
     let silent = silentNotices(for: target)
-    guard let text = current.line(silent: silent, readsFirst: isMember) else {
+    guard let text = current.line(silent: silent, isMember: isMember) else {
       removeFirst(of: target)
       return true
     }

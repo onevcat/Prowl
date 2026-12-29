@@ -501,7 +501,7 @@ final class AgentRecordBook {
       let count = taskCount + (hasInbox ? 1 : 0)
       if count == 0 {
         let owed = try store.obligations(of: record.id, hasBackgroundWork: false)
-        let interrupted = try store.interruptedTasks(givenBy: record.id)
+        let interrupted = try store.interruptedTasks(givenBy: record.id).filter { $0.startingMember == nil }
         guard !interrupted.isEmpty || owed.contains(where: { $0.kind != .held && !$0.isExcused }) else { return }
       }
       try store.database.transaction {

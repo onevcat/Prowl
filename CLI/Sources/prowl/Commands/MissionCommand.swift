@@ -6,7 +6,8 @@ struct MissionCommand: ParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "mission", abstract: "Start and run Missions (experimental, off by default).", shouldDisplay: false,
     subcommands: [
-      Start.self, Assign.self, Dismiss.self, Report.self, Reply.self, Close.self, Reopen.self, Status.self, Log.self,
+      Start.self, Assign.self, Dismiss.self, Report.self, Reply.self, Close.self, Reopen.self, Resume.self, Status.self,
+      Log.self,
       Card.self,
     ])
 
@@ -254,6 +255,22 @@ struct MissionCommand: ParsableCommand {
 
     func run() throws {
       try MissionCommand.execute(.reopen(id: id), options: options)
+    }
+  }
+
+  struct Resume: ParsableCommand {
+    static let configuration = CommandConfiguration(
+      abstract: "Bring back the sessions of a Mission and of those below it after a quit of Prowl.",
+      discussion: """
+        When the parent agent of the Mission is gone too, the resume starts there. Each lead starts before its team. All \
+        members need a free place, or none starts. You can repeat the command: a live member stays as it is.
+        """)
+
+    @Argument(help: "Mission ID.") var id: String
+    @OptionGroup var options: GlobalOptions
+
+    func run() throws {
+      try MissionCommand.execute(.resume(id: id), options: options)
     }
   }
 

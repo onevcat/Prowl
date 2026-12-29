@@ -1791,11 +1791,11 @@ def mission_effects(steps):
             events += [["member.started", "lead"], ["mission.started", "mission"]]
             if brief:
                 events += [["task.delivered", brief], ["task.read", brief]]
-        elif op == "assign":
+        elif op in ("assign", "add"):
             alias, target = args
             require(alias not in tasks, args)
             tasks[alias] = "pending"
-            # The scenarios name a seat only when it has no member.
+            # `assign` names a seat only when it has no member.
             started = []
             if not target[-1].isdigit():
                 target = f"{target}-{len(members) + 1}"
@@ -1886,6 +1886,19 @@ def mission_effects(steps):
             completed = closed = False
             events += [["mission.reopened", "mission"], ["member.started", lead], ["mission.started", "mission"],
                        *(["member.started", name] for name in others)]
+        elif op == "quit":
+            require(set(args) <= set(members) and not completed, args)
+            lost = [alias for alias in tasks if tasks[alias] == "pending"]
+            tasks.update(dict.fromkeys(lost, "interrupted"))
+            events += [*(["interrupted", alias] for alias in lost),
+                       *(["member.gone", name] for name in ["lead", *members]), ["mission.interrupted", "mission"]]
+        elif op == "resume-tree":
+            back = [alias for alias in tasks if tasks[alias] == "interrupted"]
+            require(back, "Nothing was interrupted")
+            tasks.update(dict.fromkeys(back, "pending"))
+            events += [["member.started", "lead"], ["mission.started", "mission"],
+                       *(["member.started", name] for name in members)]
+            events += [[kind, alias] for kind in ("resumed", "task.delivered", "task.read") for alias in back]
         elif op == "brief":
             alias, = args
             require(alias not in tasks and not completed, args)
@@ -1897,7 +1910,7 @@ def mission_effects(steps):
         else:
             require(op in BOUNDARY_STEPS or op == "archive"
                     or op in ("end", "message", "read", "refused", "refuse-close", "tell", "stays") and args
-                    or op == "type" and args == ["lead"], (op, args))
+                    or op == "type" and args == ["lead"] or op == "stranger" and not args, (op, args))
         yield events
 
 
@@ -1944,6 +1957,8 @@ class MissionReplay(InboxCommands):
         self.tasks = {}
         # The messages that a member did not read.
         self.unread = {}
+        # The members whose sessions cannot continue after the quit.
+        self.new_sessions = ()
 
     def add_workflow(self):
         app, folder = self.app, self.repo / ".prowl/workflows/pair.pwlworkflow"
@@ -2296,6 +2311,82 @@ class MissionReplay(InboxCommands):
             typed = self.app.logs / pane / "input"
             require(not typed.exists() or b"[Prowl]" not in typed.read_bytes(), f"{name} got a line")
 
+    def quit(self, *unknown):
+        """Quit in the middle of the work. Prowl does not know the sessions of the members in `unknown` then."""
+        self.app.stop()
+        with closing(sqlite3.connect(self.app.data / "state/coordination.sqlite")) as db, db:
+            for name in unknown:
+                changed = db.execute("UPDATE agents SET body = json_remove(body, '$.session_id') WHERE id = ?",
+                                     [self.agent_ids[name]]).rowcount
+                require(changed == 1, name)
+        self.new_sessions = unknown
+        self.app.start()
+        self.app.run("open", str(self.repo))
+        require(not self.app.run("agents")["agents"], "A stub survived restart")
+        self.app.person_shell = self.app.run("create", "tab", "--worktree", self.worktree)["target"]["pane"]["id"]
+        self.panes, self.last_send, self.states = {}, {}, {}
+
+    def stranger(self):
+        """The person starts the coordinator again by hand. It has the same Profile and is not the parent."""
+        require(self.status()["parent"] == {"kind": "agent", "agent_id": self.agent_ids[self.parent], "gone": True},
+                self.status())
+        self.panes["copy"] = self.app.launch_stub(self.worktree, "Acceptance")
+        self.states["copy"] = "idle"
+        self.write_script("copy")
+        before = self.status()
+        for command in (["resume", self.mission], ["assign", "lead", "--mission", self.mission, "--resume"]):
+            self.command("copy", ["refusal", "mission", *command], error="MISSION_NOT_PERMITTED")
+        require(self.status() == before, "A refused command changed the Mission")
+
+    def resume_tree(self, role):
+        """One command brings back the coordinator, the lead and the members. A repeated one changes nothing."""
+        lost = [alias for alias in self.ids if self.owners.get(alias) and self.waits(alias)]
+        result = self.ask(role, "", "mission", "resume", self.mission)
+        parent, (mission,) = result["coordinator"], result["missions"]
+        require(parent["agent_id"] == self.agent_ids[self.parent] and parent["result"] == "resumed", result)
+        self.panes[self.parent], self.states[self.parent] = parent["pane_id"], "idle"
+        self.write_script(self.parent)
+        require(mission["state"] == "running" and "gone" not in mission["parent"], result)
+        for item in mission["members"]:
+            name, pane = item["name"], item["target"]["pane"]["id"]
+            is_new = name in self.new_sessions
+            require(item["result"] == ("new_session" if is_new else "resumed") and "problem" not in item, result)
+            require(item["continued"] == [self.ids[alias] for alias in lost if self.owners[alias] == name], result)
+            if is_new:
+                text = self.add_member(name)
+                require("You have a new session" in text and self.panes[name] == pane, text)
+            else:
+                self.panes[name], self.states[name] = pane, "idle"
+                self.write_script(name)
+                self.app.signal_before_input[pane] = ""
+        for alias in lost:
+            self.tasks[alias][0] += 1
+            self.task_read(alias)
+            raw = (self.app.logs / self.panes[self.owners[alias]] / "input").read_text()
+            require(raw.count("This work was interrupted.") == 1, raw)
+        lead = (self.app.logs / self.panes["lead"] / "input").read_text()
+        for alias, (_, submissions) in self.tasks.items():
+            # The lead read this result before the quit and did not decide.
+            if submissions and self.senders[alias] == "lead" and ["accepted", alias] not in self.expected:
+                require(lead.count(f"Decide task {self.ids[alias]} ") == 1, lead)
+        # The tree starts these members itself.
+        require("Interrupted task" not in lead, lead)
+        parent_input = self.app.logs / self.panes[self.parent] / "input"
+        require(not parent_input.exists() or b"[Prowl]" not in parent_input.read_bytes(), "The coordinator got a line")
+        for name in self.new_sessions:
+            _, body = self.line("lead", "member_new_session")
+            require(f"Member {name} " in body and all(
+                self.ids[alias] in body for alias in lost if self.owners[alias] == name), body)
+        panes = self.app.run("list")["items"]
+        again = self.ask(role, "", "mission", "resume", self.mission)
+        require("coordinator" not in again and all(
+            item["result"] == "live" for item in again["missions"][0]["members"]), again)
+        require(len(self.app.run("list")["items"]) == len(panes), "The second command opened a pane")
+
+    def waits(self, alias):
+        task, = [task for task in self.status()["tasks"] if task["id"] == self.ids[alias]]
+        return task["state"] == "interrupted"
+
     def action(self, op, *args):
         if op in ("ask", "reply", "forward", "limit"):
             self.question(op, *args)
@@ -2310,6 +2401,12 @@ class MissionReplay(InboxCommands):
                               "--prompt", "-")
             self.briefs.add(alias)
             self.add_task(alias, result["task"], "lead", self.parent)
+        elif op == "quit":
+            self.quit(*args)
+        elif op == "stranger":
+            self.stranger()
+        elif op == "resume-tree":
+            self.resume_tree(*args)
         elif op == "archive":
             # The closed Mission does not hold its worktree.
             self.app.run("worktree", "archive", self.status()["worktree"]["path"])
@@ -2370,11 +2467,12 @@ class MissionReplay(InboxCommands):
             self.run_workflow(*args)
         elif op == "fill":
             self.fill()
-        elif op == "assign":
+        elif op in ("assign", "add"):
             alias, target = args
             if target in self.panes:
                 self.after_local_edit(target)
-            result = self.ask("lead", f"Do {alias}", "mission", "assign", target, "--prompt", "-")
+            flags = ["--new"] if op == "add" else []
+            result = self.ask("lead", f"Do {alias}", "mission", "assign", target, *flags, "--prompt", "-")
             require(result["started"] == (target not in self.panes), result)
             text = self.add_member(result["member"]) if result["started"] else None
             self.add_task(alias, result["task"], result["member"], "lead", text)
@@ -2848,7 +2946,7 @@ if __name__ == "__main__":
     require({"delivery-states", "two-workers", "message-states", "task-and-workflow", "two-tasks", "adjudicate",
              "resume", "inbox-states", "questions", "nudges", "adhoc-mission", "manual-start", "reports",
              "forced-result", "boundaries", "member-sessions", "merged-while-working",
-             "close-reopen"}.issubset(names), "Missing required scenarios")
+             "close-reopen", "restart-tree"}.issubset(names), "Missing required scenarios")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
     selection = parser.add_mutually_exclusive_group()

@@ -51,7 +51,10 @@ extension CoordinationStore {
       throw Failure.invalidRecord
     }
     try database.run(
-      "UPDATE missions SET body = json_set(body, '$.membersAtClose', json(?)) WHERE id = ?", [list, missionID])
+      """
+      UPDATE missions SET body = json_remove(json_set(body, '$.membersAtClose', json(?)), '$.membersAtQuit')
+      WHERE id = ?
+      """, [list, missionID])
     try requireChange()
   }
 
