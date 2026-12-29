@@ -87,6 +87,8 @@ final class CoordinationStore {
     var recipient: String?
     var isReminder = false
     var hasNudge = false
+    /// A child pause can start a turn, but it must not trip the parent Mission's breaker.
+    var countsAsWake = true
     var isRedelivery = false
     /// The agent started a moment ago, so its pane can have no detected agent yet.
     var waitsForAgent = false
@@ -120,6 +122,8 @@ final class CoordinationStore {
   /// The last check of a new task in a Mission. A throw refuses the task before anything is written.
   var willAssign: (_ missionID: String) throws -> Void = { _ in }
   var memberActivity: (_ pane: UUID) -> MemberActivity = { _ in .init() }
+  /// A dismissed prompt stops being actionable even if its history has not been saved yet.
+  var retiringPermissionNotices: Set<String> = []
   private var cancelledDispatches: Set<String> = []
   // Never reconstruct a live recipient from a pane saved by a previous process.
   private var inboxOwners: [UUID: String] = [:]
@@ -142,6 +146,8 @@ final class CoordinationStore {
   /// The panes of workflow roles that the last quit ended, with the Mission of each. Their rows are gone, and the
   /// recovery of a gate needs the member that started the run.
   var interruptedWorkflowPanes: [(missionID: String, pane: MissionWorkflowPane)] = []
+  /// The Missions that a `mission resume` starts now.
+  var resumingMissions: Set<String> = []
   /// The agents that this launch found live: they stopped when the previous app process ended.
   private(set) var stoppedAgents: [String] = []
 
@@ -284,7 +290,10 @@ final class CoordinationStore {
         """,
         [id, time, target, time])
       try event("dispatch.bound", id: id, actor: Self.actor)
-      if let mission = binding.task?.mission { try advanceMission(mission, .newTask, actor: Self.actor) }
+      if let mission = binding.task?.mission {
+        try advanceMission(mission, .newTask, actor: Self.actor)
+        try recordProgress(in: mission)
+      }
     }
     if let task = binding.task {
       guard let prompt else { throw Failure.invalidRecord }
@@ -394,7 +403,8 @@ final class CoordinationStore {
     let id: String
     let assignment: Int
     let agentID: String?
-    /// The command that brings the holder back, when it is a member of a Mission.
+    /// The name of the holder and the command that brings it back, when it is a member of a Mission.
+    var member: String?
     var resumeCommand: String?
     /// The name of the holder, when it starts now and continues the task. The giver has nothing to do.
     var startingMember: String?
@@ -451,7 +461,8 @@ final class CoordinationStore {
         return InterruptedTask(id: row[0], assignment: assignment, agentID: agentID, startingMember: member.name)
       }
       return InterruptedTask(
-        id: row[0], assignment: assignment, agentID: agentID, resumeCommand: member?.resumeCommand)
+        id: row[0], assignment: assignment, agentID: agentID, member: member?.name,
+        resumeCommand: member?.resumeCommand)
     }
   }
 
@@ -527,6 +538,7 @@ final class CoordinationStore {
       ])
     try requireChange()
     try event("dispatch." + change.kind, id: record.id, actor: actor)
+    if let mission = task.mission { try recordProgress(in: mission) }
   }
 
   func dispatch(id: String) throws -> AgentDispatchSnapshot? {

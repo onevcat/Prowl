@@ -133,8 +133,7 @@ extension CoordinationStore {
     return givers.map { giver in
       let isPerson = giver == Self.personID
       var item = InboxItem(
-        id: UUID().uuidString, kind: .memberGone, sender: "Prowl", senderAgentID: isPerson ? member.agentID : nil,
-        wake: true)
+        id: UUID().uuidString, kind: .memberGone, sender: "Prowl", senderAgentID: row[0], wake: true)
       item.missionID = mission.id
       return TaskNotice(
         recipient: giver, item: item,
@@ -185,7 +184,7 @@ extension CoordinationStore {
       guard let task = item.binding?.task else { continue }
       let version = "\(item.record.id) --assignment \(task.assignment)"
       // A brief belongs to the lead, so it cannot move.
-      if task.isBrief != true { lines.append("prowl task move \(version) --to <pane>") }
+      if task.isBrief != true { lines.append("prowl task move \(version) --to <member>") }
       lines.append("prowl task cancel \(version)")
     }
     lines.append("Examine the worktree before you give the work to a different agent: a part of it can be there.")

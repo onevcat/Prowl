@@ -142,6 +142,19 @@ struct NeedsYouFeatureTests {
     #expect(sent.value.count == 1)
   }
 
+  /// Later, the last step would be at the place where the person expects "Return".
+  @Test func aCloseOfThePopoverEndsTheConfirmationAndKeepsTheDraft() async {
+    let sent = LockIsolated<[NeedsYouDecision]>([])
+    let item = Self.item(.result(.failed), id: "t")
+    let version = item.version
+    let store = makeStore([item], sent: sent)
+    await store.send(.draftChanged(version: version, "Add a test")) { $0.drafts = [version: "Add a test"] }
+    await store.send(.answerTapped(.cancel, version: version)) { $0.confirming = [version] }
+    await store.send(.popoverClosed) { $0.confirming = [] }
+    await store.send(.cancelConfirmed(version: version))
+    #expect(sent.value.isEmpty)
+  }
+
   /// The store ends the item, and the failure of the answer comes before or after the new list.
   @Test(arguments: [true, false])
   func anAnswerToAnItemThatEndedIsNotLost(listIsFirst: Bool) async {

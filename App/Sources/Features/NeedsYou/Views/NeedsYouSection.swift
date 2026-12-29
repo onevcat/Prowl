@@ -113,7 +113,7 @@ private struct NeedsYouRow: View {
       }
       .accessibilityIdentifier("needs-you-text")
     if let failure { warning(failure.message) }
-    if isConfirming { cancelConfirmation } else { answers }
+    if isConfirming { CancelConfirmation(onCancel: onCancel) } else { answers }
   }
 
   private var answers: some View {
@@ -125,22 +125,6 @@ private struct NeedsYouRow: View {
           .help(answer.help)
           .accessibilityIdentifier("needs-you-\(answer)")
       }
-    }
-  }
-
-  /// In the row, because a click in a dialog can close the popover.
-  @ViewBuilder
-  private var cancelConfirmation: some View {
-    warning(String(localized: "Cancel this task? It ends without a result, and you cannot undo this."))
-    HStack {
-      Spacer(minLength: 0)
-      // At the place of the first "Cancel Task", so a double click cancels nothing.
-      Button("Keep Task") { onCancel(false) }
-        .help("Go back and change nothing")
-        .accessibilityIdentifier("needs-you-cancel-keep")
-      Button("Cancel Task", role: .destructive) { onCancel(true) }
-        .help("End the task without a result")
-        .accessibilityIdentifier("needs-you-cancel-confirm")
     }
   }
 
@@ -163,12 +147,7 @@ private struct NeedsYouRow: View {
     }
   }
 
-  private func warning(_ message: String) -> some View {
-    Text(verbatim: message)
-      .font(.caption)
-      .foregroundStyle(.red)
-      .fixedSize(horizontal: false, vertical: true)
-  }
+  private func warning(_ message: String) -> some View { WarningText(message: message) }
 
   @ViewBuilder
   private func button(_ answer: NeedsYouAnswer) -> some View {
@@ -192,6 +171,42 @@ private struct NeedsYouRow: View {
     case .question(.judgment): "Your answer"
     case .question(.approval): "Add a condition or a reason (optional)"
     case .question(.returnLimit), .result: "What must change (for Return)"
+    }
+  }
+}
+
+private struct WarningText: View {
+  let message: String
+
+  var body: some View {
+    Text(verbatim: message)
+      .font(.caption)
+      .foregroundStyle(.red)
+      .fixedSize(horizontal: false, vertical: true)
+  }
+}
+
+/// In the row, because a click in a dialog can close the popover. A double click on the first "Cancel Task" must not
+/// confirm it, so the last step is at the other edge of the row and starts after a moment.
+private struct CancelConfirmation: View {
+  let onCancel: (_ isConfirmed: Bool) -> Void
+  @State private var isReady = false
+
+  var body: some View {
+    WarningText(message: String(localized: "Cancel this task? It ends without a result, and you cannot undo this."))
+    HStack {
+      Button("Cancel Task", role: .destructive) { onCancel(true) }
+        .disabled(!isReady)
+        .help("End the task without a result")
+        .accessibilityIdentifier("needs-you-cancel-confirm")
+      Spacer(minLength: 0)
+      Button("Keep Task") { onCancel(false) }
+        .help("Go back and change nothing")
+        .accessibilityIdentifier("needs-you-cancel-keep")
+    }
+    .task {
+      try? await Task.sleep(for: .milliseconds(500))
+      isReady = true
     }
   }
 }

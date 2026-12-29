@@ -325,7 +325,8 @@ struct MissionSessionTests {
     team.close(setup.lead)
     _ = try await team.reopen("lead", .resume, mission: setup.mission, from: setup.parent)
     let line = try #require(team.typed.last?.line)
-    #expect(line.contains("Interrupted task \(task)") && line.contains("prowl mission assign dev-1 --resume"))
+    #expect(line.contains("Interrupted task \(task) (assignment 1, member dev-1)"))
+    #expect(line.contains("prowl mission assign dev-1 --resume"))
     #expect(!line.contains("agents --gone"))
   }
 
@@ -340,7 +341,8 @@ struct MissionSessionTests {
     team.close(try team.pane(of: "dev-1", in: setup.mission))
     _ = try await team.reopen("lead", .resume, mission: setup.mission, from: setup.parent)
     let line = try #require(team.typed.last?.line)
-    #expect(line.contains("Interrupted task \(task)") && line.contains("prowl mission assign dev-1 --resume"))
+    #expect(line.contains("Interrupted task \(task) (assignment 1, member dev-1)"))
+    #expect(line.contains("prowl mission assign dev-1 --resume"))
   }
 
   /// The same work for a member and for an agent outside the open Mission. The first try meets a draft.
@@ -411,6 +413,29 @@ struct MissionSessionTests {
     #expect(team.typed.last?.pane == lead && team.typed.last?.line.contains("prowl inbox read") == true)
     try await team.decide(.accept, task, assignment: 1, submission: 1, from: lead)
     #expect(try team.tasks(setup.mission).last?.decision == .accepted)
+  }
+
+  @Test(arguments: [false, true])
+  func aReturnedLeadDoesNotWakeItsParentWithAnOldAbsence(recovery: Bool) async throws {
+    let setup = try await makeTeam()
+    let team = setup.team
+    try team.store.setPaused(true, missionID: setup.mission)
+    team.close(setup.lead)
+    let first = try #require(try team.store.unreadInbox(for: "root").first { $0.kind == .memberGone })
+    if recovery { try team.queue.restoreInbox("root", at: setup.parent, moved: []) }
+    _ = try await team.reopen("lead", .resume, mission: setup.mission, from: setup.parent)
+    try team.store.setPaused(false, missionID: setup.mission)
+    await team.queue.flushAll()
+    func lines() -> [String] { team.typed.filter { $0.pane == setup.parent }.map(\.line) }
+    #expect(lines().isEmpty)
+    #expect(try team.store.unreadInbox(for: "root", forDelivery: true).isEmpty)
+    #expect(try team.store.inboxEntry(id: first.id, for: "root") != nil)
+
+    team.close(try team.pane(of: "lead", in: setup.mission))
+    await team.queue.flushAll()
+    let current = try team.store.unreadInbox(for: "root", forDelivery: true)
+    #expect(current.count == 1 && current.first?.id != first.id)
+    #expect(lines().count == 1 && !lines().contains { $0.contains(first.id) })
   }
 
   @Test func theParentHearsOfTheLeadAlsoWithoutAnOpenTask() async throws {

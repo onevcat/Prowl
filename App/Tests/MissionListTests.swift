@@ -212,6 +212,19 @@ struct MissionListTests {
         == [team.lead, root].sorted { $0.uuidString < $1.uuidString })
     #expect(team.list.panes[team.lead] == .agent && team.list.panes[root] == .coordinator)
     #expect(team.list.panes[fixture.person] == nil)
+    // A pause holds the result.
+    let mission = try #require(team.row)
+    let paused = "It waits for the Mission “\(mission.name)”, which"
+    try fixture.store.setPaused(true, missionID: mission.id)
+    await settle { team.row?.coordinator?.reason == "\(paused) you paused." }
+    #expect(team.row?.coordinator?.reason == "\(paused) you paused.")
+    try fixture.store.setPaused(false, missionID: mission.id)
+    for _ in 0..<MissionWakes.limit {
+      try fixture.store.recordWake(in: mission.id, obligations: ["item"], at: .now)
+    }
+    await settle { team.row?.coordinator?.reason == "\(paused) Prowl paused automatically." }
+    #expect(team.row?.coordinator?.reason == "\(paused) Prowl paused automatically.")
+    try fixture.store.setPaused(false, missionID: mission.id)
     // A question to the coordinator needs it.
     _ = try fixture.store.reportQuestion(
       id: "q", kind: .judgment, from: (team.lead, "lead"), taskID: nil, text: "Which color?")

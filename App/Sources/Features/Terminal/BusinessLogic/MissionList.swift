@@ -153,18 +153,24 @@ final class MissionList {
       id: mission.id, name: mission.name, worktreeID: mission.worktree.id, summary: summary,
       question: text.flatMap(MissionRow.firstLine), leadPane: members.first(where: \.isLead)?.pane.flatMap(pane),
       agents: agents + roles,
-      coordinator: facts.isParentWaiting ? coordinator(waitingParent, of: mission, in: store) : nil)
+      coordinator: facts.isParentWaiting
+        ? coordinator(waitingParent, of: mission, pause: facts.pause, in: store) : nil)
   }
 
   /// The pane of an agent that ended can have a different agent now, so only a live one counts.
   private func coordinator(
-    _ parent: MissionParent?, of mission: MissionRecord, in store: CoordinationStore
+    _ parent: MissionParent?, of mission: MissionRecord, pause: MissionStatusPause?, in store: CoordinationStore
   ) -> PaneWait? {
     guard case .agent(let id) = parent else { return nil }
+    let reason =
+      switch pause.map({ $0.individual ?? .person }) {
+      case .automatic:
+        String(localized: "It waits for the Mission “\(mission.name)”, which Prowl paused automatically.")
+      case .person: String(localized: "It waits for the Mission “\(mission.name)”, which you paused.")
+      case nil: String(localized: "It waits for the result of the Mission “\(mission.name)”.")
+      }
     return store.inboxPane(for: id).map {
-      .init(
-        surfaceID: $0, reason: String(localized: "It waits for the result of the Mission “\(mission.name)”."),
-        showsPrompt: store.memberActivity($0).isBlocked)
+      .init(surfaceID: $0, reason: reason, showsPrompt: store.memberActivity($0).isBlocked)
     }
   }
 }

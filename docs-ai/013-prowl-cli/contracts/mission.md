@@ -47,10 +47,23 @@ any state. Any caller can read.
   absent when the parent passed the question on, and `task` when the question names none.
 - `pause` is present only while automatic delivery is on hold for an open Mission. It does not change `state`.
   `all` is true when the person paused all Missions. `individual` is `person` when the person paused this
-  Mission separately, and absent otherwise. Both can apply. `waiting_reports` counts queued reports to the
-  parent agent, not reports that the person can already read and decide. `reason` tells the person how to
+  Mission separately, `automatic` when Prowl paused it after repeated wakes without progress, and absent
+  otherwise. Both the global and individual pauses can apply. `waiting_reports` counts queued reports to the
+  parent agent, not reports that the person can already read and decide. `waiting_inbox` is present when
+  other items are queued in member inboxes or notices about the child wait for its parent. It includes
+  silent notices but not tasks, read items, past prompts or the reports above. `reason` tells the person how to
   end the pause in Active Agents or the Command Palette. No agent command can end a pause. The text
   output shows this reason once. The summary starts with it and keeps the current description of the work.
+- An automatic pause puts one `mission_paused` item in the parent agent's inbox. It wakes that agent
+  once unless its own Mission is paused. This notice does not count toward any Mission's wake limit.
+  It expires when the pause ends or the child closes. Reopening does not send another notice.
+  If the automatic pause still applies, `mission reopen` says so on its first line and returns
+  `pause.individual: automatic` in JSON.
+- A permission request in a member or workflow pane adds one silent `member_blocked` inbox item
+  for the lead. It does not start a turn or count as an automatic wake.
+  The lead cannot answer it. When the prompt clears, the notice leaves the unread list. A read by ID
+  returns `historical: true`. The lead does not receive a notice about its own pane. A failed turn
+  shows a problem in the summary until a new turn starts or the pane closes.
 - `worktree.branch` is the branch at the start.
 - `parent.kind` is `person` or `agent`. Only an agent has `agent_id`.
 - A member is `starting`, `live`, `unconfirmed`, `gone` or `dismissed`. An `unconfirmed` member has an open pane, but
@@ -327,6 +340,8 @@ before those below it, and in each Mission the lead starts first.
 - A member whose session cannot continue gets a new one when it has open work. The agents that gave it that work get
   one inbox item of the kind `member_new_session`, which wakes them. Without open work it stays gone.
 - You can repeat the command. It does not touch a live member, and it waits in a pane that an earlier resume opened.
+- Only one command at a time resumes a Mission. While it runs, a second `resume` that needs a Mission of the same tree
+  changes nothing and fails with `MISSION_MEMBER_UNAVAILABLE`, with no `error.details`.
 
 ```json
 {
@@ -348,8 +363,9 @@ before those below it, and in each Mission the lead starts first.
 - `coordinator` is absent when the resume does not start at an agent outside of the Missions. When it fails, the
   Missions below it start all the same, and their results wait.
 - `missions` has each Mission before those below it. `problem` says why nothing started in one of them: its worktree is
-  missing or is a different one, its lead did not start or starts now because of a different command, or the Mission
-  above it did not start. For a Mission with the state `closed`, it says that it was closed during the command.
+  missing or is a different one, its lead did not start, a different command was starting that lead already, or the Mission
+  above it did not start. When the Mission was closed during the command, `problem` says so and `members` is empty, also
+  when the Mission is open again.
 - `result` is `resumed`, `new_session`, `live` (it ran before), `waiting` (the pane is open and Prowl waits for the
   session there), `gone` (the command did not try) or `failed`. `problem` says why, and gives the next command.
 - `continued` has the open tasks that the member took to its session.
@@ -357,9 +373,10 @@ before those below it, and in each Mission the lead starts first.
   on a result with `prowl task accept` or `prowl task return`. `mission status` has the same field.
 
 The command succeeds also when a member did not start, or a different Mission of the tree, so read `result`. It fails
-when the named Mission has no lead with a pane at the end (`MISSION_MEMBER_UNAVAILABLE`), or was closed during the
-command (`MISSION_STATE_CONFLICT`). `error.details` then has the object above. A lead that opened its pane and lost it
-leaves the Mission `interrupted`. A completed Mission needs a lead only when a Mission below it is not completed.
+when the named Mission has no lead with a pane at the end, or when a different command started that lead
+(`MISSION_MEMBER_UNAVAILABLE`). It also fails when the Mission was closed during the command
+(`MISSION_STATE_CONFLICT`). `error.details` then has the object above. A lead that opened its pane and lost it leaves
+the Mission `interrupted`. A completed Mission needs a lead only when a Mission below it is not completed.
 
 ## `prowl mission card`
 

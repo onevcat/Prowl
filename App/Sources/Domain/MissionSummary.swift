@@ -36,11 +36,15 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     case interrupted
     /// A reopen that did not bring the lead back.
     case leadNotStarted
+    /// The lead started again and left before the end of the resume.
+    case leadLeftResume
     case leadGone
     case leadGoneWithNoTask
     case memberGone(Party, tasks: Int)
     case memberGoneWithQuestion(Party, asker: Party)
     case taskInterrupted(Party)
+    case runtimeError(Party)
+    case roleError(String)
     case unseen(Party)
     case unseenRole(String)
     // Running
@@ -49,6 +53,7 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     case working([Party], accepted: Int, tasks: Int)
     case background([Party])
     // Waiting
+    case pausedMember(Party)
     case held(Party, messages: Int)
     case answer(asker: Party, receiver: Party)
     case returnLimit(MissionFacts.ReturnedTask, receiver: Party)
@@ -56,7 +61,7 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     case decision(holder: Party, giver: Party, MissionFacts.Result, wasAsked: Bool = false)
     case unread(Party)
     case child(Party, mission: Party)
-    case pausedChild(Party, mission: Party)
+    case pausedChild(Party, mission: Party, cause: MissionStatusPause.Individual)
     case result(Party)
     /// The agent of a workflow role stopped, and the member that started the workflow waits for it.
     case role(String, startedBy: Party)
@@ -138,7 +143,7 @@ nonisolated struct MissionFacts: Equatable, Sendable {
     var state = TaskState.open
     /// The question about one more return of this result ended with no decision.
     var wasAsked = false
-    var isPausedChild = false
+    var childPause: MissionStatusPause.Individual?
     /// The workflow that checks this result now. Its giver gets the result at the end of the workflow.
     var gate: String?
 
@@ -174,14 +179,20 @@ nonisolated struct MissionFacts: Equatable, Sendable {
     case result
   }
 
+  enum Interruption: Equatable, Sendable {
+    case quit
+    /// A reopen or a resume that ended without the lead.
+    case reopen, resume
+  }
+
   var state = MissionState.running
   var parent = Party.person
   /// The parent is an agent with no session.
   var isParentGone = false
   var isSeen = false
   var pause: MissionStatusPause?
-  /// An interrupted Mission is so because of a reopen, and not because Prowl quit.
-  var isReopened = false
+  /// Why an interrupted Mission is so.
+  var interruption = Interruption.quit
   var members: [Member] = []
   /// Without the cancelled ones. A task of an earlier brief is here only while it is not finished.
   var tasks: [Task] = []
@@ -194,6 +205,7 @@ nonisolated struct MissionFacts: Equatable, Sendable {
   var unseenRoles: [String] = []
   /// The workflow roles whose agent shows a prompt.
   var blockedRoles: [String] = []
+  var failedRoles: [String] = []
   var stoppedRoles: [StoppedRole] = []
   /// Prowl quit while the Mission ran, but its lead was gone before that.
   var wasLeadGone = false
@@ -217,7 +229,7 @@ nonisolated extension MissionFacts {
     guard member.state == .live else { return member.state == .starting }
     return switch member.activity.launch {
     case .opening: true
-    case .ready: tasks.contains { $0.holder == member.party && $0.state == .open }
+    case .ready: pause == nil && tasks.contains { $0.holder == member.party && $0.state == .open }
     case .unseen, nil: false
     }
   }
@@ -230,8 +242,8 @@ nonisolated extension MissionFacts {
     }
     // A pause holds the result of a child Mission, and a gate the one of a member. Its giver has nothing to decide.
     let mine = tasks.filter { !$0.isBrief && $0.giver == party }
-    let held = mine.first(where: \.isPausedChild) ?? mine.first { $0.gate != nil }
-    let given = mine.filter { !$0.isPausedChild && $0.gate == nil }
+    let held = mine.first { $0.childPause != nil } ?? mine.first { $0.gate != nil }
+    let given = mine.filter { $0.childPause == nil && $0.gate == nil }
     guard !given.contains(where: { $0.result == .acceptable || $0.result == .failed }) else { return nil }
     if let task = given.first(where: { $0.state == .open && !isGone($0.holder) }) {
       return .child(party, mission: task.holder)
@@ -291,7 +303,7 @@ nonisolated extension MissionFacts {
 
   /// Why this task is not accepted.
   private func missing(_ task: Task) -> Reason {
-    if task.isPausedChild { return .pausedChild(task.giver, mission: task.holder) }
+    if let pause = task.childPause { return .pausedChild(task.giver, mission: task.holder, cause: pause) }
     if let gate = task.gate { return .gatePending(gate) }
     if let result = task.result {
       return .decision(holder: task.holder, giver: task.giver, result, wasAsked: task.wasAsked)
@@ -324,8 +336,11 @@ nonisolated extension MissionFacts {
     if state == .interrupted {
       // A reopen or a resume still starts the lead.
       if members.contains(where: { $0.party == .lead && $0.state == .starting }) { return nil }
-      if isReopened { return .leadNotStarted }
-      if !wasLeadGone || brief?.result != nil { return .interrupted }
+      switch interruption {
+      case .reopen: return .leadNotStarted
+      case .resume: return .leadLeftResume
+      case .quit: if !wasLeadGone || brief?.result != nil { return .interrupted }
+      }
     }
     let gone = members.filter { $0.state == .gone }.map(\.party)
     // The party above can still accept a result that is there.
@@ -338,6 +353,8 @@ nonisolated extension MissionFacts {
         return .memberGoneWithQuestion(party, asker: question.asker)
       }
     }
+    if let role = failedRoles.first { return .roleError(role) }
+    if let party = parties(where: \.failed).first { return .runtimeError(party) }
     if let member = members.first(where: \.isUnseen) { return .unseen(member.party) }
     if let role = unseenRoles.first { return .unseenRole(role) }
     // A member that starts again continues its task.
@@ -364,7 +381,16 @@ nonisolated extension MissionFacts {
   /// its result, and the lead cannot send its own before that.
   fileprivate var waiting: Reason {
     // A queued report from a paused child does not mean the parent has a draft.
-    if let task = tasks.first(where: \.isPausedChild) { return missing(task) }
+    if let task = tasks.first(where: { $0.childPause != nil }) { return missing(task) }
+    if pause != nil,
+      let member = members.first(where: { member in
+        member.state == .live
+          && (member.activity.heldMessages > 0
+            || member.activity.launch == .ready && tasks.contains { $0.holder == member.party && $0.state == .open })
+      })
+    {
+      return .pausedMember(member.party)
+    }
     if let member = members.first(where: { $0.state == .live && $0.activity.heldMessages > 0 }) {
       return .held(member.party, messages: member.activity.heldMessages)
     }
@@ -462,12 +488,16 @@ nonisolated extension MissionSummary.Reason {
       } else {
         String(localized: "\(Self.list(members)) show prompts in their panes and wait for your answers.")
       }
+    case .interrupted, .leadNotStarted, .leadLeftResume, .leadGone, .leadGoneWithNoTask, .memberGone,
+      .memberGoneWithQuestion, .taskInterrupted, .unseen, .unseenRole:
+      problemText
     case .rolePrompt(let role):
       String(
         localized: "The agent of the workflow role “\(role)” shows a prompt in its pane and waits for your answer.")
-    case .interrupted, .leadNotStarted, .leadGone, .leadGoneWithNoTask, .memberGone, .memberGoneWithQuestion,
-      .taskInterrupted, .unseen, .unseenRole:
-      problemText
+    case .roleError(let role):
+      String(localized: "The workflow role “\(role)” stopped with an error. Check its pane before you try again.")
+    case .runtimeError(let member):
+      String(localized: "\(member.start) stopped with an error. Check its pane before you try again.")
     case .gateAttention(let workflow): String(localized: "The gate \(workflow) needs your attention.")
     case .gatePending(let workflow): String(localized: "Waiting for the gate \(workflow).")
     case .starting(let members):
@@ -499,6 +529,9 @@ nonisolated extension MissionSummary.Reason {
         + String(localized: "Resume the Mission to continue.")
     case .leadNotStarted:
       String(localized: "The Mission opened again, but its lead did not start.") + " " + Self.resumeLead
+    case .leadLeftResume:
+      String(localized: "The lead started again, but its pane closed or its agent ended.") + " "
+        + String(localized: "Resume the Mission to continue.")
     case .leadGoneWithNoTask: String(localized: "The lead is gone.") + " " + Self.resumeLead
     case .memberGone(let member, let tasks):
       if tasks == 1 {
@@ -522,6 +555,7 @@ nonisolated extension MissionSummary.Reason {
 
   private var waitingText: String {
     switch self {
+    case .pausedMember(let member): String(localized: "\(member.start) waits for the pause to end.")
     // The usual cause is a draft that somebody forgot.
     case .held(let member, let messages):
       (messages == 1
@@ -548,7 +582,9 @@ nonisolated extension MissionSummary.Reason {
       String(localized: "\(member.start) did not answer a question of another member.")
     case .decision(let holder, let giver, .acceptable, _):
       String(localized: "\(holder.start) sent its result. \(giver.start) must accept or return it.")
-    case .pausedChild(let party, let mission):
+    case .pausedChild(let party, let mission, .automatic):
+      String(localized: "\(party.start) waits for \(mission.name), which Prowl paused automatically.")
+    case .pausedChild(let party, let mission, .person):
       String(localized: "\(party.start) waits for \(mission.name), which you paused.")
     case .child(let party, let mission):
       String(localized: "\(party.start) waits for the result of \(mission.name).")
