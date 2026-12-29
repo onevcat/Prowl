@@ -291,6 +291,11 @@ struct MissionSummaryTests {
     facts.tasks.append(.init(id: "b", holder: .member("dev-2")))
     #expect(facts.wait(of: .lead) == nil)
     #expect(facts.wait(of: dev) == .decision(holder: dev, giver: .lead, .acceptable))
+    // The lead does not get a result before its gate ends.
+    facts.tasks[1].gate = "review"
+    #expect(facts.wait(of: .lead) == .child(.lead, mission: .member("dev-2")))
+    facts.tasks[2].state = .accepted
+    #expect(facts.wait(of: .lead) == .gatePending("review") && facts.wait(of: dev) == .gatePending("review"))
     facts.questions = [.init(asker: .lead, receiver: .person)]
     #expect(facts.wait(of: .lead) == .answer(asker: .lead, receiver: .person))
     facts.questions = []

@@ -139,6 +139,8 @@ nonisolated struct MissionFacts: Equatable, Sendable {
     /// The question about one more return of this result ended with no decision.
     var wasAsked = false
     var isPausedChild = false
+    /// The workflow that checks this result now. Its giver gets the result at the end of the workflow.
+    var gate: String?
 
     fileprivate var isOfChildMission: Bool { if case .mission = holder { true } else { false } }
     fileprivate var result: Result? { if case .submitted(let result) = state { result } else { nil } }
@@ -226,16 +228,15 @@ nonisolated extension MissionFacts {
       return question.returned.map { .returnLimit($0, receiver: question.receiver) }
         ?? .answer(asker: party, receiver: question.receiver)
     }
-    // A pause also holds the result of a child Mission, so its giver has nothing to decide.
-    let (paused, given) = (
-      tasks.first { $0.isPausedChild && $0.giver == party },
-      tasks.filter { !$0.isBrief && !$0.isPausedChild && $0.giver == party }
-    )
+    // A pause holds the result of a child Mission, and a gate the one of a member. Its giver has nothing to decide.
+    let mine = tasks.filter { !$0.isBrief && $0.giver == party }
+    let held = mine.first(where: \.isPausedChild) ?? mine.first { $0.gate != nil }
+    let given = mine.filter { !$0.isPausedChild && $0.gate == nil }
     guard !given.contains(where: { $0.result == .acceptable || $0.result == .failed }) else { return nil }
     if let task = given.first(where: { $0.state == .open && !isGone($0.holder) }) {
       return .child(party, mission: task.holder)
     }
-    if let paused { return missing(paused) }
+    if let held { return missing(held) }
     if members.first(where: { $0.party == party })?.activity.hasBackgroundWork == true { return .background([party]) }
     guard let task = tasks.first(where: { $0.holder == party && $0.result != nil }) else { return nil }
     return task.result.map { task.isBrief ? resultDecision(of: parent, $0) : missing(task) }
@@ -289,6 +290,7 @@ nonisolated extension MissionFacts {
   /// Why this task is not accepted.
   private func missing(_ task: Task) -> Reason {
     if task.isPausedChild { return .pausedChild(task.giver, mission: task.holder) }
+    if let gate = task.gate { return .gatePending(gate) }
     if let result = task.result {
       return .decision(holder: task.holder, giver: task.giver, result, wasAsked: task.wasAsked)
     }

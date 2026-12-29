@@ -53,7 +53,7 @@ extension CoordinationStore {
       members: members.map {
         .init(agentID: $0.agentID, party: Self.party($0), state: $0.state, activity: activity($0))
       },
-      tasks: try missionTaskFacts(of: mission.id, party: party),
+      tasks: try missionTaskFacts(of: mission.id, gates: gates, party: party),
       questions: try openQuestions(of: mission.id).map { row in
         .init(
           asker: try party(row[0]), receiver: try party(row[1]),
@@ -115,7 +115,7 @@ extension CoordinationStore {
 
   /// The last brief, the tasks that serve it, and the briefs that members gave to child Missions.
   private func missionTaskFacts(
-    of missionID: String, party: (String?) throws -> MissionSummary.Party
+    of missionID: String, gates: [GateAttempt], party: (String?) throws -> MissionSummary.Party
   ) throws -> [MissionFacts.Task] {
     let tasks = try missionTasks(of: missionID)
     let brief = tasks.last { $0.binding?.task?.isBrief == true }
@@ -146,7 +146,8 @@ extension CoordinationStore {
       return .init(
         id: item.record.id, isBrief: isBrief, holder: try child.map { .mission($0.name) } ?? party(binding.agentID),
         giver: try party(task.giverAgentID), state: state, wasAsked: try wasAskedAboutReturn(of: item.record.id, task),
-        isPausedChild: child.map { $0.state != .closed && pauses.holds($0.id) } ?? false)
+        isPausedChild: child.map { $0.state != .closed && pauses.holds($0.id) } ?? false,
+        gate: gates.first { $0.task == item.record.id }?.workflow)
     }
   }
 

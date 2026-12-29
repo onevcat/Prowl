@@ -248,6 +248,8 @@ extension GateAttemptTests {
     try team.store.saveWorkflowRun(row, gate: gate)
     let record = try #require(try team.store.mission(id: mission))
     #expect(try team.store.missionSummary(of: record, needsYou: [])?.reason == .gatePending(gate.workflow))
+    let facts = try team.store.missionFacts(of: record, needsYou: [])
+    #expect([.lead, .member("dev-1")].allSatisfy { facts.wait(of: $0) == .gatePending(gate.workflow) })
     try team.store.database.run("UPDATE workflow_runs SET state = 'needs_attention' WHERE id = ?", [id.uuidString])
     #expect(try team.store.missionSummary(of: record, needsYou: [])?.reason == .gateAttention(gate.workflow))
     #expect(try team.store.readyGates().isEmpty)

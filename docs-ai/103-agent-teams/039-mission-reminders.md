@@ -67,6 +67,7 @@ the rows of the sidebar, Active Agents, and the Agent Island.
 
 - `MissionFacts.wait(of:)` gives the reason of a member: the answer to its question, the result of a task that it gave,
   its background job, or the decision about its result. It is nil when the next step is its own.
+- A result in a gate (040) is no work for its giver yet. The holder and the giver both wait for the gate.
 - `MissionFacts.isParentWaiting` is for the coordinator. Its reason names the Mission.
 - **The label and the reminder are separate.** When the person asked a coordinator something and it still waits for its
   Mission, the label is Waiting, and the reminder comes as today, with the mark of an unread end.
