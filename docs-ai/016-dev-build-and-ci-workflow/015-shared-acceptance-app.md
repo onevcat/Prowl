@@ -40,4 +40,21 @@ tests, and all four ran a quarter of the acceptance pack. Medians of 17 runs tha
 
 ## Measurements
 
-The hosted trial of this change is in progress.
+Hosted runs on 2026-12-29. The first two rows are the old layout, and the last two are this one.
+"Wall" is from the start of the run to its last check, so it has the queue behind other runs.
+
+| Run | Mac minutes | Wall |
+| --- | ---: | ---: |
+| Pull request, four shards (52470372943) | 50.8 | 25.5 min |
+| `main`, four shards, warm caches (52474146860) | 44.2 | 17.9 min |
+| Draft (52465187117) | 19.8 | 14.8 min |
+| Ready pull request (52473980799) | 39.6 | 21.8 min |
+
+- The draft run is red because of one benchmark, which measured 2.8x on a busy Mac and needed 3x. It
+  needs 2x now. All tests ran.
+- The archive is 48 MB. Slice 0 needs 8 seconds to pack it and 3 to upload it. A download takes 6
+  seconds or less.
+- The `scenarios` jobs waited 167 to 467 seconds for a Mac, because runs of other branches were in
+  the queue between them and the slices. A run alone would need about 14 minutes. This second wait
+  is the price of the shared app.
+- No run started without caches, so a cold run has no number.
