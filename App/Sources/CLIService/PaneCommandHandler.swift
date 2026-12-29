@@ -10,16 +10,23 @@ final class PaneCommandHandler: CommandHandler {
 
   private let resolveProvider: ResolveProvider
   private let closePane: ClosePaneProvider
+  private let closeRules: CLICloseRules
 
   init(
     resolveProvider: @escaping ResolveProvider,
-    closePane: @escaping ClosePaneProvider
+    closePane: @escaping ClosePaneProvider,
+    closeRules: CLICloseRules = CLICloseRules()
   ) {
     self.resolveProvider = resolveProvider
     self.closePane = closePane
+    self.closeRules = closeRules
   }
 
   func handle(envelope: CommandEnvelope) async -> CommandResponse {
+    await handle(envelope: envelope, context: CLICommandContext())
+  }
+
+  func handle(envelope: CommandEnvelope, context: CLICommandContext) async -> CommandResponse {
     guard case .pane(let input) = envelope.command else {
       return errorResponse(code: CLIErrorCode.paneFailed, message: "Invalid command.")
     }
@@ -41,10 +48,15 @@ final class PaneCommandHandler: CommandHandler {
 
     switch input.action {
     case .close:
-      guard await closePane(target, input.force) else {
-        return errorResponse(code: CLIErrorCode.paneFailed, message: "Failed to close pane.")
+      do {
+        _ = try await closeRules.close(
+          .init(resource: .pane, target: target), force: input.force, context: context,
+          failureCode: CLIErrorCode.paneFailed, using: closePane)
+        return success(action: .close, target: target)
+      } catch {
+        return CommandResponse(
+          ok: false, command: "pane", schemaVersion: "prowl.cli.pane.v1", error: error.error)
       }
-      return success(action: .close, target: target)
     }
   }
 

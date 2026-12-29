@@ -139,8 +139,8 @@ public struct WorktreeArchiveCommandPayload: Codable, Sendable, Equatable {
   }
 }
 
-/// One pane of a `WORKTREE_PROTECTED` error: a pane that an archive would close, and that
-/// Prowl does not close without a confirmation.
+/// One pane of a `WORKTREE_PROTECTED` or `CLOSE_PROTECTED` error: a pane that the command
+/// would close, and that Prowl does not close without a confirmation.
 public struct WorktreeProtectedPane: Codable, Sendable, Equatable {
   public enum Reason: String, Codable, Sendable {
     /// Text was typed in the pane in the last seconds, or an input method composes text.
@@ -169,7 +169,7 @@ public struct WorktreeProtectedPane: Codable, Sendable, Equatable {
   }
 }
 
-/// The `details` of a `WORKTREE_PROTECTED` error: the protected panes of the worktree.
+/// The `details` of a `WORKTREE_PROTECTED` or `CLOSE_PROTECTED` error: the protected panes.
 public struct WorktreeProtectedDetails: Codable, Sendable, Equatable {
   public let panes: [WorktreeProtectedPane]
 

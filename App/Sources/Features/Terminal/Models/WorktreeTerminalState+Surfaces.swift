@@ -263,23 +263,28 @@ extension WorktreeTerminalState {
     }
   }
 
-  /// The check of an archive from the CLI, over each tab and each split. It asks the close
-  /// policy for one pane at a time, so it protects what the close confirmation protects,
-  /// except an agent result that nobody saw: that pane is a warning, not a refusal.
-  func archiveCloseCheck() -> TerminalArchiveCloseCheck {
-    var check = TerminalArchiveCloseCheck()
-    for tab in tabManager.tabs {
-      for surface in trees[tab.id]?.leaves() ?? [] {
+  /// The check of an archive from the CLI, over each tab and each split.
+  func archiveCloseCheck() -> TerminalUnattendedCloseCheck {
+    unattendedCloseCheck(of: tabManager.tabs.map(\.id))
+  }
+
+  /// The check of a close with no person to ask, over each split of the tabs, or for one pane.
+  /// It asks the close policy for one pane at a time, so it protects what the close confirmation
+  /// protects, except an agent result that nobody saw: that pane is a warning, not a refusal.
+  func unattendedCloseCheck(of tabs: [TerminalTabID], pane: UUID? = nil) -> TerminalUnattendedCloseCheck {
+    var check = TerminalUnattendedCloseCheck()
+    for tabID in tabs {
+      for surface in trees[tabID]?.leaves() ?? [] where pane == nil || surface.id == pane {
         let candidates = closeProtectionCandidates(surfaceIDs: [surface.id])
         let decision = TerminalCloseConfirmationPolicy.decision(for: candidates, protectsUnseenResult: false)
         if decision.requiresConfirmation {
           check.protectedPanes.append(
-            TerminalCloseProtectedPane(surfaceID: surface.id, tabID: tab.id, reasons: decision.reasons))
+            TerminalCloseProtectedPane(surfaceID: surface.id, tabID: tabID, reasons: decision.reasons))
         }
         // A pane can also be protected for recent input. `--force` closes it, so its result
         // still gets the warning.
         if candidates.contains(where: { $0.hasAgent && $0.agentDisplayState == .done }) {
-          check.unseenResultPanes.append(.init(surfaceID: surface.id, tabID: tab.id))
+          check.unseenResultPanes.append(.init(surfaceID: surface.id, tabID: tabID))
         }
       }
     }

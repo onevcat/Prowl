@@ -902,7 +902,8 @@ enum OutputRenderer {
     if command == "sync", let details = try? error.details?.decode(as: SyncFindingsDetails.self) {
       return (lines + details.findings.map { "  \(syncFindingText($0))" }).joined(separator: "\n")
     }
-    if command == "worktree.create" || command == "worktree.archive" || command == "worktree.list" {
+    if command == "worktree.create" || command == "worktree.archive" || command == "worktree.list"
+      || error.code == CLIErrorCode.closeProtected {
       return (lines + worktreeErrorDetailLines(error)).joined(separator: "\n")
     }
     if command == "agents.resume", let details = try? error.details?.decode(as: AgentsResumeErrorDetails.self) {
@@ -1356,7 +1357,8 @@ enum OutputRenderer {
   private static func renderLifecycleWarnings(_ payload: LifecycleCommandPayload) {
     guard let warnings = payload.warnings else { return }
     for warning in warnings {
-      let line = "warning: [\(warning.code.rawValue)] \(warning.runtime): \(warning.message)\n"
+      let source = warning.runtime.map { "\($0): " } ?? ""
+      let line = "warning: [\(warning.code.rawValue)] \(source)\(warning.message)\n"
       FileHandle.standardError.write(Data(line.utf8))
     }
   }
