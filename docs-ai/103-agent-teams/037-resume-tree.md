@@ -59,9 +59,10 @@ knew the session.
   its digest would tell it to resume members that the tree starts a moment later. When such a member then does not
   start, the giver gets the `member_gone` item.
 - **The digest names such a task and says not to give the work again**, when the giver gets a line for another reason.
-  `mission status` says the same next to the task, and has `resuming` in the JSON. Both end when
-  the member fails to start: the task is only `interrupted` then, and the giver gets the `member_gone` item. A run with real agents showed why: the lead woke up two seconds
-  before its member, saw the task as interrupted, and gave the same work a second time.
+  `mission status` says the same next to the task, and has `resuming` in the JSON. Both end when the member fails to
+  start: the task is only `interrupted` then, and the giver gets the `member_gone` item. A run with real agents showed
+  why: the lead woke up two seconds before its member, saw the task as interrupted, and gave the same work a second
+  time.
 - For the brief of a child Mission, the digest names `prowl mission resume`, because that brings back the whole team.
 
 ## A parent that is gone
