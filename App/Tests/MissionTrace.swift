@@ -611,7 +611,8 @@ private final class MissionTracePlayer {
       let expected: MissionSummaryState? =
         switch state {
         case .closed: nil
-        case _ where needsYou.contains { $0.missionID == mission }: .needsYou
+        // An automatic pause is a problem of the Mission.
+        case _ where needsYou.contains { $0.missionID == mission && $0.kind != .paused }: .needsYou
         case .completed: .completed
         default: .problem
         }

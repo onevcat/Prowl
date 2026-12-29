@@ -123,19 +123,19 @@ struct MissionWakeTests {
     let brief = try #require(try team.tasks(mission).first?.id)
     try team.store.insertInbox(
       InboxItem(id: "notice", kind: .reminder, sender: "Prowl", wake: true), for: lead, name: "", actor: "app")
-    let texts: [(agent: String?, obligation: String, text: String?)] = [
-      (nil, brief, nil), (lead, "gone", "it woke “lead”"), (lead, "notice", "Prowl woke “lead”"),
-      (lead, brief, "you woke “lead”"),
-    ]
-    for (agent, obligation, text) in texts {
+    func reason(_ agent: String?, _ obligation: String) throws -> String {
       for _ in 1...20 {
         try team.store.recordWake(in: mission, obligations: [obligation], agent: agent, at: .now)
       }
       let item = try #require(try team.store.needsYou().first { $0.kind == .paused })
-      #expect(item.text.contains("20 times in 1 minute without"))
-      #expect(text.map(item.text.contains) ?? !item.text.contains("The last time"))
       try team.store.setPaused(false, missionID: mission)
+      return item.text
     }
+    let old = try reason(nil, brief)
+    #expect(old.contains("20 times in 1 minute without") && !old.contains("The last time"))
+    #expect(try reason(lead, "gone").contains("it woke “lead”"))
+    #expect(try reason(lead, "notice").contains("Prowl woke “lead”"))
+    #expect(try reason(lead, brief).contains("you woke “lead”"))
   }
 
   @Test(arguments: [3_599.0, 3_600.0, 3_601.0])

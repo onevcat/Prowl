@@ -172,7 +172,8 @@ extension CoordinationStore {
     return MissionNotice(kind: .noResult, missionName: mission.name, agentID: notice.item.senderAgentID)
   }
 
-  /// The items that wait for a decision. Without the text of the questions. A file that cannot be read must not stop a command about a different Mission.
+  /// The items that wait for a decision. Without the text of the questions. A file that cannot be read must not stop a
+  /// command about a different Mission.
   func needsYouWithoutText(in mission: String) throws -> [NeedsYouItem] {
     try (questionsForThePerson(in: mission) + resultsForThePerson(in: mission)).sorted { $0.time < $1.time }
   }

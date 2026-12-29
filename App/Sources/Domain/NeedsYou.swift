@@ -9,7 +9,7 @@ nonisolated struct NeedsYouItem: Equatable, Identifiable, Sendable {
     case result(DispatchCompletionOutcome)
     /// A Mission of the person has no lead and no result. `id` is the Mission, and `event` is the loss of the lead.
     case leadGone(event: Int, [MissionRecovery])
-    /// The workflow of a gate waits for the person. `isPrompt` is true when a prompt in the pane of a role is the reason.
+    /// The workflow of a gate waits for the person. `isPrompt`: a prompt in the pane of a role is the reason.
     case gate(String, isPrompt: Bool)
     /// Prowl paused the Mission, because its agents woke each other without progress.
     case paused
