@@ -55,6 +55,19 @@ struct MissionReminderTests {
       state.receiveNotification(title: "Agent", body: "It finished.", surfaceID: view.id)
     }
 
+    func report(
+      _ reporter: Reporter, _ subject: WorkflowRuntimeNotification.Subject = .prompt, at date: Date
+    ) {
+      let (title, body) = (reporter.rawValue, "Prompt")
+      switch reporter {
+      case .agent: state.receiveNotification(title: title, body: body, surfaceID: view.id, at: date)
+      case .run:
+        state.receiveNotification(
+          .init(title: title, body: body, targetSurfaceID: view.id, subject: subject), surfaceID: view.id, at: date)
+      case .mission: state.remindOfMissionPrompt(title: title, body: body, surfaceID: view.id, at: date)
+      }
+    }
+
     func type(_ text: String) { view.recordLocalDraft { $0.typed(text) } }
 
     func pressReturn(origin: TerminalInputOrigin = .interactive) {
@@ -243,32 +256,86 @@ struct MissionReminderTests {
     #expect(pane.received.suffix(2) == ["Agent", "Mission"])
   }
 
-  /// The run of a workflow and its Mission both report the prompt of a role, also in a quiet turn.
+  nonisolated enum Reporter: String, CaseIterable, Sendable {
+    case agent = "Agent"
+    case run = "Run"
+    case mission = "Mission"
+
+    static let orders: [[Self]] = allCases.flatMap { first in
+      allCases.filter { $0 != first }.map { second in
+        [first, second] + allCases.filter { $0 != first && $0 != second }
+      }
+    }
+  }
+
+  /// In the turn of the person three parties report the prompt of a role. A run can do this before Prowl sees it.
+  @Test(arguments: Reporter.orders, [true, false])
+  func thePromptOfARoleGivesOneReminder(order: [Reporter], isSeenFirst: Bool) throws {
+    for isPerson in [true, false] {
+      let pane = Pane()
+      let now = Date.now
+      if isPerson { pane.type("Go on") }
+      pane.pressReturn(origin: isPerson ? .interactive : .automated)
+      try pane.show(.working)
+      if isSeenFirst { try pane.show(.blocked) }
+      for (index, reporter) in order.enumerated() {
+        if reporter == .mission { try pane.show(.blocked) }
+        pane.report(reporter, at: now + Double(index))
+      }
+      // The agent reports nothing in a quiet turn.
+      let first = order.first { isPerson || $0 != .agent }
+      #expect(pane.received == [first?.rawValue] && pane.unread == 1)
+      // A phone gives the answer.
+      try pane.show(.working)
+      #expect(pane.unread == 0)
+    }
+  }
+
+  /// A phone can answer before the Mission sees the prompt. An older notification stays unread.
   @Test(arguments: [true, false])
-  func thePromptOfARoleGivesOneReminder(isRunFirst: Bool) throws {
+  func theAnswerReadsOnlyTheReminderOfARun(isSeenFirst: Bool) throws {
+    let pane = Pane(program: "/bin/cat")
+    defer { pane.view.closeSurface() }
+    pane.state.appendNotification(title: "Old", body: "", surfaceId: pane.view.id)
+    try pane.show(.working)
+    if isSeenFirst { try pane.show(.blocked) }
+    pane.report(.run, at: .now)
+    try pane.show(.blocked)
+    #expect(pane.state.sendPromptKey("enter", in: pane.view.id) && pane.unread == 2)
+    try pane.show(.working)
+    #expect(pane.state.notifications.filter { !$0.isRead }.map(\.title) == ["Old"])
+  }
+
+  /// A run can report a prompt that Prowl never sees, so no end of it comes.
+  @Test func anUnseenPromptDoesNotHideALaterReminder() throws {
     let pane = Pane()
     let now = Date.now
-    func report(_ subject: WorkflowRuntimeNotification.Subject, at date: Date) {
-      pane.state.receiveNotification(
-        .init(title: "Run", body: "Prompt", targetSurfaceID: pane.view.id, subject: subject), surfaceID: pane.view.id,
-        at: date)
-    }
-    pane.pressReturn(origin: .automated)
+    pane.type("Go on")
+    pane.pressReturn()
+    try pane.show(.working)
+    pane.report(.run, at: now)
+    pane.report(.agent, at: now + 1)
+    #expect(pane.received == ["Run"])
+    pane.report(.agent, at: now + 6)
+    try pane.show(.blocked)
+    pane.report(.mission, at: now + 60)
+    #expect(pane.received == ["Run", "Agent", "Mission"])
+  }
+
+  @Test func onlyThePromptOfARoleInAMissionIsOneReminder() throws {
+    let pane = Pane()
+    let now = Date.now
     try pane.show(.working)
     try pane.show(.blocked)
-    if isRunFirst { report(.prompt, at: now) }
-    pane.state.remindOfMissionPrompt(title: "Mission", body: "Prompt", surfaceID: pane.view.id, at: now + 1)
-    if !isRunFirst { report(.prompt, at: now + 2) }
-    #expect(pane.received == [isRunFirst ? "Run" : "Mission"] && pane.unread == 1)
-    // This is not about the prompt.
-    report(.message, at: now + 3)
-    #expect(pane.received.count == 2)
+    pane.report(.mission, at: now)
+    // A message of the run is not about the prompt.
+    pane.report(.run, .message, at: now + 1)
+    #expect(pane.received == ["Mission", "Run"])
     try pane.show(.working)
     #expect(pane.unread == 1)
-    // Outside of a Mission each one comes.
     pane.role = nil
-    report(.prompt, at: now + 4)
-    report(.prompt, at: now + 5)
+    pane.report(.run, at: now + 2)
+    pane.report(.run, at: now + 3)
     #expect(pane.received.count == 4)
   }
 

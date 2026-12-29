@@ -42,8 +42,9 @@ person takes part in it.
 - **One prompt makes one notification.** When the agent reports its prompt itself, the first of the two is the only one,
   within 5 seconds. After the answer, also from a phone, this notification is read. An older one of the pane stays
   unread after an answer from a phone. A key press on the Mac reads all of the pane, as before.
-- **The run of a workflow reports the prompt of its role too.** Then this counts as a report of the agent: the first of
-  the two is the only one.
+- **The run of a workflow reports the prompt of its role too.** The first of the agent, the run
+  and the Mission is the only one. When Prowl did not see the prompt yet, the report of the run holds back the others
+  only for 5 seconds, because no end of the prompt is sure to come.
 - **A run that a member started ends with no notification**, also when it skipped a step or reached its limit. The member
   gets the result. But a run that stopped for a different reason still makes its notification, for example when the
   agent of a role is gone. Only the person can continue it, and nothing in the Mission reports it. The `notify` step of a

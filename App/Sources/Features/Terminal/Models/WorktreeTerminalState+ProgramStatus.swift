@@ -200,6 +200,7 @@ extension WorktreeTerminalState {
     if !previous.isBusy, next.isBusy, turnAuthors[surfaceID]?.isUnknownInNextTurn == true {
       turnAuthors.removeValue(forKey: surfaceID)
     }
+    if previous.state != .blocked, next.state == .blocked { beginMissionPrompt(surfaceID: surfaceID) }
     if previous.state == .blocked, next.state != .blocked { endMissionPrompt(surfaceID: surfaceID) }
     applyDetectedAgentIconIfNeeded(next, previous: previous, surfaceID: surfaceID, tabId: tabId)
     updateTabAgentBusyState(for: tabId)

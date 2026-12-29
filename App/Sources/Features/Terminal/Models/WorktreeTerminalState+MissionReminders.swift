@@ -2,18 +2,27 @@ import Foundation
 
 /// What the person already got about the prompt that a pane of a Mission shows.
 struct MissionPromptReminder {
-  /// The last notification that the agent or its workflow run sent.
-  var ownNotice: (id: WorktreeTerminalNotification.ID, date: Date)?
-  /// The one reminder of the open prompt, from one of these or from the Mission.
+  struct Notice {
+    let id: WorktreeTerminalNotification.ID
+    let date: Date
+    /// The agent does not say if its notification is about a prompt. A workflow run does.
+    var isPrompt = false
+  }
+
+  /// The last notification of the agent, or of its workflow run before Prowl saw the prompt.
+  var ownNotice: Notice?
+  /// The one reminder of the open prompt, from the agent, its workflow run, or the Mission.
   var sent: WorktreeTerminalNotification.ID?
+
+  /// An agent can report its prompt itself, some time before or after Prowl sees the prompt.
+  func recentNotice(at date: Date) -> Notice? {
+    ownNotice.flatMap { date.timeIntervalSince($0.date) < 5 ? $0 : nil }
+  }
 }
 
 /// The reminders of the panes of a Mission (docs-ai 103.039). The Mission reports what it needs, so the turns that
 /// Prowl started there end with no sign.
 extension WorktreeTerminalState {
-  /// An agent can report its prompt itself, some time before or after Prowl sees the prompt.
-  static let promptNoticeWindow: TimeInterval = 5
-
   /// Prowl starts the members, so a turn there is quiet until the person takes part. The person can start a coordinator
   /// with no Return that Prowl sees, so a turn there is quiet only when a delivery started it.
   func isQuietTurn(_ surfaceID: UUID) -> Bool {
@@ -49,14 +58,17 @@ extension WorktreeTerminalState {
       appendNotification(title: title, body: body, surfaceId: surfaceID)
       return
     }
-    guard !isQuietTurn(surfaceID) else { return }
-    appendOwnNotice(title: title, body: body, surfaceID: surfaceID, at: date)
+    let known = missionPrompts[surfaceID]
+    guard !isQuietTurn(surfaceID), known?.sent == nil, known?.recentNotice(at: date)?.isPrompt != true,
+      let id = appendNotification(title: title, body: body, surfaceId: surfaceID)
+    else { return }
+    missionPrompts[surfaceID, default: .init()].ownNotice = .init(id: id, date: date)
   }
 
-  /// A run and its Mission both report the prompt of a role.
+  /// A notification of a workflow run about the pane of a role.
   func receiveNotification(_ notification: WorkflowRuntimeNotification, surfaceID: UUID, at date: Date = .now) {
     if notification.subject == .prompt, missionPaneRole(surfaceID) != nil {
-      appendOwnNotice(
+      remindOfPrompt(
         title: notification.title, body: notification.body, surfaceID: surfaceID, at: date,
         workflowRunID: notification.workflowRunID)
     } else {
@@ -67,26 +79,26 @@ extension WorktreeTerminalState {
     }
   }
 
-  private func appendOwnNotice(
-    title: String, body: String, surfaceID: UUID, at date: Date, workflowRunID: UUID? = nil
-  ) {
-    guard missionPrompts[surfaceID]?.sent == nil,
-      let id = appendNotification(title: title, body: body, surfaceId: surfaceID, workflowRunID: workflowRunID)
-    else { return }
-    missionPrompts[surfaceID, default: .init()].ownNotice = (id, date)
+  func remindOfMissionPrompt(title: String, body: String, surfaceID: UUID, at date: Date = .now) {
+    guard surfaceAgentStates[surfaceID]?.state == .blocked else { return }
+    remindOfPrompt(title: title, body: body, surfaceID: surfaceID, at: date)
   }
 
-  /// The person gets one reminder for one prompt: the one of the agent when it came first, else this one.
-  func remindOfMissionPrompt(title: String, body: String, surfaceID: UUID, at date: Date = .now) {
-    guard surfaceAgentStates[surfaceID]?.state == .blocked, missionPrompts[surfaceID]?.sent == nil else { return }
-    if let own = missionPrompts[surfaceID]?.ownNotice, date.timeIntervalSince(own.date) < Self.promptNoticeWindow {
-      missionPrompts[surfaceID] = .init(sent: own.id)
-      return
-    }
-    // Known before the notification changes the number of the Dock.
-    let id = UUID()
-    missionPrompts[surfaceID] = .init(sent: id)
-    appendNotification(title: title, body: body, surfaceId: surfaceID, id: id)
+  /// The person gets one reminder for one prompt: the first one of the agent, its workflow run, and the Mission.
+  private func remindOfPrompt(
+    title: String, body: String, surfaceID: UUID, at date: Date, workflowRunID: UUID? = nil
+  ) {
+    let known = missionPrompts[surfaceID]
+    guard known?.sent == nil else { return }
+    let own = known?.recentNotice(at: date)
+    let id = own?.id ?? UUID()
+    // Known before the notification changes the number of the Dock. A run can report the prompt before Prowl sees it,
+    // and then no end of the prompt is sure to come.
+    missionPrompts[surfaceID] =
+      surfaceAgentStates[surfaceID]?.state == .blocked
+      ? .init(sent: id) : .init(ownNotice: .init(id: id, date: own?.date ?? date, isPrompt: true))
+    guard own == nil else { return }
+    appendNotification(title: title, body: body, surfaceId: surfaceID, workflowRunID: workflowRunID, id: id)
   }
 
   /// Presses a key for an answer from a phone. The end of the prompt reads its reminder, and a move of the selection
@@ -96,6 +108,12 @@ extension WorktreeTerminalState {
     view.isPromptKey = missionPrompts[surfaceID]?.sent != nil
     defer { view.isPromptKey = false }
     return sendKeyToken(token, in: surfaceID)
+  }
+
+  /// Prowl sees a prompt that its workflow run reported before.
+  func beginMissionPrompt(surfaceID: UUID) {
+    guard let notice = missionPrompts[surfaceID]?.recentNotice(at: .now), notice.isPrompt else { return }
+    missionPrompts[surfaceID] = .init(sent: notice.id)
   }
 
   /// The prompt has its answer, for example from a phone. Then its reminder is old.
