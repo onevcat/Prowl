@@ -32,7 +32,7 @@ extension CoordinationStore {
     guard request.seats.contains(where: { $0.name == MissionSeat.lead }) else {
       throw MissionRefusal.unknownSeat(MissionSeat.lead)
     }
-    let worktree = try currentWorktree(request.worktree)
+    let worktree = try Self.currentWorktree(request.worktree)
     let users = try missions(using: worktree.id)
     guard users.isEmpty else { throw MissionRefusal.worktreeInUse(users.map(\.id)) }
     if let refusal = worktreeRefusal(worktree) { throw refusal }
@@ -526,13 +526,13 @@ extension CoordinationStore {
   /// The refusals of a new pane for a Mission that has its worktree already. An unknown creation date does not stop
   /// an explicit command.
   func checkWorktree(_ worktree: Worktree, of mission: MissionRecord) throws {
-    let current = try currentWorktree(worktree)
+    let current = try Self.currentWorktree(worktree)
     guard mission.worktree.isSame(as: current) != false else { throw MissionRefusal.worktreeChanged }
     if let refusal = worktreeRefusal(current) { throw refusal }
   }
 
   /// Reads the folder now. `Worktree.createdAt` can be the change date, so it does not identify a worktree.
-  private func currentWorktree(_ worktree: Worktree) throws -> MissionWorktree {
+  static func currentWorktree(_ worktree: Worktree) throws -> MissionWorktree {
     let path = worktree.location.path
     var created: Date?
     if let url = worktree.location.localURL {

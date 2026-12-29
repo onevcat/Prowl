@@ -47,6 +47,7 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     XCTAssertTrue(help.stdout.contains("close"))
     XCTAssertTrue(help.stdout.contains("skills"))
     XCTAssertTrue(help.stdout.contains("canvas"))
+    XCTAssertFalse(help.stdout.contains("mission "), "Missions must stay out of root help until K4")
     XCTAssertTrue(help.stdout.contains("handoff"), "Retired handoff must remain discoverable for one release")
     XCTAssertTrue(
       help.stdout.contains("prowl skills install"),
@@ -1411,6 +1412,14 @@ final class ProwlCLIIntegrationTests: XCTestCase {
   }
 
   // MARK: - mission
+
+  func testMissionForceCloseIsNotACommand() throws {
+    let result = try runProwl(
+      args: ["mission", "close", "m1", "--force"],
+      environment: [ProwlSocket.environmentKey: temporarySocketPath(suffix: "mission-close")])
+    XCTAssertEqual(result.exitCode, 64)
+    XCTAssertTrue(result.stderr.contains("--force"), result.stderr)
+  }
 
   func testMissionStatusRoundTripsOverSocket() throws {
     let mission = MissionStatus(

@@ -5,7 +5,7 @@ import ProwlCLIShared
 /// Process-scoped switches.
 nonisolated struct FeatureFlags: Equatable, Sendable {
   let workflowUI: Bool
-  /// Off by default. A Release build ignores the variable until Missions protect their worktrees (docs-ai 103 B13a).
+  /// Off by default. A Release build ignores the variable until the experiment ships (docs-ai 103 K4).
   let missions: Bool
 
   init(environment: [String: String]) {

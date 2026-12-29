@@ -4442,8 +4442,11 @@ struct RepositoriesFeatureTests {
     }
 
     await store.send(.worktreeLifecycle(.requestArchiveWorktree(featureWorktree.id, repository.id)))
-    await store.receive(\.worktreeLifecycle.archiveWorktreeConfirmed)
+    await store.receive(\.worktreeLifecycle.archiveWorktreeConfirmed) {
+      $0.archivingWorktreeIDs = [featureWorktree.id]
+    }
     await store.receive(\.worktreeLifecycle.archiveWorktreeApply) {
+      $0.archivingWorktreeIDs = []
       $0.archivedWorktrees = [ArchivedWorktree(id: featureWorktree.id, archivedAt: fixedDate)]
       $0.pinnedWorktreeIDs = []
       $0.worktreeOrderByRepository = [:]
@@ -4511,10 +4514,10 @@ struct RepositoriesFeatureTests {
       )
     }
     await store.receive(\.worktreeLifecycle.archiveScriptSucceeded) {
-      $0.archivingWorktreeIDs = []
       $0.archiveScriptProgressByWorktreeID = [:]
     }
     await store.receive(\.worktreeLifecycle.archiveWorktreeApply) {
+      $0.archivingWorktreeIDs = []
       $0.archivedWorktrees = [ArchivedWorktree(id: featureWorktree.id, archivedAt: fixedDate)]
     }
     await store.receive(\.delegate.repositoriesChanged)
@@ -4654,6 +4657,7 @@ struct RepositoriesFeatureTests {
       .worktreeLifecycle(
         .archiveScriptSucceeded(worktreeID: featureWorktree.id, repositoryID: repository.id))
     )
+    await store.receive(\.worktreeLifecycle.archiveWorktreeApply)
     #expect(store.state.archivingWorktreeIDs.isEmpty)
     #expect(store.state.archiveScriptProgressByWorktreeID.isEmpty)
   }
@@ -5730,8 +5734,11 @@ struct RepositoriesFeatureTests {
         pullRequest: mergedPullRequest
       )
     }
-    await store.receive(\.worktreeLifecycle.archiveWorktreeConfirmed)
+    await store.receive(\.worktreeLifecycle.archiveWorktreeConfirmed) {
+      $0.archivingWorktreeIDs = [featureWorktree.id]
+    }
     await store.receive(\.worktreeLifecycle.archiveWorktreeApply) {
+      $0.archivingWorktreeIDs = []
       $0.archivedWorktrees = [ArchivedWorktree(id: featureWorktree.id, archivedAt: fixedDate)]
     }
     await store.receive(\.delegate.repositoriesChanged)

@@ -50,6 +50,19 @@ struct BackgroundWorktreeArchiveTests {
         requestID: requestID, (worktree ?? topic).id, repositoryID ?? repository.id))
   }
 
+  @Test func aMissionCannotStartBetweenArchiveAndApply() {
+    let feature = RepositoriesFeature()
+    for hasScript in [false, true] {
+      var state = makeLoadedState(script: hasScript ? "make clean" : "")
+      _ = feature.reduceWorktreeLifecycle(state: &state, action: .archiveWorktreeConfirmed(topic.id, repository.id))
+      if hasScript {
+        _ = feature.reduceWorktreeLifecycle(
+          state: &state, action: .archiveScriptSucceeded(worktreeID: topic.id, repositoryID: repository.id))
+      }
+      #expect(state.archivingWorktreeIDs.contains(topic.id))
+    }
+  }
+
   // MARK: - The archive
 
   @Test func aBackgroundArchiveRunsTheScriptAndKeepsWhatThePersonSees() async {
