@@ -51,7 +51,10 @@ extension CoordinationStore {
       }
       return
     }
-    guard try attentionID(gate) == nil else { return try database.transaction { try commit() } }
+    let replacing = try attentionID(gate) != nil
+    if replacing, let previous = try workflowRun(id: run.id), Self.sameAttention(previous, run) {
+      return try database.transaction { try commit() }
+    }
     let item = InboxItem(
       id: UUID().uuidString, kind: .message, sender: "Prowl", senderAgentID: gate.member, wake: false,
       task: .init(id: gate.task, assignment: gate.assignment, submission: gate.submission))
@@ -59,12 +62,24 @@ extension CoordinationStore {
       "Gate \(gate.workflow) on task \(gate.task), attempt \(gate.attempt) needs attention. "
       + Self.gateAttention(run) + " Check the current state with prowl task read \(gate.task)."
     try writeBody(body) { name in
+      if replacing { try clearGateAttention(gate) }
       try commit()
       try database.run(
         "UPDATE gate_attempts SET notice = ? WHERE task = ? AND submission = ? AND attempt = ?", [item.id] + gate.key)
       try insertInbox(item, for: gate.giver, name: name, actor: Self.actor)
     }
     offerQuestion(.init(recipient: gate.giver, item: item, body: body))
+  }
+
+  // A permission prompt can be reported by both the hook and the detector. A failed
+  // turn can follow it without an intervening working observation.
+  private static func sameAttention(_ previous: WorkflowHistoryIndex, _ current: WorkflowHistoryIndex) -> Bool {
+    guard let old = previous.status.attention, let new = current.status.attention else {
+      return previous.status == current.status
+    }
+    guard old.ordinal == new.ordinal, old.step == new.step else { return false }
+    let prompt = [WorkflowAttentionReason.needsInput.code, WorkflowAttentionReason.blocked.code]
+    return old.reason == new.reason || (prompt.contains(old.reason) && prompt.contains(new.reason))
   }
 
   private func attentionID(_ gate: GateAttempt) throws -> String? {

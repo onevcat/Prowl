@@ -582,7 +582,9 @@ before the worker report. A decision question goes to the lead. Only a `clean` v
 verified coverage allows acceptance without a reason. Otherwise retry, return the task with
 your feedback, or give `task accept` a nonempty `--reason` explaining your decision.
 If a role reports a failed turn before delivering, the gate asks for attention immediately.
-Correct the problem and choose Retry in the workflow panel.
+Correct the problem and choose Retry in the workflow panel. A failed launch step starts a
+fresh reviewer. A failed message step retries in the same pane. If the reviewer just needs
+input, answer in its pane. The lead’s unread prompt clears when the reviewer resumes.
 The gate keeps its role panes open while it needs attention and closes them when it ends.
 The member’s pane stays open.
 
