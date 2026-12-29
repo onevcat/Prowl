@@ -40,6 +40,7 @@ do not copy the body.
 | Delivery confirmed | Change queued to delivered and append `inbox.delivered` once. |
 | `prowl inbox` | List queued and delivered headers in insertion order without reading body files. |
 | `prowl inbox read <id>` | Load the body first. Mark a queued or delivered item read and append `inbox.read` once. A retry returns the same body. |
+| The Mission of the owner closes | Mark each unread item read, so nothing delivers it later, and append `inbox.closed`. The owner did not get the body. |
 
 An agent can read its inbox before Prowl saves the result of Enter. A later
 delivery confirmation leaves the read state intact. An unreadable body or a

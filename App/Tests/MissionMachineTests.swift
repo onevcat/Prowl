@@ -19,6 +19,7 @@ struct MissionMachineTests {
       (.newTask, [.replay, .replay, .replay, .state(.running), .refused]),
       (.close(openChildren: []), [.state(.closed), .state(.closed), .state(.closed), .state(.closed), .replay]),
       (.close(openChildren: ["c"]), [.refused, .refused, .refused, .refused, .replay]),
+      (.reopen, [.refused, .refused, .refused, .refused, .state(.interrupted)]),
     ]
     for (event, outcomes) in table {
       for (state, expected) in zip(MissionState.allCases, outcomes) {

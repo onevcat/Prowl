@@ -45,7 +45,9 @@ extension CoordinationStore {
       return activity
     }
     return MissionFacts(
-      state: mission.state, parent: try party(parentID), isSeen: mission.isSeen,
+      state: mission.state, parent: try party(parentID),
+      isParentGone: try parentID != Self.personID && agent(id: parentID)?.state != .live, isSeen: mission.isSeen,
+      isReopened: try mission.state == .interrupted && wasReopened(mission.id),
       members: members.map {
         .init(agentID: $0.agentID, party: Self.party($0), state: $0.state, activity: activity($0))
       },
@@ -64,6 +66,16 @@ extension CoordinationStore {
         }
       },
       unseenRoles: unseenRoles, openWork: try openWork(of: mission.id))
+  }
+
+  /// The last event that made the Mission `interrupted`.
+  private func wasReopened(_ missionID: String) throws -> Bool {
+    try database.run(
+      """
+      SELECT kind FROM events WHERE record_id = ? AND kind IN ('mission.interrupted', 'mission.reopened')
+      ORDER BY sequence DESC LIMIT 1
+      """, [missionID]
+    ) == [["mission.reopened"]]
   }
 
   private static func party(_ member: MissionMember) -> MissionSummary.Party {
