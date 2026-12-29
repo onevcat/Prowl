@@ -1,6 +1,14 @@
 import Foundation
 import ProwlCLIShared
 
+/// What a pane of a Mission is for.
+nonisolated enum MissionPaneKind: Equatable, Sendable {
+  case member
+  case workflowRole(String)
+  /// A pane that a member made and that is not a place of the Mission.
+  case shell
+}
+
 /// Closes a Mission in the store, then its workflow runs, then its panes (docs-ai 103.035).
 ///
 /// No step suspends, so nothing can start between the check and the close.
@@ -25,9 +33,9 @@ struct MissionCloser {
 
   struct ScopedPane {
     let pane: Pane
+    /// The member in the pane, or the one that made it or started its run.
     let member: String?
-    /// A pane that a member made and that is not a place of the Mission.
-    var isShell = false
+    var kind = MissionPaneKind.member
   }
 
   /// The panes and the workflow runs that end with a Mission.
@@ -55,19 +63,20 @@ struct MissionCloser {
     var scope = Scope()
     for id in own {
       guard let pane = all.first(where: { $0.id == id }) else { continue }
-      let member: String? =
-        switch try store.missionPane(at: id) {
-        case .member(let member): member.name
-        case .other(_, let detail): name(MissionWorkflowPane(detail: detail)?.startedBy)
-        case .coordinator, .none: nil
-        }
-      scope.panes.append(.init(pane: pane, member: member))
+      switch try store.missionPane(at: id) {
+      case .member(let member): scope.panes.append(.init(pane: pane, member: member.name))
+      case .other(_, let detail):
+        let place = MissionWorkflowPane(detail: detail)
+        scope.panes.append(
+          .init(pane: pane, member: name(place?.startedBy), kind: place.map { .workflowRole($0.role) } ?? .member))
+      case .coordinator, .none: scope.panes.append(.init(pane: pane, member: nil))
+      }
     }
     func isMember(_ maker: PaneMaker?) -> Bool {
       maker.map { name($0.agentID) != nil || own.contains($0.surfaceID) } == true
     }
     for pane in all where !own.contains(pane.id) && isMember(pane.maker) {
-      scope.panes.append(.init(pane: pane, member: name(pane.maker?.agentID), isShell: true))
+      scope.panes.append(.init(pane: pane, member: name(pane.maker?.agentID), kind: .shell))
     }
     let closing = Set(scope.panes.map(\.pane.id))
     scope.runs = runs().filter { session in

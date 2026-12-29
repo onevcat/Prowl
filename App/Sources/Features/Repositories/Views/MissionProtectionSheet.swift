@@ -31,14 +31,17 @@ struct MissionProtectionSheet: ViewModifier {
               }
             }
           }
-        }.padding(24).frame(width: 460)
+        }
+        .padding(24)
+        // The list gives its space to the text above it. A sheet that grows can push its buttons off the screen.
+        .frame(width: 460, height: protection.error == nil ? 400 : nil)
       }
     }
   }
 
   @ViewBuilder
   private func details(of protection: MissionProtection) -> some View {
-    Text("Worktrees in use by Missions").font(.headline)
+    Text(protection.isRequested ? "Close these Missions?" : "Worktrees in use by Missions").font(.headline)
     if protection.isUpdated {
       Label(
         "New work started while this window was open. Nothing was closed. Check the list again.",
@@ -55,70 +58,69 @@ struct MissionProtectionSheet: ViewModifier {
       VStack(alignment: .leading, spacing: 10) {
         ForEach(protection.missions, id: \.id) { mission in
           MissionProtectionRow(
-            mission: mission, paneCount: protection.panes[mission.id, default: []].count,
-            shells: protection.shells[mission.id, default: []],
+            mission: mission, panes: protection.panes[mission.id, default: []],
             openWork: protection.openWork[mission.id, default: []])
         }
       }.frame(maxWidth: .infinity, alignment: .leading)
-    }.frame(height: 180).textSelection(.enabled)
-    Text("The worktrees will stay. To archive or delete them, make a new request.")
-      .fixedSize(horizontal: false, vertical: true)
+    }.textSelection(.enabled)
+    Text(
+      protection.isRequested
+        ? "The worktrees will stay." : "The worktrees will stay. To archive or delete them, make a new request."
+    )
+    .fixedSize(horizontal: false, vertical: true)
   }
 }
 
 private struct MissionProtectionRow: View {
   let mission: MissionRecord
-  let paneCount: Int
-  let shells: [MissionProtection.Shell]
+  let panes: [MissionProtection.Pane]
   let openWork: [MissionOpenWorkItem]
 
   var body: some View {
     VStack(alignment: .leading) {
       Text(verbatim: mission.name).bold()
-      if paneCount == 0 {
+      if panes.isEmpty {
         Text("No open panes. Other terminals in the worktree stay open.")
       } else {
-        Text("Panes: \(paneCount)")
+        Text("Panes: \(panes.count)")
       }
-      ForEach(shells, id: \.id) { shell in
-        let reasons = protectedPanes.first { $0.id == shell.id.uuidString }.map(reasonText)
+      ForEach(panes, id: \.id) { pane in
+        let reasons = reasons(for: pane)
         Label {
-          Text(shellText(shell)).lineLimit(1).truncationMode(.middle)
-          if let reasons { Text(reasons).foregroundStyle(.secondary) }
+          Text(name(of: pane)).lineLimit(1).truncationMode(.middle)
+          if !reasons.isEmpty { Text(reasons).foregroundStyle(.secondary) }
         } icon: {
-          Image(systemName: reasons == nil ? "terminal" : "exclamationmark.triangle").accessibilityHidden(true)
+          Image(systemName: reasons.isEmpty ? "terminal" : "exclamationmark.triangle").accessibilityHidden(true)
         }
       }
-      ForEach(protectedPanes.filter { pane in !shells.contains { $0.id.uuidString == pane.id } }, id: \.id) { pane in
-        Label(paneText(pane), systemImage: "exclamationmark.triangle")
-      }
       if let cancelled { Text(cancelled) }
-      Text(verbatim: "\(mission.id) · \(mission.worktree.path)").foregroundStyle(.secondary)
+      Group {
+        Text("Mission ID: \(mission.id)")
+        Text("Worktree: \(mission.worktree.path)")
+      }.foregroundStyle(.secondary)
     }
   }
 
-  private func shellText(_ shell: MissionProtection.Shell) -> String {
-    let member = shell.member ?? String(localized: "a member")
-    guard !shell.title.isEmpty else { return String(localized: "Terminal of \(member)") }
-    return String(localized: "Terminal of \(member): \(shell.title)")
+  private func name(of pane: MissionProtection.Pane) -> String {
+    let member = pane.member ?? String(localized: "a member")
+    return switch pane.kind {
+    case .member: pane.member ?? String(localized: "Another pane")
+    case .workflowRole(let role): String(localized: "Workflow role \(role)")
+    case .shell where pane.title.isEmpty: String(localized: "Terminal of \(member)")
+    case .shell: String(localized: "Terminal of \(member): \(pane.title)")
+    }
   }
 
-  private var protectedPanes: [MissionOpenWorkItem] { openWork.filter { $0.kind == .pane } }
-
-  private func reasonText(_ pane: MissionOpenWorkItem) -> String {
-    (pane.reasons ?? []).map { reason in
+  /// Why the pane is protected. Empty for a pane with no known work.
+  private func reasons(for pane: MissionProtection.Pane) -> String {
+    let item = openWork.first { $0.kind == .pane && $0.id == pane.id.uuidString }
+    return (item?.reasons ?? []).map { reason in
       switch reason {
       case .recentInput: String(localized: "recent input")
       case .agentActive: String(localized: "an agent is working or waiting")
       case .longRunningCommand: String(localized: "a command is running")
       }
     }.joined(separator: ", ")
-  }
-
-  private func paneText(_ pane: MissionOpenWorkItem) -> String {
-    let reasons = reasonText(pane)
-    guard let member = pane.member else { return String(localized: "A pane has unfinished work: \(reasons)") }
-    return String(localized: "\(member): \(reasons)")
   }
 
   /// The work that ends without a result.

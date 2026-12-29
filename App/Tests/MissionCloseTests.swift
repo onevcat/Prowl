@@ -268,15 +268,19 @@ struct MissionCloseTests {
     let guardClient = try MissionWorktreeGuard.checking(#require(fixture.closer))
     let worktree = try #require(try fixture.store.mission(id: team.mission)).worktree.id
     fixture.protected = [team.lead: [.agentActive]]
-    let seen = try #require(try guardClient.protection(for: [worktree]))
-    #expect(seen.panes == [team.mission: [team.lead, team.dev]] && !seen.isUpdated)
+    var seen = try #require(try guardClient.protection(for: [worktree]))
+    #expect(
+      seen.panes == [team.mission: [.init(id: team.lead, member: "lead"), .init(id: team.dev, member: "dev-1")]])
+    #expect(!seen.isUpdated)
+    seen.isRequested = true
 
     let shell = fixture.openShell(by: team.dev, title: "npm run build")
     fixture.protected[shell] = [.longRunningCommand]
     let updated = try #require(try guardClient.close(seen))
-    #expect(updated.isUpdated && fixture.ended.isEmpty)
+    #expect(updated.isUpdated && updated.isRequested && fixture.ended.isEmpty)
     #expect(updated.openWork[team.mission]?.last?.member == "dev-1")
-    #expect(updated.shells == [team.mission: [.init(id: shell, member: "dev-1", title: "npm run build")]])
+    #expect(
+      updated.panes[team.mission]?.last == .init(id: shell, kind: .shell, member: "dev-1", title: "npm run build"))
 
     // The same pane runs something new.
     fixture.protected[shell] = [.longRunningCommand, .agentActive]
@@ -288,6 +292,20 @@ struct MissionCloseTests {
     #expect(try guardClient.close(busier) == nil)
     #expect(fixture.ended == [team.lead, team.dev, shell])
     #expect(try guardClient.protection(for: [worktree]) == nil)
+  }
+
+  @Test func theListNamesThePaneOfAWorkflowRole() async throws {
+    let team = try await Team()
+    let store = team.fixture.store
+    let role = MissionWorkflowPane(runID: UUID(), role: "reviewer")
+    let launch = try #require(
+      try store.reserve(role, startedBy: PaneMaker(surfaceID: team.dev, agentID: team.fixture.agentID(team.dev))))
+    let pane = team.fixture.openShell(by: team.dev)
+    try store.bind(launch, to: pane, agentID: nil)
+    let worktree = try #require(try store.mission(id: team.mission)).worktree.id
+    let list = try MissionWorktreeGuard.checking(#require(team.fixture.closer)).protection(for: [worktree])
+    #expect(
+      list?.panes[team.mission]?.last == .init(id: pane, kind: .workflowRole("reviewer"), member: "dev-1"))
   }
 
   @Test func aTaskThatMovedIsNewWork() {

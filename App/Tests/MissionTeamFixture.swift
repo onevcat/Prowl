@@ -124,7 +124,7 @@ final class MissionTeamFixture {
     if reason == .paneClosed { agents.remove(at: index) } else { agents[index].agentID = nil }
   }
 
-  private func agentID(_ pane: UUID) -> String? { agents.first { $0.pane == pane }?.agentID }
+  func agentID(_ pane: UUID) -> String? { agents.first { $0.pane == pane }?.agentID }
 
   // MARK: - Commands
 

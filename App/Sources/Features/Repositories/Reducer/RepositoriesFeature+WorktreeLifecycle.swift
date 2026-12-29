@@ -70,6 +70,7 @@ extension RepositoriesFeature {
     case .requestCloseWorktreeMissions(let ids):
       do {
         state.missionProtection = try missionGuard.protection(for: ids)
+        state.missionProtection?.isRequested = true
       } catch {
         state.missionProtection = MissionProtection(error: Self.missionCheckError(error))
       }
