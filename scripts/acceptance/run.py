@@ -2068,8 +2068,9 @@ class MissionReplay(InboxCommands):
         require(opened == (outcome == "completed"), f"The workflow opened {opened} panes")
         # The member gets the result. A run that stopped waits for the person.
         time.sleep(1)
-        titles = [entry["text"] for entry in self.reminders()[before:] if entry.get("text", "").startswith("Pair ")]
-        require(titles == ([] if outcome == "completed" else ["Pair needs attention"]), titles)
+        ends = [(entry["text"], entry.get("pane")) for entry in self.reminders()[before:]
+                if entry.get("text", "").startswith("Pair ")]
+        require(ends == ([] if outcome == "completed" else [("Pair needs attention", self.panes[member])]), ends)
 
     def fill(self):
         """Records of live panes up to the limit. Real panes would add only time."""
