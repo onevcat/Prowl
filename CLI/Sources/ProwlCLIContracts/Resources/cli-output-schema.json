@@ -9588,6 +9588,7 @@
       "required": ["actor", "facts"],
       "properties": {
         "actor": { "type": "string" },
+        "member": { "type": "string" },
         "reason": { "type": "string" },
         "facts": { "$ref": "#/$defs/taskReadData/properties/facts" }
       }

@@ -134,12 +134,12 @@ final class TaskCommandHandler: CommandHandler {
         code: CLIErrorCode.taskInvalidDecision, message: "Task \(input.id) has no gate attempt to retry or cancel.")
     case .unverified(let message):
       return CommandError(code: CLIErrorCode.taskInvalidDecision, message: message)
-    case .gateOpen:
+    case .gateOpen(let gate):
       return CommandError(
         code: CLIErrorCode.taskInvalidDecision,
         message: "Wait for the gate to finish. The task giver or the person can cancel it with "
-          + "prowl task gate \(input.id) --assignment <n> --submission <s> --attempt <a> --cancel. "
-          + "Get the current numbers from prowl task read \(input.id).")
+          + "prowl task gate \(gate.task) --assignment \(gate.assignment) --submission \(gate.submission) "
+          + "--attempt \(gate.attempt) --cancel")
     case .failedAnswer:
       return CommandError(code: CLIErrorCode.taskInvalidDecision, message: "A failed answer cannot be accepted.")
     case .invalid:

@@ -131,7 +131,7 @@ extension CoordinationStore {
     else { throw TaskReviewFailure.stale }
     switch input.gate {
     case .retry:
-      guard !gate.isOpen else { throw TaskReviewFailure.gateOpen }
+      guard !gate.isOpen else { throw TaskReviewFailure.gateOpen(gate) }
       var next = gate
       next.attempt += 1
       next.state = .queued

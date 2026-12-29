@@ -460,7 +460,7 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     task.gate = TaskGatePayload(workflow: "prowl.review-loop", attempt: 5, state: .completed, run: nil)
     task.gate?.review = .init(
       verdict: .clean, summary: "Checked A", problem: nil, review: .init(head: "A", changedFiles: 0), end: end)
-    task.gate?.acceptance = .init(actor: "lead", reason: "Inspected B", facts: end)
+    task.gate?.acceptance = .init(actor: "agent-1", member: "lead", reason: "Inspected B", facts: end)
     let response = try CommandResponse(
       ok: true, command: "task.accept", schemaVersion: "prowl.cli.task.accept.v1", data: RawJSON(encoding: task))
     let (request, result) = try runWithMockServer(

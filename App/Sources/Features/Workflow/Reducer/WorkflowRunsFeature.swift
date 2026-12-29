@@ -46,6 +46,29 @@ nonisolated struct WorkflowRunSession: Equatable, Sendable {
     Set(run.bindings.values.compactMap { $0.pane?.surfaceID })
   }
 
+  /// A relaunch can leave an earlier pane behind. Current and picked panes belong to their owners.
+  var gateRolePanes: Set<UUID> {
+    guard gate != nil else { return [] }
+    var launched = Set<UUID>()
+    for (role, binding) in run.bindings where binding.source == .launch {
+      launched.formUnion(run.participants[role, default: []].map(\.surfaceID))
+      if let pane = binding.pane { launched.insert(pane.surfaceID) }
+    }
+    if let source = run.context.sourcePaneID { launched.remove(source) }
+    return launched
+  }
+
+  /// Retry cannot deliver to a pane that still shows the prompt. Keep the original attention
+  /// and its notice until the person clears the block instead of starting another wait.
+  var gatePromptStillOpen: Bool {
+    guard gate != nil, let attention = run.status.attention,
+      case .injectionFailed(.roleBlocked) = attention.reason,
+      let role = attention.role, let pane = run.bindings[role]?.pane,
+      case .object(let values) = run.observations[pane.surfaceID.uuidString]
+    else { return false }
+    return values["state"] == .string("blocked")
+  }
+
   func machine(now: @escaping @Sendable () -> Date, makeToken: @escaping @Sendable () -> String)
     -> WorkflowRunMachine
   {
@@ -245,6 +268,7 @@ struct WorkflowRunsFeature {
         session.run.observations = runtime.observe(session.run)
         session.run.captureParticipantSessions()
         var machine = session.machine(now: { timestamp }, makeToken: { generator().uuidString })
+        if userAction == .retry, session.gatePromptStillOpen { return .none }
         let effects = machine.apply(.user(userAction))
         let previous = session.run
         session.run = machine.run
@@ -874,6 +898,9 @@ struct WorkflowRunsFeature {
     case .finished:
       queue.finish(runID)
       session.run.context.occupancy?.finish()
+      for pane in session.gateRolePanes {
+        _ = runtime.close(session.worktree, pane, runID)
+      }
       if session.gate != nil { runIndex.released(runID) }
       await Self.maintainHistory(historyOperations)
     }

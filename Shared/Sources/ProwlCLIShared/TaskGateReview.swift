@@ -16,17 +16,19 @@ public struct TaskGateReview: Codable, Sendable, Equatable {
 
   public struct Decision: Codable, Sendable, Equatable {
     public let actor: String
+    public let member: String?
     public let reason: String?
     public let facts: TaskFacts
 
-    public init(actor: String, reason: String?, facts: TaskFacts) {
+    public init(actor: String, member: String? = nil, reason: String?, facts: TaskFacts) {
+      self.member = member
       self.actor = actor
       self.reason = reason
       self.facts = facts
     }
 
     public var description: String {
-      "Accepted by \(actor) at \(TaskGateReview.version(facts))." + (reason.map { " Reason: \($0)" } ?? "")
+      "Accepted by \(member ?? actor) at \(TaskGateReview.version(facts))." + (reason.map { " Reason: \($0)" } ?? "")
     }
   }
 
@@ -41,6 +43,10 @@ public struct TaskGateReview: Codable, Sendable, Equatable {
   public func covers(_ current: TaskFacts?) -> Bool {
     guard problem == nil, let head = review?.head, !head.isEmpty else { return false }
     return [review, end, current].allSatisfy { $0?.changedFiles == 0 && $0?.head == head }
+  }
+
+  public func allowsAcceptanceWithoutReason(at current: TaskFacts?) -> Bool {
+    verdict == .clean && covers(current)
   }
 
   public static func version(_ sample: TaskFacts?) -> String {

@@ -80,13 +80,19 @@ extension CoordinationStore {
     _ gate: GateAttempt, actor: String, reason: String?, at current: TaskFacts?
   ) throws -> TaskGateReview.Decision {
     let review = try gatePayload(gate).review
-    if review?.covers(current) != true, reason?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+    if review?.allowsAcceptanceWithoutReason(at: current) != true,
+      reason?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
+    {
+      let why =
+        review?.covers(current) == true
+        ? "Gate verdict: \(review?.verdict.rawValue ?? "unknown")." : "Coverage not verified."
       throw TaskReviewFailure.unverified(
-        "Coverage not verified. At review: \(TaskGateReview.version(review?.review)). "
+        "\(why) At review: \(TaskGateReview.version(review?.review)). "
           + "At gate end: \(TaskGateReview.version(review?.end)). Now: \(TaskGateReview.version(current)). "
           + "Retry the gate or supply --reason to accept this version.")
     }
-    return .init(actor: actor, reason: reason, facts: current ?? .init())
+    return .init(
+      actor: actor, member: try missionMember(agentID: actor)?.name, reason: reason, facts: current ?? .init())
   }
 
   static func gateFailure(_ state: TaskGatePayload.State, evidence: String) -> String? {
@@ -102,12 +108,25 @@ extension CoordinationStore {
     if gate.state == .running, let id = gate.run, let row = try workflowRun(id: id), row.state == "needs_attention" {
       payload.attention = Self.gateAttention(row)
     }
+    if gate.state == .refused || gate.state == .failed {
+      let row = try database.run(
+        "SELECT result FROM gate_attempts WHERE task = ? AND submission = ? AND attempt = ?", gate.key)
+      if let name = row.first?.first, !name.isEmpty {
+        payload.detail = Self.gateFailure(gate.state, evidence: try readBody(name))
+      }
+    }
     return payload
   }
 
   static func gateAttention(_ row: WorkflowHistoryIndex) -> String {
     let step = row.status.attention?.step ?? row.status.step ?? "workflow"
-    return "Ask the person to check \(step) in workflow run \(row.id.uuidString)."
+    let location = "step \(step) in the panel for workflow run \(row.id.uuidString)"
+    guard let attention = row.status.attention else { return "Ask the person to check \(location)." }
+    let next =
+      attention.actions.contains(.retry)
+      ? "Ask the person to resolve the issue, then choose Retry for \(location)."
+      : "Ask the person to check \(location)."
+    return "\(attention.message) \(next)"
   }
 
   func gatePayload(_ gate: GateAttempt) throws -> TaskGatePayload {
@@ -115,12 +134,6 @@ extension CoordinationStore {
     guard !gate.isOpen else { return payload }
     if gate.state == .completed, gate.workflow == MissionStartInput.reviewLoop {
       payload.review = try gateEvidence(for: gate).verdict()
-    } else if gate.state == .refused || gate.state == .failed {
-      let row = try database.run(
-        "SELECT result FROM gate_attempts WHERE task = ? AND submission = ? AND attempt = ?", gate.key)
-      if let name = row.first?.first, !name.isEmpty {
-        payload.detail = Self.gateFailure(gate.state, evidence: try readBody(name))
-      }
     }
     return payload
   }

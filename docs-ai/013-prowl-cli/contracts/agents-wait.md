@@ -142,11 +142,16 @@ Missing or unexpected outcomes and empty summaries give `not clean` with a `prob
 `review` and `end` samples are the worktree at the verdict and at completion. A commit identifies
 the reviewed version only if that first sample was clean.
 
-Acceptance samples the tree again. Unless all three samples are clean at the same commit and
-the verdict is readable, retry the gate or pass a nonempty `--reason` to accept. This also
-applies when there is no verdict. A failed check returns `TASK_INVALID_DECISION` and shows
-the three versions. The actor, reason and final sample appear in `gate.acceptance` and in
+Acceptance samples the tree again. Only a `clean` verdict with all three samples clean at the
+same commit allows acceptance without a reason. For any other verdict, missing verdict or
+unverified version, retry the gate or pass a nonempty `--reason` to accept. A missing reason
+returns `TASK_INVALID_DECISION` and shows the three versions. The actor ID (`actor`), optional
+member name (`member`), reason and final sample appear in `gate.acceptance` and in
 `mission status` under `tasks[].acceptance`.
+
+If the gate is blocked, resolve the prompt before choosing Retry in the workflow run panel.
+Retrying the same blocked step keeps the original notice. The gate closes its launched role
+panes when it ends. The member’s pane stays open.
 
 ## Explicit abandonment
 

@@ -684,11 +684,11 @@ final class AgentDispatchStore {
     let gate = try input.submission.flatMap { number in
       try current.binding?.task?.mission.flatMap { _ in try coordination?.latestGate(input.id, submission: number) }
     }
-    if gate?.isOpen == true {
+    if let gate, gate.isOpen {
       guard isAsked || current.binding?.task.map(party.decides(on:)) == true else {
         throw AgentDispatchStoreError.sourceMismatch
       }
-      throw TaskReviewFailure.gateOpen
+      throw TaskReviewFailure.gateOpen(gate)
     }
     guard input.attempt == gate?.attempt else { throw TaskReviewFailure.stale }
     return gate

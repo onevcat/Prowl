@@ -142,7 +142,8 @@ nonisolated enum TaskReviewFailure: Error, Equatable {
   /// The brief of a Mission belongs to its lead.
   case brief
   case alreadyDecided(TaskDecision)
-  case gateOpen, noGate
+  case gateOpen(GateAttempt)
+  case noGate
   case unverified(String)
   case failedAnswer
   /// The question about the return limit is with the person. An agent could type a command.
@@ -182,7 +183,8 @@ nonisolated struct TaskChange {
     ]
     if let head = facts.head, !head.isEmpty, let count = facts.changedFiles, count >= 0 {
       lines += [
-        "Git at submission: HEAD \(head), changed files in the whole checkout: \(count).",
+        (gate == nil ? "Git at submission" : "Worker's original submission before gate attempt 1")
+          + ": HEAD \(head), changed files in the whole checkout: \(count).",
         "Decide yourself. Ask the user only if you still cannot verify the changes or required checks.",
       ]
     }
@@ -195,10 +197,18 @@ nonisolated struct TaskChange {
       lines.append("Prowl refuses the accept until that work is settled or cancelled.")
     }
     if let gate {
-      lines += ["To run the gate again:", "prowl task gate \(version) --retry"]
-      if gate.workflow == MissionStartInput.reviewLoop, gate.review?.covers(gate.review?.end) != true {
+      if gate.review?.verdict == .decision {
         lines += [
-          "Coverage not verified. To accept after checking the work, pipe your reason to:",
+          "Answer the question by returning the task with your answer. If you need a decision from above, "
+            + "send a question report and leave this submission open."
+        ]
+      }
+      lines += ["To run the gate again:", "prowl task gate \(version) --retry"]
+      if gate.workflow == MissionStartInput.reviewLoop,
+        gate.review?.allowsAcceptanceWithoutReason(at: gate.review?.end) != true
+      {
+        lines += [
+          "To accept after checking the work, pipe your reason to:",
           "prowl task accept \(version) --reason -",
         ]
       } else {

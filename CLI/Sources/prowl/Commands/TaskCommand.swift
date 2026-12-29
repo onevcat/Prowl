@@ -84,7 +84,7 @@ struct TaskCommand: ParsableCommand {
 
     @OptionGroup var version: Version
     @Option(help: "Current submission number from task read.") var submission: Int
-    @Option(help: "Why you accept without verified gate coverage. Use '-' to read a reason from stdin.") var reason: String?
+    @Option(help: "Why you accept without a verified clean verdict. Use '-' to read a reason from stdin.") var reason: String?
 
     func run() throws {
       let options = version.options
@@ -158,8 +158,15 @@ struct TaskCommand: ParsableCommand {
     terminal: Bool = isatty(fileno(stdin)) != 0,
     read: () throws -> Data? = { try FileHandle.standardInput.readToEnd() }
   ) throws -> String {
-    guard !terminal, let data = try? read(), var text = String(data: data, encoding: .utf8) else {
+    guard !terminal else {
       throw ExitError(code: CLIErrorCode.invalidArgument, message: "Use --reason - with piped UTF-8 input.")
+    }
+    let data = try read() ?? Data()
+    guard var text = String(data: data, encoding: .utf8) else {
+      throw ExitError(code: CLIErrorCode.invalidArgument, message: "The piped reason must be UTF-8 text.")
+    }
+    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      throw ExitError(code: CLIErrorCode.invalidArgument, message: "The piped reason is empty. Supply a nonempty reason.")
     }
     while text.last?.isNewline == true { text.removeLast() }
     return text

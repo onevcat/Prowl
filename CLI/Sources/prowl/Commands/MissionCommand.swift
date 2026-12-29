@@ -57,7 +57,7 @@ struct MissionCommand: ParsableCommand {
     @Option(
       name: .customLong("seat"), parsing: .singleValue,
       help: ArgumentHelp("A seat and its Agent Profile (name or ID). Repeat it. 'lead' is required.", valueName: "seat=profile")
-    ) var seats: [String]
+    ) var seats: [String] = []
     @Option(
       name: .customLong("gate"), parsing: .singleValue,
       help: ArgumentHelp("Run Review Loop before the giver decides. Use once per worker seat.", valueName: "seat=prowl.review-loop")
@@ -78,6 +78,7 @@ struct MissionCommand: ParsableCommand {
         throw ValidationError("--gate \(gate) requires --adhoc and a matching --seat <seat>=<profile>.")
       }
       guard adhoc else { throw ValidationError("Use --adhoc with --seat <seat>=<profile>.") }
+      guard !seats.isEmpty else { throw ValidationError("Supply --seat lead=<profile> and any worker seats.") }
       guard worktree == nil || newWorktree == nil else {
         throw ValidationError("Use --worktree or --new-worktree, not both.")
       }

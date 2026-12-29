@@ -25,7 +25,13 @@ the missing delivery and the observed outcome. Exhausting the rounds with the in
 `not clean` leaves the review version unknown. Only an executed assignment to `outcome` counts,
 including inside a loop. A failed, interrupted, cancelled or refused attempt keeps the reason it
 gave no verdict. The first notice shows the verdict, the review summary, then the member report.
-A question addressed to the lead does not go directly to Needs You.
+A question addressed to the lead does not go directly to Needs You. The lead can return the
+task with an answer, report a question to the next level, retry, or accept with a reason.
+
+On completion, failure or cancellation, close the role panes this gate launched, including
+those from earlier launches of the same role. A pane now owned by another run stays open.
+Keep the member pane, any picked panes and all role panes while the run needs attention.
+This releases the Mission slots and restores space for the member’s next assignment.
 
 ## While the workflow waits
 
@@ -33,7 +39,9 @@ A workflow waiting for the person keeps the gate running. Write one message to t
 together with the new workflow state. If this write fails, the gate runner retries while
 the live workflow still reports the same status. A resumed or finished run drops the old notice.
 Record its ID on the running attempt and retire it when the workflow continues or the gate ends.
-Count queued messages and results during a pause.
+Include the cause and, when available, the Retry action in the run panel. Retrying while
+the same prompt still blocks the pane keeps the original notice. Clear the prompt first,
+then choose Retry. Count queued messages and results during a pause.
 A queued gate waiting for a missing member gives the resume command. Task rows include
 the workflow, attempt and state. The full evidence stays in the task read.
 
@@ -50,8 +58,10 @@ the run ends, and again at adjudication. Each sample uses one Git status call fo
 commit and the file count. A missing or ambiguous branch OID cannot establish coverage.
 Only a clean tree can verify a commit. A file can change twice while the count stays the same. If any
 snapshot is missing or dirty, the commits differ, or the verdict cannot be read, show unverified
-coverage. The giver can retry, return the submission or accept with a nonblank reason. Record
-the actor, reason and versions so a later reader can inspect the decision.
+coverage. Only a verified `clean` verdict allows acceptance without a reason. Even on an
+unchanged clean tree, accepting `not clean` or `needs user decision` requires a nonblank
+reason. Record the actor ID, member name when available, reason and versions so a later
+reader can inspect the decision.
 
 Use the existing schema 10. Stage the review sample in a file referenced by the running attempt.
 Replace the reference atomically when saving the verdict, summary and end facts. Keep decision

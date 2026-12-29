@@ -221,8 +221,9 @@ unknown. Use the exact `.data.assignment` and `.data.submission` you reviewed.
 
 To review successful answers, add `--gate dev=prowl.review-loop` to
 `prowl mission start --adhoc` with a matching worker seat. Read the verdict and summary
-before the worker report. A decision question goes to the lead. If coverage is unverified,
-retry the gate or give `task accept` a nonempty `--reason` explaining the version you checked.
+before the worker report. A decision question goes to the lead. Only a `clean` verdict with
+verified coverage allows acceptance without a reason. Otherwise retry, return the task with
+your feedback, or give `task accept` a nonempty `--reason` explaining your decision.
 
 If `.data.gate.state` is `queued` or `running`, wait for its notice before deciding.
 For a gated submission, pass the current `--attempt` from the gate to `task accept`, `return`,

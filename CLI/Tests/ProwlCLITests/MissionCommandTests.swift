@@ -19,7 +19,12 @@ final class MissionCommandTests: XCTestCase {
     for invalid in [["dev"], ["lead=prowl.review-loop"], [dev, dev], ["other=prowl.review-loop"], ["dev=unknown"]] {
       XCTAssertThrowsError(try start(invalid))
     }
-    XCTAssertThrowsError(try ProwlCommand.parseAsRoot(["mission", "start", "--seat", "lead=A", "--gate", dev]))
+    for seats in [[], ["--seat", "lead=A"]] {
+      XCTAssertThrowsError(try ProwlCommand.parseAsRoot(["mission", "start"] + seats + ["--gate", dev])) {
+        XCTAssertTrue(ProwlCommand.message(for: $0).contains("requires --adhoc"))
+      }
+    }
+    XCTAssertThrowsError(try ProwlCommand.parseAsRoot(["mission", "start", "--adhoc"]))
   }
 
   func testCommandsParseAndStayOutOfTheRootHelp() throws {

@@ -49,7 +49,9 @@ struct GateAttemptTests {
     #expect(try store.obligations(of: giver, hasBackgroundWork: false).allSatisfy { $0.record != first })
     #expect(try store.readyGates().map(\.task) == [second])
     let accept = TaskInput(action: .accept, id: second, assignment: 1, submission: 1)
-    #expect(await team.run(accept, from: lead).error?.code == CLIErrorCode.taskInvalidDecision)
+    let error = try #require(await team.run(accept, from: lead).error)
+    #expect(error.code == CLIErrorCode.taskInvalidDecision)
+    #expect(error.message.contains("prowl task gate \(second) --assignment 1 --submission 1 --attempt 1 --cancel"))
     let gate = try #require(try store.latestGate(second))
     try store.finishGate(gate, outcome: .refused)
     try store.finishGate(gate, outcome: .refused)
@@ -314,6 +316,23 @@ extension GateAttemptTests {
     #expect((payload.gate?.attention != nil) == (state == "needs_attention"))
   }
 
+  @Test func attentionExplainsTheCauseAndAvailableAction() {
+    let reason = "The reviewer is blocked."
+    func explanation(_ actions: [WorkflowAttentionAction]) -> String {
+      let attention = WorkflowRunRecord.Attention(
+        reason: "blocked", message: reason, actions: actions, step: "review", role: "reviewer", ordinal: 2, issues: nil)
+      return CoordinationStore.gateAttention(
+        WorkflowHistoryIndex(
+          id: UUID(), name: "Review", worktreeID: "tree", root: "/project",
+          status: .init(state: "needs_attention", step: nil, dependent: nil, attention: attention),
+          startedAt: Date(), updatedAt: Date(), finishedAt: nil, directory: "missing", sourcePaneID: dev,
+          participants: [:], sessions: [:]))
+    }
+    let text = explanation([.focusPane, .retry, .cancel])
+    #expect(text.contains(reason) && text.contains("Retry") && text.contains("panel"))
+    #expect(!explanation([.focusPane, .cancel]).contains("Retry"))
+  }
+
   @Test func gateAttentionNotifiesOnceAndRetractsOnResume() async throws {
     let store = team.store
     #expect(await answer(first) == nil)
@@ -368,6 +387,8 @@ extension GateAttemptTests {
     #expect(!body.contains("If correct, accept it"))
     let payload = try await team.run(TaskInput(action: .read, id: first), from: lead).get(TaskReadPayload.self)
     #expect(payload.gate?.detail == "No pane available.")
+    let ended = try #require(try store.latestGate(first))
+    #expect(try store.gateStatus(ended).description.contains("No pane available."))
   }
 
   @Test func aQuestionReplacesTheNoticeAndRetryWithdrawsIt() async throws {
@@ -380,6 +401,9 @@ extension GateAttemptTests {
     #expect(try store.obligations(of: gate.giver, hasBackgroundWork: false).allSatisfy { $0.record != first })
     let body = try #require(try store.readInbox(id: item.id, for: gate.giver)?.body)
     #expect(body.hasPrefix("Question for the lead"))
+    #expect(body.contains("answer"))
+    #expect(body.contains("--attempt 1 --reason -"))
+    #expect(!body.contains("After checking the work, accept it"))
     #expect(body.components(separatedBy: "Reviewed.").last?.contains("Report") == true)
     #expect(await team.run(control(first, .retry), from: lead).error == nil)
     #expect(try store.question(id: item.id).state == .withdrawn)
@@ -415,6 +439,20 @@ extension GateAttemptTests {
     let payload = try await team.run(read, from: lead).get(TaskReadPayload.self)
     #expect(payload.gate?.acceptance == decision)
     #expect(payload.gate?.description.contains("Checked B") == true)
+  }
+
+  @Test(arguments: ["not clean", "needs user decision"])
+  func aVerifiedVersionStillNeedsAReasonForAnAdverseVerdict(_ outcome: String) async throws {
+    let gate = try await review(outcome)
+    let current = TaskFacts(head: "A", changedFiles: 0)
+    let store = team.store
+    #expect(try store.gatePayload(gate).review?.covers(current) == true)
+    #expect(throws: (any Error).self) {
+      try store.acceptance(gate, actor: gate.giver, reason: nil, at: current)
+    }
+    let decision = try store.acceptance(gate, actor: gate.giver, reason: "Resolved", at: current)
+    #expect(decision.actor == gate.giver)
+    #expect(decision.description.contains("Accepted by lead at A."))
   }
 
   @Test func onlyTheReviewedCleanVersionIsVerified() async throws {

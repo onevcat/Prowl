@@ -2877,10 +2877,6 @@ class GateReplay(MissionReplay):
         require("--attempt 2" in body, body)
         self.command("lead", ["refusal", "task", "accept", one, "--assignment", "1", "--submission", "1",
                               "--attempt", "1"], error="TASK_STALE_SUBMISSION")
-        # A finished role may leave its pane open. Stabilize the count before filling to the limit.
-        reviewers = self.sql("SELECT surface_id FROM mission_panes WHERE state='live' AND detail LIKE 'workflow %'")
-        for pane, in reviewers:
-            self.app.run_as_person("close", pane, "--force", text="")
         wait_for("The previous reviewer kept a place", lambda: not self.sql(
             "SELECT 1 FROM mission_panes WHERE state!='ended' AND detail LIKE 'workflow %'"))
         self.fill()
@@ -3066,6 +3062,8 @@ exec "$PROWL_STUB_ROOT/prowl-stub" --reviewer
         record, = [row for row in self.status()["tasks"] if row["id"] == task]
         require(record["acceptance"]["reason"] == "Inspected B", record)
         require(record["acceptance"]["actor"] == self.agent_ids["lead"], record)
+        require(record["acceptance"]["member"] == "lead", record)
+        self.check_role_cleanup()
         require(record["gate"]["state"] == "completed" and record["gate"]["attempt"] == 1, record)
         self.action("report", "brief")
         self.end_turn("lead")
@@ -3081,6 +3079,15 @@ exec "$PROWL_STUB_ROOT/prowl-stub" --reviewer
         self.deliver_step(offset + 3, sections, verdict)
         self.token(offset + 4)
 
+    def check_role_cleanup(self):
+        def released():
+            panes = self.app.run("list")["items"]
+            tab = next(item["tab"]["id"] for item in panes if item["pane"]["id"] == self.panes["dev-1"])
+            return sum(item["tab"]["id"] == tab for item in panes) == 1 and not self.sql(
+                "SELECT 1 FROM mission_panes WHERE state!='ended' AND detail LIKE 'workflow %'")
+
+        wait_for("A terminal gate retained a role pane or a slot", released)
+
     def question_and_retry(self, task):
         # A changing file can have the same HEAD and the same count at all three observations.
         path = self.repo / "notes.txt"
@@ -3089,7 +3096,9 @@ exec "$PROWL_STUB_ROOT/prowl-stub" --reviewer
         path.write_text("Second")
         self.deliver_step(4, ["Summary", "Remaining Work"])
         wait_for("No question", lambda: self.attempts()[-1][1] == "completed")
+        self.check_role_cleanup()
         item, body = self.line("lead", "question")
+        require("--attempt 1 --reason -" in body and "answer" in body, body)
         require(not self.answers() and not self.status()["needs_you"], body)
         require(body.startswith("Question for the lead: needs user decision, coverage not verified"), body)
         accept = ["task", "accept", task, "--assignment", "1", "--submission", "1", "--attempt"]
@@ -3101,6 +3110,7 @@ exec "$PROWL_STUB_ROOT/prowl-stub" --reviewer
         self.review(4, "unchanged")
         self.deliver_step(8, ["Summary", "Remaining Work"])
         wait_for("No second verdict", lambda: self.answers() == [task])
+        self.check_role_cleanup()
         _, body = self.line("lead", "submission")
         require(body.startswith("clean. Gate") and self.git("rev-parse", "HEAD") in body, body)
         accepted = self.ask("lead", "", *accept, "2")
