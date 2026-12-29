@@ -37,7 +37,7 @@ extension CoordinationStore {
     return (opened, places)
   }
 
-  /// The lead has no pane at the end of the reopen. Without a pane from the start, the Mission is still `interrupted`.
+  /// The lead has no pane at the end of the reopen. If it never had one, the Mission is still `interrupted`.
   func endFailedReopen(of missionID: String, actor: String) throws {
     guard let mission = try mission(id: missionID) else { throw MissionRefusal.notFound }
     guard let state = try MissionMachine(state: mission.state).apply(.reopenFailed) else { return }

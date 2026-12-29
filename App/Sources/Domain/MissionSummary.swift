@@ -245,7 +245,9 @@ nonisolated extension MissionFacts {
     }
     let gone = members.filter { $0.state == .gone }.map(\.party)
     // The party above can still accept a result that is there.
-    if gone.contains(.lead), brief?.result == nil { return brief == nil ? .leadGoneWithNoTask : .leadGone }
+    if gone.contains(.lead), brief?.result == nil {
+      return brief == nil || brief?.state == .accepted ? .leadGoneWithNoTask : .leadGone
+    }
     for party in gone {
       if let reason = self.gone(party) { return reason }
       if let question = questions.first(where: { $0.receiver == party }) {

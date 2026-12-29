@@ -35,7 +35,8 @@ nonisolated struct MissionMachine {
       (.newTask, .running), (.newTask, .starting), (.newTask, .interrupted), (.accepted, .completed),
       (.restart, .interrupted),
       (.restart, .completed),
-      (.restart, .closed), (.accepted, .closed), (.reopenFailed, .interrupted):
+      (.restart, .closed), (.accepted, .closed), (.reopenFailed, .interrupted),
+      (.reopenFailed, .completed):
       return nil
     default: throw MissionRefusal.wrongState(state)
     }

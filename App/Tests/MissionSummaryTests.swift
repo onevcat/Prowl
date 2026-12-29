@@ -110,6 +110,9 @@ struct MissionSummaryTests {
     #expect(text() == "The lead is gone, and its work is not finished. Resume the lead to continue.")
     facts.tasks = []
     #expect(text() == "The lead is gone. Resume the lead to continue.")
+    // The Mission opened again after an accepted result.
+    facts.tasks = [.init(isBrief: true, holder: .lead, state: .accepted)]
+    #expect(text() == "The lead is gone. Resume the lead to continue.")
   }
 
   @Test func aLeadWithNoTaskSaysWhoGivesTheNextOne() {

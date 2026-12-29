@@ -81,9 +81,12 @@ has no row before B5.
 - **A lead that does not start leaves the Mission `interrupted`**, with no other member. A return to `closed` would be a
   dead end for a lead whose session cannot continue: a new session needs an open Mission.
 - **The state is `interrupted` until the lead has its pane.** A quit in the middle leaves a Mission that the resume of
-  the tree (B12) can continue. When the lead loses its pane before the command ends, the Mission is `interrupted` again,
-  and the log has `mission.reopen_failed`.
-- **A close can come while the members start.** Then the command says that the Mission is closed, and no member runs.
+  the tree (B12) can continue. When the pane of the lead opens and closes again before the command ends, the Mission is
+  `interrupted` again, and the log has `mission.reopen_failed`. If the lead closed before its session continued, no
+  other member starts. If it closed later, the others can run already: they stay, and the result names each member that
+  has no pane.
+- **An old command changes nothing.** The person can close the Mission while the members start, open it again, or give
+  the lead a new session. Then the lead has a different launch, and the first command only fails.
 - **The old work does not come back.** The close cancelled the tasks. It also ends the items that a member did not
   read, because they are about that work. So a session that continues gets no line, and waits for the new brief. The
   log has `inbox.closed` for such an item, because `inbox.read` means that the member got the text.
