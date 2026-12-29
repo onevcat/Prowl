@@ -19,17 +19,21 @@ nonisolated struct WorkflowWatchdogRequest: Equatable, Sendable {
   let timeoutPolicy: WorkflowTimeoutPolicy
   /// Resumed after "Keep waiting" / "Nudge again": the one automatic nudge is spent.
   let nudgedAlready: Bool
+  /// Only gates escalate failed turns. A fresh launch owns its initial observation.
+  var gateStep: WorkflowInvocationKind?
 }
 
 nonisolated enum WorkflowWatchdogAttention: Equatable, Sendable {
   case needsInput
   case idleWithoutDelivery
+  case turnFailed
   case blocked
   case agentGone(WorkflowAgentGoneReason)
 }
 
 nonisolated enum WorkflowWatchdogVerdict: Equatable, Sendable {
   case nudge
+  case inputResolved
   case attention(WorkflowWatchdogAttention)
   case timeout
 }
@@ -109,6 +113,7 @@ nonisolated enum WorkflowRunEffect: Equatable, Sendable {
   case completeActivation(dispatchID: String, summary: String)
   case armWatchdog(WorkflowWatchdogRequest)
   case disarmWatchdog(ordinal: Int)
+  case stateAssigned(Set<String>)
   case persistDelivery(name: String, ordinal: Int, body: String)
   case persist
   case log(String)
@@ -972,6 +977,7 @@ nonisolated struct WorkflowRunMachine {
       let outcome = try cursor.next(values: run.expressionValues(capturedAt: now()))
       run.controlCursor = cursor
       recordControlEvaluations(cursor)
+      if !cursor.assigned.isEmpty { effects.append(.stateAssigned(cursor.assigned)) }
       switch outcome {
       case .step: return true
       case .finished: finish(.completed, effects: &effects)
@@ -1066,11 +1072,18 @@ nonisolated struct WorkflowRunMachine {
     case .nudge:
       typeNudge(activation, effects: &effects)
       effects.append(.log("Step '\(activation.stepID)': nudged role '\(activation.role)'."))
+    case .inputResolved:
+      guard let attention = run.status.attention, attention.ordinal == ordinal,
+        attention.reason == .needsInput || attention.reason == .blocked
+      else { return }
+      run.status = .running
+      effects.append(.persist)
     case .attention(let reason):
       let mapped: WorkflowAttentionReason =
         switch reason {
         case .needsInput: .needsInput
         case .idleWithoutDelivery: .idleWithoutDelivery
+        case .turnFailed: .turnFailed
         case .blocked: .blocked
         case .agentGone(let gone): .agentGone(gone)
         }
@@ -1125,7 +1138,11 @@ nonisolated struct WorkflowRunMachine {
         effects.append(deliveryPersistenceEffect(activation: activation, delivery: delivery))
         return
       }
-      retryCurrentStep(effects: &effects)
+      if attention.reason == .turnFailed, case .launch? = run.currentStep?.action {
+        relaunchCurrentStep(effects: &effects)
+      } else {
+        retryCurrentStep(effects: &effects)
+      }
     case .relaunch:
       guard let attention, attention.actions.contains(.relaunch) else { return }
       relaunchCurrentStep(effects: &effects)
@@ -1320,6 +1337,7 @@ nonisolated struct WorkflowRunMachine {
     let actions: [WorkflowAttentionAction] =
       switch reason {
       case .needsInput, .blocked: [.focusPane, .cancel]
+      case .turnFailed: [.focusPane, .retry, .cancel]
       case .idleWithoutDelivery, .timeout: [.nudge, .keepWaiting, .skip, .cancel]
       case .agentGone: isLaunchRole ? [.relaunch, .skip, .cancel] : [.skip, .cancel]
       case .injectionFailed(.surfaceMissing):
@@ -1358,6 +1376,8 @@ nonisolated struct WorkflowRunMachine {
     switch reason {
     case .needsInput:
       return "\(subject) is waiting for input in its pane."
+    case .turnFailed:
+      return "\(subject)'s turn failed before delivering \(deliveryName)."
     case .idleWithoutDelivery:
       return "\(subject) has been idle without delivering \(deliveryName); Prowl nudged it once."
     case .blocked:

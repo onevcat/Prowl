@@ -136,7 +136,7 @@ struct WorktreeTerminalManagerTests {
 
     // Should not emit font event; only the notification indicator event
     let first = await iterator.next()
-    #expect(first == .notificationIndicatorChanged(count: 0))
+    #expect(first == .notificationIndicatorChanged(count: 0, dockCount: 0))
   }
 
   @Test func onFontSizeAdjustedCallbackIsWired() {
@@ -680,7 +680,7 @@ struct WorktreeTerminalManagerTests {
     state.onSetupScriptConsumed?()
     let second = await iterator.next()
 
-    #expect(first == .notificationIndicatorChanged(count: 0))
+    #expect(first == .notificationIndicatorChanged(count: 0, dockCount: 0))
     #expect(second == .setupScriptConsumed(worktreeID: worktree.id))
   }
 
@@ -744,8 +744,8 @@ struct WorktreeTerminalManagerTests {
     state.markAllNotificationsRead()
     let second = await iterator.next()
 
-    #expect(first == .notificationIndicatorChanged(count: 1))
-    #expect(second == .notificationIndicatorChanged(count: 0))
+    #expect(first == .notificationIndicatorChanged(count: 1, dockCount: 1))
+    #expect(second == .notificationIndicatorChanged(count: 0, dockCount: 0))
     #expect(state.notifications.map(\.isRead) == [true, true])
   }
 
@@ -899,6 +899,24 @@ struct WorktreeTerminalManagerTests {
 
     #expect(state.notifications.isEmpty)
     #expect(manager.hasUnseenNotifications(for: worktree.id) == false)
+  }
+
+  @Test func aTemporarySplitIsLeftOutOfTheSavedLayoutOnly() throws {
+    let manager = makeManager()
+    let state = manager.state(for: makeWorktree())
+    let tab = try #require(state.createTab())
+    let source = try #require(state.focusedSurfaceId(in: tab))
+    let reviewer = try state.createSplit(of: source, direction: .right, initialInput: nil).get()
+    let extra = try state.createSplit(of: reviewer, direction: .right, initialInput: nil).get()
+    let other = try #require(state.createTab())
+    let dedicated = try #require(state.focusedSurfaceId(in: other))
+
+    let snapshot = try #require(state.makeLayoutSnapshotWorktree(excludingSplits: [reviewer, dedicated]))
+    let children = try #require(snapshot.tabs.first?.splitRoot.children)
+    #expect(children.compactMap(\.surfaceID) == [source.uuidString, extra.uuidString])
+    #expect(snapshot.tabs.last?.splitRoot.surfaceID == dedicated.uuidString)
+    #expect(snapshot.selectedTabID == other.rawValue.uuidString)
+    #expect(state.surfaceView(for: reviewer) != nil)
   }
 
   @Test func makeLayoutSnapshotPersistsCustomTabTitle() throws {

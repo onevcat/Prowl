@@ -27,6 +27,7 @@ def parse_shard(text):
 PR_SECONDS = {
     "adhoc-mission": (40, 23),
     "adjudicate": (30, 25),
+    "blocked-member": (63, 20),  # Local run scaled by 1.61 until the first CI sample.
     "boundaries": (67, 20),
     "close-reopen": (100, 52),
     "delivery-states": (25, 17),
@@ -35,6 +36,7 @@ PR_SECONDS = {
     "inbox-states": (35, 20),
     "manual-start": (25, 21),
     "member-sessions": (88, 25),
+    "message-loop": (59, 20),  # Local run scaled by 1.61 until the first CI sample.
     "merged-while-working": (23, 16),  # Includes both archive and delete in PR #1340.
     "nudges": (44, 20),
     "pause": (65, 30),  # Local runs scaled by 1.61 until the first CI sample.
@@ -42,6 +44,7 @@ PR_SECONDS = {
     "restart-tree": (45, 20),
     "resume": (76, 21),
     "task-and-workflow": (19, 19),
+    "the-spike": (39, 44),
     "two-tasks": (18, 20),
     "two-workers": (24, 17),
 }

@@ -83,6 +83,26 @@ struct CanvasViewedSurfaceTests {
     #expect(fixture.state.isViewedSurface(fixture.surface.id))
   }
 
+  /// A change of the tab behind the settings window puts the state of that window into the cache.
+  @Test func theCachedStateOfADifferentWindowIsNoLook() {
+    let fixture = Fixture()
+    fixture.state.isCanvasManaged = false
+    fixture.state.isSelected = { true }
+    fixture.state.lastWindowIsKey = true
+    fixture.state.lastWindowIsVisible = true
+    fixture.window.reportsKey = false
+    #expect(fixture.state.isViewedSurface(fixture.surface.id))
+    #expect(!fixture.state.isViewedInItsWindow(fixture.surface.id))
+
+    fixture.window.reportsKey = true
+    #expect(fixture.state.isViewedInItsWindow(fixture.surface.id))
+    fixture.window.reportsVisible = false
+    #expect(!fixture.state.isViewedInItsWindow(fixture.surface.id))
+    fixture.window.reportsVisible = true
+    fixture.state.lastWindowIsKey = false
+    #expect(!fixture.state.isViewedInItsWindow(fixture.surface.id))
+  }
+
   @Test func offscreenFocusedCompletionRemainsUnreadUntilItReturns() async {
     let fixture = Fixture()
     fixture.surface.setFrameOrigin(NSPoint(x: 2000, y: 2000))

@@ -11,6 +11,10 @@ nonisolated struct TerminalLocalDraft: Equatable, Sendable {
 
   var mayExist: Bool { typedCharacters > 0 || hasPaste }
 
+  /// Counts each Return that ended a line.
+  private(set) var returns = 0
+  private(set) var lastReturnHadText = false
+
   /// `text` is what the key sends to the program, `characters` the key without modifiers. A key
   /// that builds a composition changes only the preedit; its committed text comes later.
   mutating func pressed(
@@ -23,7 +27,9 @@ nonisolated struct TerminalLocalDraft: Equatable, Sendable {
       case 117: break
       default: typed(text ?? "")
       }
-    } else if Self.endsLine(keyCode: keyCode, modifiers: modifiers, characters: characters) {
+    } else if Self.isReturn(keyCode: keyCode, modifiers: modifiers) {
+      returned()
+    } else if Self.isControlC(modifiers: modifiers, characters: characters) {
       ended()
     }
   }
@@ -42,7 +48,14 @@ nonisolated struct TerminalLocalDraft: Equatable, Sendable {
   }
 
   mutating func ended() {
-    self = Self()
+    typedCharacters = 0
+    hasPaste = false
+  }
+
+  mutating func returned() {
+    lastReturnHadText = mayExist
+    returns += 1
+    ended()
   }
 
   /// Bytes that a mirror client writes to the terminal.
@@ -59,7 +72,8 @@ nonisolated struct TerminalLocalDraft: Equatable, Sendable {
     }
     for character in text {
       switch character {
-      case "\r", "\u{3}": ended()
+      case "\r": returned()
+      case "\u{3}": ended()
       case "\u{7F}", "\u{8}": deletedBackward()
       case _ where character.unicodeScalars.allSatisfy(CharacterSet.controlCharacters.contains): break
       default: typed(String(character))
@@ -67,11 +81,13 @@ nonisolated struct TerminalLocalDraft: Equatable, Sendable {
     }
   }
 
-  /// Return submits the line and Control-C clears or ends it. Return with a modifier usually
-  /// inserts a line break.
-  static func endsLine(keyCode: UInt16, modifiers: NSEvent.ModifierFlags, characters: String?) -> Bool {
-    let modifiers = modifiers.intersection([.command, .control, .option, .shift])
-    if keyCode == 36 || keyCode == 76 { return modifiers.isEmpty }
-    return modifiers == .control && characters?.lowercased() == "c"
+  /// Return submits the line. Return with a modifier usually inserts a line break.
+  private static func isReturn(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Bool {
+    (keyCode == 36 || keyCode == 76) && modifiers.isDisjoint(with: [.command, .control, .option, .shift])
+  }
+
+  /// Control-C clears or ends the line.
+  private static func isControlC(modifiers: NSEvent.ModifierFlags, characters: String?) -> Bool {
+    modifiers.intersection([.command, .control, .option, .shift]) == .control && characters?.lowercased() == "c"
   }
 }

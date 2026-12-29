@@ -77,14 +77,28 @@ struct TerminalLocalDraftTests {
     #expect(!draft.mayExist)
   }
 
-  @Test func onlyPlainReturnAndControlCEndTheLine() {
-    #expect(TerminalLocalDraft.endsLine(keyCode: 36, modifiers: [], characters: "\r"))
-    #expect(TerminalLocalDraft.endsLine(keyCode: 76, modifiers: [.numericPad], characters: "\u{3}"))
-    #expect(TerminalLocalDraft.endsLine(keyCode: 8, modifiers: [.control], characters: "c"))
-    #expect(!TerminalLocalDraft.endsLine(keyCode: 36, modifiers: [.shift], characters: "\r"))
-    #expect(!TerminalLocalDraft.endsLine(keyCode: 36, modifiers: [.option], characters: "\r"))
-    #expect(!TerminalLocalDraft.endsLine(keyCode: 8, modifiers: [.command], characters: "c"))
-    #expect(!TerminalLocalDraft.endsLine(keyCode: 53, modifiers: [], characters: "\u{1b}"))
+  @Test(arguments: [
+    (36, NSEvent.ModifierFlags(), "\r", true, true), (76, .numericPad, "\u{3}", true, true),
+    (8, .control, "c", true, false), (36, .shift, "\r", false, false), (36, .option, "\r", false, false),
+    (8, .command, "c", false, false), (53, NSEvent.ModifierFlags(), "\u{1b}", false, false),
+  ])
+  func onlyPlainReturnAndControlCEndTheLine(
+    keyCode: UInt16, modifiers: NSEvent.ModifierFlags, characters: String, isEnd: Bool, isReturn: Bool
+  ) {
+    var draft = TerminalLocalDraft()
+    draft.typed("ls")
+    draft.pressed(keyCode: keyCode, modifiers: modifiers, text: characters, characters: characters, composing: false)
+    #expect(draft.mayExist == !isEnd)
+    #expect(draft.returns == (isReturn ? 1 : 0) && draft.lastReturnHadText == isReturn)
+  }
+
+  @Test func aReturnTellsWhetherTheLineHadText() {
+    var draft = TerminalLocalDraft()
+    draft.wrote(Data("ls\r\r".utf8))
+    #expect(draft.returns == 2 && !draft.lastReturnHadText)
+    draft.pasted()
+    draft.wrote(Data("\r".utf8))
+    #expect(draft.returns == 3 && draft.lastReturnHadText)
   }
 
   @Test func automaticLinesWaitForADraftInAnAgentWhoseBoxProwlCannotRead() async {

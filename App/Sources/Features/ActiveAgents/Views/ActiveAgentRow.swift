@@ -7,6 +7,8 @@ struct ActiveAgentRow: View {
   let subtitle: String
   let repositoryColor: RepositoryColorChoice?
   let isDimmed: Bool
+  /// What the agent waits for, when its turn ended and its Mission goes on.
+  var wait: String?
   /// The Island roster also fills the selected row, so its dim can stay light. The sidebar
   /// panel has only the dim to mark the selection, so it passes a stronger value.
   var dimmedOpacity = 0.7
@@ -120,6 +122,8 @@ struct ActiveAgentRow: View {
     }
   }
 
+  private var status: AgentWaitStatus? { .init(entry.displayState, wait: wait) }
+
   private var isStateEmphasized: Bool {
     guard let remote = entry.remote else { return true }
     return RemoteAgentPresentation.emphasizesState(entry.displayState, remote: remote)
@@ -143,6 +147,11 @@ struct ActiveAgentRow: View {
         if entry.displayState == .working, !reduceMotion, isStateEmphasized {
           BaguaWorkingIndicator()
         } else {
+          if let status, status.isUnread {
+            Image(systemName: "circle.fill")
+              .font(.system(size: 6))
+              .accessibilityLabel(Text("Unread"))
+          }
           statusText
         }
       }
@@ -156,9 +165,12 @@ struct ActiveAgentRow: View {
   }
 
   private var statusText: some View {
-    Text(entry.remote?.isStateKnown == false ? String(localized: "Unknown") : entry.displayState.label)
-      .font(.caption2.weight(.semibold))
-      .lineLimit(1)
+    Text(
+      entry.remote?.isStateKnown == false
+        ? String(localized: "Unknown") : status?.label ?? entry.displayState.label
+    )
+    .font(.caption2.weight(.semibold))
+    .lineLimit(1)
   }
 }
 
@@ -200,6 +212,21 @@ struct BaguaWorkingIndicator: View {
       .frame(width: frameSize.width, height: frameSize.height)
       .accessibilityHidden(true)
   }
+}
+
+/// The state of an agent that ended its turn and waits for a Mission. "Done" is not true for it, but when the turn was
+/// the one of the person, its end stays unread.
+struct AgentWaitStatus: Equatable {
+  let isUnread: Bool
+  let reason: String
+
+  init?(_ state: AgentDisplayState, wait: String?) {
+    guard let wait, state == .idle || state == .done else { return nil }
+    isUnread = state == .done
+    reason = wait
+  }
+
+  var label: String { String(localized: "agentState.waiting", defaultValue: "Waiting") }
 }
 
 extension AgentDisplayState {

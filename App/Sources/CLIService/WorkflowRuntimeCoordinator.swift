@@ -169,7 +169,7 @@ final class WorkflowRuntimeCoordinator {
     let requestResource = input.contentResource
     let offset = input.contentOffset ?? 0
     do {
-      let payload = try await Task.detached(priority: .utility) {
+      let response = try await Task.detached(priority: .utility) {
         try storage.validate(directory)
         var resources = grant.resources
         if let skill = grant.skill {
@@ -207,7 +207,12 @@ final class WorkflowRuntimeCoordinator {
           total = Int64(full.count)
           next = end < full.count ? Int64(end) : nil
         } else {
-          guard let path = resources[resource] else { throw WorkflowHistoryError.protectedRun }
+          guard let path = resources[resource] else {
+            let ids = ["prompt"] + resources.keys.sorted()
+            return await Self.failure(
+              code: CLIErrorCode.workflowFailed,
+              message: "No such resource for this step. Available IDs: \(ids.joined(separator: ", ")).")
+          }
           let chunk = try storage.readChunk(URL(filePath: path), offset: offset)
           data = chunk.data
           total = chunk.total
@@ -217,16 +222,17 @@ final class WorkflowRuntimeCoordinator {
         let names = resources.sorted { $0.key < $1.key }.map { key, path in
           WorkflowContentResource(id: key, name: String(path.dropFirst(directory.path.count + 1)))
         }
-        return WorkflowContentPayload(
+        let payload = WorkflowContentPayload(
           run: session.run.id.uuidString, invocation: invocation.ordinal, role: role, step: invocation.stepID,
           resource: resource, body: text ?? data.base64EncodedString(), encoding: text == nil ? "base64" : "utf-8",
           resources: names, offset: offset, nextOffset: next, totalBytes: total)
+        return await Self.success(.read(payload))
       }.value
       // Do not return bytes if cancellation or reassignment won during the filesystem read.
       guard assignment() != nil else {
         return Self.failure(code: CLIErrorCode.stepNotExpecting, message: "The task changed during content retrieval.")
       }
-      return Self.success(.read(payload))
+      return response
     } catch {
       return Self.failure(code: CLIErrorCode.workflowFailed, message: "Cannot read the assigned resource: \(error)")
     }

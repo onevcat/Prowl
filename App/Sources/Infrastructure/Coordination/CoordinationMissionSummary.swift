@@ -26,17 +26,19 @@ extension CoordinationStore {
     // A member that started a workflow can end its turn while the agent of a role works.
     var helped: Set<String> = []
     var unseenRoles: [String] = []
+    var blockedRoles: [String] = []
+    var failedRoles: [String] = []
+    var idleRoles: [(name: String, startedBy: String)] = []
     for (pane, surfaceID) in try missionWorkflowPanes(of: mission.id) {
-      // A pane that is not there yet starts its agent.
-      let activity = surfaceID.map(memberActivity) ?? .init(launch: .opening)
-      // A short role can do its work and end before Prowl sees its agent, and the person can delete an ended run.
-      let isOpen = try workflowRun(id: pane.runID).map { $0.finishedAt == nil } ?? false
-      let launch = isOpen ? activity.launch : nil
-      if launch == .unseen { unseenRoles.append(pane.role) }
-      if let member = pane.startedBy,
-        activity.isWorking || activity.hasBackgroundWork || [.opening, .ready].contains(launch)
-      {
+      let activity = try roleActivity(pane, in: surfaceID)
+      if activity.launch == .unseen { unseenRoles.append(pane.role) }
+      if activity.isBlocked { blockedRoles.append(pane.role) }
+      if activity.failed { failedRoles.append(pane.role) }
+      guard let member = pane.startedBy else { continue }
+      if activity.isWorking || activity.hasBackgroundWork || [.opening, .ready].contains(activity.launch) {
         helped.insert(member)
+      } else if activity.launch != .unseen, try isOpen(pane) {
+        idleRoles.append((pane.role, member))
       }
     }
     func activity(_ member: MissionMember) -> MemberActivity {
@@ -45,6 +47,9 @@ extension CoordinationStore {
       return activity
     }
     let gates = try openGates(in: mission.id)
+    let blocked = gates.first { gate in
+      gate.state == .queued && members.contains { $0.agentID == gate.member && $0.state == .gone }
+    }
     return MissionFacts(
       state: mission.state, parent: try party(parentID),
       isParentGone: try parentID != Self.personID && agent(id: parentID)?.state != .live, isSeen: mission.isSeen,
@@ -53,11 +58,13 @@ extension CoordinationStore {
       members: members.map {
         .init(agentID: $0.agentID, party: Self.party($0), state: $0.state, activity: activity($0))
       },
-      tasks: try missionTaskFacts(of: mission.id, party: party),
-      questions: try openQuestions(of: mission.id).map { row in
-        .init(
-          asker: try party(row[0]), receiver: try party(row[1]),
-          returned: row[2] == MissionQuestionKind.returnLimit.rawValue ? try returned(row[3]) : nil)
+      tasks: try missionTaskFacts(of: mission.id, gates: gates, party: party),
+      questions: try openQuestions(of: mission.id).compactMap { row in
+        let isReturnLimit = row[2] == MissionQuestionKind.returnLimit.rawValue
+        // Nobody can decide about a result until its gate ends.
+        if isReturnLimit, gates.contains(where: { $0.task == row[3] }) { return nil }
+        return .init(
+          asker: try party(row[0]), receiver: try party(row[1]), returned: isReturnLimit ? try returned(row[3]) : nil)
       },
       items: try needsYou.map { item in
         switch item.kind {
@@ -71,8 +78,33 @@ extension CoordinationStore {
         guard let run = gate.run else { return false }
         return try workflowRun(id: run)?.state == "needs_attention"
       }?.workflow,
-      gatePending: gates.first?.workflow,
-      unseenRoles: unseenRoles, openWork: try openWork(of: mission.id))
+      gatePending: (blocked ?? gates.first)?.workflow,
+      gateMemberGone: blocked.flatMap { gate in members.first { $0.agentID == gate.member }?.name },
+      unseenRoles: unseenRoles, blockedRoles: blockedRoles, failedRoles: failedRoles,
+      stoppedRoles: try idleRoles.filter { !helped.contains($0.startedBy) }.map {
+        .init(name: $0.name, startedBy: try party($0.startedBy))
+      },
+      wasLeadGone: try mission.state == .interrupted && wasGoneBeforeQuit(members.first(where: \.isLead)),
+      openWork: try openWork(of: mission.id))
+  }
+
+  /// What the agent of a workflow role does now. A short role can do its work and end before Prowl sees its agent, so
+  /// after the end of the run nobody waits for its launch.
+  func roleActivity(_ role: MissionWorkflowPane, in surfaceID: UUID?) throws -> MemberActivity {
+    // A pane that is not there yet starts its agent.
+    var activity = surfaceID.map(memberActivity) ?? .init(launch: .opening)
+    if try !isOpen(role) { activity.launch = nil }
+    return activity
+  }
+
+  /// The person can delete an ended run.
+  private func isOpen(_ role: MissionWorkflowPane) throws -> Bool {
+    try workflowRun(id: role.runID).map { $0.finishedAt == nil } ?? false
+  }
+
+  private func wasGoneBeforeQuit(_ member: MissionMember?) throws -> Bool {
+    guard let id = member?.agentID, let reason = try agent(id: id)?.goneReason else { return false }
+    return reason != .restart
   }
 
   /// The last event that made the Mission `interrupted`.
@@ -97,7 +129,7 @@ extension CoordinationStore {
 
   /// The last brief, the tasks that serve it, and the briefs that members gave to child Missions.
   private func missionTaskFacts(
-    of missionID: String, party: (String?) throws -> MissionSummary.Party
+    of missionID: String, gates: [GateAttempt], party: (String?) throws -> MissionSummary.Party
   ) throws -> [MissionFacts.Task] {
     let tasks = try missionTasks(of: missionID)
     let brief = tasks.last { $0.binding?.task?.isBrief == true }
@@ -127,9 +159,25 @@ extension CoordinationStore {
       let child = task.mission == missionID ? nil : try task.mission.flatMap(mission(id:))
       return .init(
         id: item.record.id, isBrief: isBrief, holder: try child.map { .mission($0.name) } ?? party(binding.agentID),
-        giver: try party(task.giverAgentID), state: state,
-        isPausedChild: child.map { $0.state != .closed && pauses.holds($0.id) } ?? false)
+        giver: try party(task.giverAgentID), state: state, wasAsked: try wasAskedAboutReturn(of: item.record.id, task),
+        childPause: child.flatMap {
+          guard $0.state != .closed, pauses.holds($0.id) else { return nil }
+          return pauses.automatic.contains($0.id) ? .automatic : .person
+        },
+        gate: gates.first { $0.task == item.record.id }?.workflow)
     }
+  }
+
+  /// The party above ended its turn with no decision about this submission.
+  private func wasAskedAboutReturn(of id: String, _ task: AgentDispatchBinding.Assignment) throws -> Bool {
+    guard let number = task.number else { return false }
+    return try !database.run(
+      """
+      SELECT 1 FROM questions q JOIN inbox_items i ON i.id = q.id
+      WHERE q.task_id = ? AND q.state = 'no_answer' AND json_extract(i.header, '$.question_kind') = ?
+        AND json_extract(i.header, '$.task.submission') = CAST(? AS INTEGER)
+      """, [id, MissionQuestionKind.returnLimit.rawValue, String(number)]
+    ).isEmpty
   }
 
   /// The accept of a brief has the same check.

@@ -27,6 +27,7 @@ struct AppFeature {
     var isRunScriptPromptPresented = false
     var runScriptStatusByWorktreeID: [Worktree.ID: Bool] = [:]
     var notificationIndicatorCount: Int = 0
+    var dockCount = 0
     var lastKnownSystemNotificationsEnabled: Bool
     var launchRestoreMode: LaunchRestoreMode
     /// True from launch until the launch layout restore has selected its worktree. The detail
@@ -41,6 +42,7 @@ struct AppFeature {
         && !isRestoringLaunchLayout && launchRestoreMode != .restoreLayout
     }
 
+    var needsYou = NeedsYouFeature.State()
     var hasAppliedInitialViewMode = false
     var suppressLayoutSaveUntilRelaunch = false
     var launchedAt: Date?
@@ -64,6 +66,7 @@ struct AppFeature {
       repositories.showActiveAgentTabTitles = settings.showActiveAgentTabTitles
       repositories.showActiveAgentNames = settings.showActiveAgentNames
       repositories.showSidebarChangeCounts = settings.showSidebarChangeCounts
+      repositories.missions.showsRows = settings.showSidebarMissions
       repositories.activeAgents.sortOrder = settings.activeAgentsSortOrder
       repositories.activeAgents.isIslandEnabled = settings.agentIslandEnabled
       self.repositories = repositories
@@ -84,6 +87,7 @@ struct AppFeature {
     case autoSync(ConfigAutoSyncFeature.Action)
     case commandPalette(CommandPaletteFeature.Action)
     case workflowRuns(WorkflowRunsFeature.Action)
+    case needsYou(NeedsYouFeature.Action)
     case openActionSelectionChanged(OpenWorktreeAction)
     case openActionResetToAutomatic
     case worktreeSettingsLoaded(RepositorySettings, worktreeID: Worktree.ID)
@@ -526,6 +530,7 @@ struct AppFeature {
         state.repositories.showActiveAgentTabTitles = settings.showActiveAgentTabTitles
         state.repositories.showActiveAgentNames = settings.showActiveAgentNames
         state.repositories.showSidebarChangeCounts = settings.showSidebarChangeCounts
+        state.repositories.missions.showsRows = settings.showSidebarMissions
         if state.repositories.activeAgents.sortOrder != settings.activeAgentsSortOrder {
           // Set outside `RepositoriesFeature`, so its `onChange` does not see this change.
           state.repositories.activeAgents.sortOrder = settings.activeAgentsSortOrder
@@ -546,7 +551,7 @@ struct AppFeature {
           settings: state.settings,
           customCommands: state.selectedCustomCommands
         )
-        let badgeCount = settings.showNotificationDotOnDock ? state.notificationIndicatorCount : 0
+        let badgeCount = settings.showNotificationDotOnDock ? state.dockCount : 0
         let cancelIconDetections: Effect<Action> =
           settings.detectRepositoryIconsAutomatically
           ? .none
@@ -1213,12 +1218,17 @@ struct AppFeature {
         )
 
       case .systemNotificationTapped(let worktreeID, let surfaceID):
-        guard state.repositories.worktree(for: worktreeID) != nil else {
+        guard state.repositories.terminalWorktree(for: worktreeID) != nil else {
           notificationJumpLogger.warning("Tapped notification worktree vanished: \(worktreeID)")
           return .none
         }
+        // A plain folder and a workspace have no worktree row: their target is the repository.
+        let isRepository = state.repositories.worktree(for: worktreeID) == nil
+        if isRepository { state.repositories.pendingTerminalFocusWorktreeIDs.insert(worktreeID) }
         return .merge(
-          .send(.repositories(.selectWorktree(worktreeID, focusTerminal: true))),
+          .send(
+            .repositories(
+              isRepository ? .selectRepository(worktreeID) : .selectWorktree(worktreeID, focusTerminal: true))),
           .run { _ in
             _ = await terminalClient.focusSurface(worktreeID, surfaceID)
             await terminalClient.markNotificationsReadForSurface(worktreeID, surfaceID)
@@ -1301,7 +1311,7 @@ struct AppFeature {
                 WorkflowRuntimeNotification(
                   title: notice.title,
                   body: notice.body,
-                  targetSurfaceID: notice.targetSurfaceID, workflowRunID: notice.runID
+                  targetSurfaceID: notice.targetSurfaceID, workflowRunID: notice.runID, subject: notice.subject
                 )
               )
             }
@@ -1312,6 +1322,12 @@ struct AppFeature {
         return .merge(effects)
 
       case .workflowRuns:
+        return .none
+
+      case .needsYou(.delegate(.openPane(let pane))):
+        return .send(.repositories(.showPane(pane)))
+
+      case .needsYou:
         return .none
 
       case .openWorkflowStart(let workflowKey, let worktreeID, let sourceSurfaceID, let forceSheet):
@@ -1378,6 +1394,9 @@ struct AppFeature {
     }
     Scope(state: \.workflowRuns, action: \.workflowRuns) {
       WorkflowRunsFeature()
+    }
+    Scope(state: \.needsYou, action: \.needsYou) {
+      NeedsYouFeature()
     }
     Reduce<State, Action> { state, action in
       // Badge sync must observe the state WorkflowRunsFeature just reduced — running it in

@@ -114,8 +114,7 @@ extension CoordinationStore {
       || !obligations(of: agentID, hasBackgroundWork: false).isEmpty
   }
 
-  /// One notice for each agent that gave this member a task without a result, and for the parent when the lead is
-  /// gone. The person has no inbox: the log and the status show it.
+  /// One notice for each party that gave this member a task without a result, and for the parent when the lead is gone.
   func memberGoneNotices(memberID: String, reason: AgentRecord.GoneReason) throws -> [TaskNotice] {
     guard
       let row = try database.run("SELECT agent_id FROM mission_members WHERE id = ?", [memberID]).first,
@@ -125,25 +124,41 @@ extension CoordinationStore {
     let tasks = try dispatches(
       where: """
         json_extract(binding, '$.task.mission') = ? AND json_extract(binding, '$.agent_id') = ?
-          AND json_extract(binding, '$.task.giverAgentID') IS NOT NULL
           AND json_extract(binding, '$.task.decision') IS NULL AND state IN ('pending', 'interrupted', 'gone')
         """, [mission.id, row[0]])
-    var parent: String?
     // Without its lead a Mission stands still, also when the brief is submitted. A completed one has nothing to do.
-    if member.isLead, mission.state != .completed, case .agent(let id) = mission.parent { parent = id }
-    return givers(of: tasks, startingWith: parent).map { giver in
-      var item = InboxItem(id: UUID().uuidString, kind: .memberGone, sender: "Prowl", wake: true)
+    let needsLead = member.isLead && ![.completed, .closed].contains(mission.state)
+    var givers = self.givers(of: tasks, startingWith: needsLead ? Self.receiverID(mission.parent) : nil)
+    if try knowsMemberIsGone(row[0], in: mission.id) { givers.removeAll { $0 == Self.personID } }
+    return givers.map { giver in
+      var item = InboxItem(
+        id: UUID().uuidString, kind: .memberGone, sender: "Prowl", senderAgentID: row[0], wake: true)
       item.missionID = mission.id
       return TaskNotice(
         recipient: giver, item: item,
         body: Self.memberGoneText(
           member, reason: reason,
-          tasks: tasks.filter { $0.binding?.task?.giverAgentID == giver }))
+          tasks: tasks.filter { $0.binding?.task?.giverID == giver }))
     }
   }
 
+  /// The person got a notice, and the member had no session after it. A resume that fails again is no news.
+  private func knowsMemberIsGone(_ agentID: String, in missionID: String) throws -> Bool {
+    try !database.run(
+      """
+      SELECT 1 FROM inbox_items i JOIN events e ON e.record_id = i.id AND e.kind = 'inbox.queued'
+      WHERE i.agent_id = ?1 AND json_extract(i.header, '$.kind') = 'member_gone'
+        AND json_extract(i.header, '$.mission') = ?2 AND json_extract(i.header, '$.sender_agent_id') = ?3
+        AND e.sequence > (SELECT coalesce(max(sequence), 0) FROM events
+          WHERE record_id = ?3 AND kind IN ('agent.started', 'agent.resumed', 'agent.restarted'))
+      LIMIT 1
+      """, [Self.personID, missionID, agentID]
+    ).isEmpty
+  }
+
+  /// The person can be one of them.
   func givers(of tasks: [AgentDispatchSnapshot], startingWith first: String?) -> [String] {
-    tasks.compactMap { $0.binding?.task?.giverAgentID }.reduce(into: first.map { [$0] } ?? []) { givers, giver in
+    tasks.compactMap { $0.binding?.task?.giverID }.reduce(into: first.map { [$0] } ?? []) { givers, giver in
       if !givers.contains(giver) { givers.append(giver) }
     }
   }

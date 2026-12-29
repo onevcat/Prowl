@@ -186,8 +186,9 @@ final class MissionCommandHandler: CommandHandler {
     case .liveLimit:
       CommandFailure(
         CLIErrorCode.missionLimit,
-        "All Missions together have \(MissionLimits.live) live panes, the maximum. This includes the panes of workflow "
-          + "roles, also after the end of their run. prowl mission status shows them. Close one that is not necessary.")
+        "All Missions together have \(MissionLimits.live) live panes, the maximum. This includes open workflow "
+          + "role panes. Gates close their own role panes when they end. "
+          + "Use prowl mission status to find a pane you can close.")
     case .parentNotDurable:
       CommandFailure(
         CLIErrorCode.missionParentNotDurable,
@@ -241,7 +242,7 @@ final class MissionCommandHandler: CommandHandler {
         id: mission.worktree.id, path: mission.worktree.path, root: mission.worktree.root,
         branch: mission.worktree.branch),
       parent: try .init(mission.parent, in: store),
-      seats: mission.seats.map { .init(name: $0.name, profileID: $0.profileID) },
+      seats: mission.seats.map { .init(name: $0.name, profileID: $0.profileID, gate: mission.submitGates?[$0.name]) },
       members: members.map {
         .init(
           name: $0.name, seat: $0.seat, lead: $0.isLead, state: state($0), agentID: $0.agentID,
@@ -253,7 +254,10 @@ final class MissionCommandHandler: CommandHandler {
         return .init(
           id: item.record.id, brief: task.isBrief == true, member: holder?.name, state: item.record.state,
           isResuming: item.record.state == .interrupted && holder.map(isResuming) == true,
-          assignment: task.assignment, submission: task.number, decision: task.decision)
+          assignment: task.assignment, submission: task.number, decision: task.decision,
+          gate: try task.number.flatMap { number in
+            try store.latestGate(item.record.id, submission: number).map { try store.gateStatus($0) }
+          }, acceptance: task.gateAcceptance)
       },
       progress: try store.latestProgress(of: mission.id).map {
         .init(time: CoordinationStore.eventTime($0.time), text: $0.text)

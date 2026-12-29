@@ -2,7 +2,9 @@ import Foundation
 import GhosttyKit
 
 extension WorktreeTerminalState {
-  func makeLayoutSnapshotWorktree() -> TerminalLayoutSnapshotPayload.SnapshotWorktree? {
+  func makeLayoutSnapshotWorktree(excludingSplits transient: Set<UUID> = []) -> TerminalLayoutSnapshotPayload
+    .SnapshotWorktree?
+  {
     terminalStateLogger.info(
       "[LayoutRestore] makeSnapshot: worktree=\(worktree.id) tabs=\(tabManager.tabs.count)"
     )
@@ -20,7 +22,17 @@ extension WorktreeTerminalState {
         )
         return nil
       }
-      guard let splitRoot = makeLayoutSnapshotNode(from: root) else {
+      // Drop only temporary splits. Keep a dedicated tab intact, including its selection.
+      var savedRoot = root
+      if !transient.isEmpty {
+        let leaves = root.leaves()
+        if leaves.contains(where: { !transient.contains($0.id) }) {
+          for view in leaves where transient.contains(view.id) {
+            savedRoot = savedRoot.remove(.leaf(view: view)) ?? savedRoot
+          }
+        }
+      }
+      guard let splitRoot = makeLayoutSnapshotNode(from: savedRoot) else {
         terminalStateLogger.warning(
           "[LayoutRestore] makeSnapshot: failed to snapshot split tree for tab \(tab.id.rawValue.uuidString)"
         )

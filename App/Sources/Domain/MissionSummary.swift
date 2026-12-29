@@ -27,9 +27,10 @@ nonisolated struct MissionSummary: Equatable, Sendable {
   indirect enum Reason: Equatable, Sendable {
     // Needs you
     case gateAttention(String)
-    case question(String, from: Party)
-    case approval(String, from: Party)
+    case question(String, from: Party, isGone: Bool = false)
+    case approval(String, from: Party, isGone: Bool = false)
     case prompt([Party])
+    case rolePrompt(String)
     case several(Reason, others: Int)
     // Problem
     case interrupted
@@ -42,22 +43,29 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     case memberGone(Party, tasks: Int)
     case memberGoneWithQuestion(Party, asker: Party)
     case taskInterrupted(Party)
+    case runtimeError(Party)
+    case roleError(String)
     case unseen(Party)
     case unseenRole(String)
     // Running
     case gatePending(String)
+    case gateMemberGone(String, String)
     case starting([Party])
     case working([Party], accepted: Int, tasks: Int)
     case background([Party])
     // Waiting
+    case pausedMember(Party)
     case held(Party, messages: Int)
     case answer(asker: Party, receiver: Party)
     case returnLimit(MissionFacts.ReturnedTask, receiver: Party)
-    case decision(holder: Party, giver: Party, MissionFacts.Result)
+    /// `wasAsked`: the question about one more return ended with no decision.
+    case decision(holder: Party, giver: Party, MissionFacts.Result, wasAsked: Bool = false)
     case unread(Party)
     case child(Party, mission: Party)
-    case pausedChild(Party, mission: Party)
+    case pausedChild(Party, mission: Party, cause: MissionStatusPause.Individual)
     case result(Party)
+    /// The agent of a workflow role stopped, and the member that started the workflow waits for it.
+    case role(String, startedBy: Party)
     /// `blocker` is the open work that stops the accept.
     case resultDecision(Party, MissionFacts.Result, blocker: Reason? = nil)
     /// Only as a blocker: a different member asked.
@@ -67,6 +75,16 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     case noTaskAndParentGone
     // Completed
     case accepted
+  }
+
+  /// The question or the request for an approval that the reason names.
+  var questionID: String? {
+    switch reason {
+    case .question(let id, _, _), .approval(let id, _, _), .several(.question(let id, _, _), _),
+      .several(.approval(let id, _, _), _):
+      id
+    default: nil
+    }
   }
 
   /// Nil for a closed Mission: nothing of it can change.
@@ -124,10 +142,20 @@ nonisolated struct MissionFacts: Equatable, Sendable {
     let holder: Party
     var giver = Party.lead
     var state = TaskState.open
-    var isPausedChild = false
+    /// The question about one more return of this result ended with no decision.
+    var wasAsked = false
+    var childPause: MissionStatusPause.Individual?
+    /// The workflow that checks this result now. Its giver gets the result at the end of the workflow.
+    var gate: String?
 
     fileprivate var isOfChildMission: Bool { if case .mission = holder { true } else { false } }
     fileprivate var result: Result? { if case .submitted(let result) = state { result } else { nil } }
+  }
+
+  /// A role of an open workflow run in which nobody works.
+  struct StoppedRole: Equatable, Sendable {
+    let name: String
+    let startedBy: Party
   }
 
   struct ReturnedTask: Equatable, Sendable {
@@ -172,10 +200,17 @@ nonisolated struct MissionFacts: Equatable, Sendable {
   var questions: [Question] = []
   /// The items of this Mission for the person, the oldest first.
   var items: [Item] = []
-  /// The roles of open workflow runs whose agent Prowl did not see in time.
   var gateAttention: String?
   var gatePending: String?
+  var gateMemberGone: String?
+  /// The roles of open workflow runs whose agent Prowl did not see in time.
   var unseenRoles: [String] = []
+  /// The workflow roles whose agent shows a prompt.
+  var blockedRoles: [String] = []
+  var failedRoles: [String] = []
+  var stoppedRoles: [StoppedRole] = []
+  /// Prowl quit while the Mission ran, but its lead was gone before that.
+  var wasLeadGone = false
   /// What stops the result of this Mission, and its accept.
   var openWork: [MissionOpenWork] = []
 }
@@ -192,27 +227,61 @@ nonisolated extension MissionFacts {
 
   /// A pane is there before Prowl sees its agent, and an agent with a task before its first turn. An agent with no task
   /// can rest from the start.
-  private func isStarting(_ member: Member) -> Bool {
+  func isStarting(_ member: Member) -> Bool {
     guard member.state == .live else { return member.state == .starting }
     return switch member.activity.launch {
     case .opening: true
-    case .ready: tasks.contains { $0.holder == member.party && $0.state == .open }
+    case .ready: pause == nil && tasks.contains { $0.holder == member.party && $0.state == .open }
     case .unseen, nil: false
     }
+  }
+
+  /// What a member that ended its turn waits for. Nil when the next step is its own, or when it has nothing to do.
+  func wait(of party: Party) -> Reason? {
+    if let question = questions.first(where: { $0.asker == party }) {
+      return question.returned.map { .returnLimit($0, receiver: question.receiver) }
+        ?? .answer(asker: party, receiver: question.receiver)
+    }
+    // A pause holds the result of a child Mission, and a gate the one of a member. Its giver has nothing to decide.
+    let mine = tasks.filter { !$0.isBrief && $0.giver == party }
+    let held = mine.first { $0.childPause != nil } ?? mine.first { $0.gate != nil }
+    let given = mine.filter { $0.childPause == nil && $0.gate == nil }
+    guard !given.contains(where: { $0.result == .acceptable || $0.result == .failed }) else { return nil }
+    if let task = given.first(where: { $0.state == .open && !isGone($0.holder) }) {
+      return .child(party, mission: task.holder)
+    }
+    if let held { return missing(held) }
+    // The roles of a gate are background work of the member, so the gate comes first.
+    if let task = tasks.first(where: { $0.holder == party && $0.gate != nil }) { return missing(task) }
+    if members.first(where: { $0.party == party })?.activity.hasBackgroundWork == true { return .background([party]) }
+    guard let task = tasks.first(where: { $0.holder == party && $0.result != nil }) else { return nil }
+    return task.result.map { task.isBrief ? resultDecision(of: parent, $0) : missing(task) }
+  }
+
+  /// The agent that started this Mission waits for its result, until something here needs that agent.
+  var isParentWaiting: Bool {
+    parent == .parent && brief?.state == .open && !questions.contains { $0.receiver == .parent }
+  }
+
+  /// The agent that started this Mission has the next step: an answer, or the decision about the result.
+  var needsParent: Bool {
+    parent == .parent && (brief?.result != nil || questions.contains { $0.receiver == .parent })
   }
 
   private var acceptedCount: Int { parts.count { $0.state == .accepted } }
 
   fileprivate var needsYou: Reason? {
     if let gateAttention { return .gateAttention(gateAttention) }
-    guard let item = items.first else {
+    // The person cannot accept a result with open work yet, and other items can end now.
+    let isBlocked = brief?.result == .blocked
+    guard let item = items.first(where: { $0 != .result || !isBlocked }) ?? items.first else {
       let blocked = parties(where: \.isBlocked)
-      return blocked.isEmpty ? nil : .prompt(blocked)
+      return blocked.isEmpty ? blockedRoles.first.map(Reason.rolePrompt) : .prompt(blocked)
     }
     let reason: Reason =
       switch item {
-      case .question(let id, let asker): .question(id, from: asker)
-      case .approval(let id, let asker): .approval(id, from: asker)
+      case .question(let id, let asker): .question(id, from: asker, isGone: isGone(asker))
+      case .approval(let id, let asker): .approval(id, from: asker, isGone: isGone(asker))
       case .returnLimit(let task): .returnLimit(task, receiver: .person)
       case .result: resultDecision(of: .person, brief?.result ?? .acceptable)
       }
@@ -236,8 +305,11 @@ nonisolated extension MissionFacts {
 
   /// Why this task is not accepted.
   private func missing(_ task: Task) -> Reason {
-    if task.isPausedChild { return .pausedChild(task.giver, mission: task.holder) }
-    if let result = task.result { return .decision(holder: task.holder, giver: task.giver, result) }
+    if let pause = task.childPause { return .pausedChild(task.giver, mission: task.holder, cause: pause) }
+    if let gate = task.gate { return .gatePending(gate) }
+    if let result = task.result {
+      return .decision(holder: task.holder, giver: task.giver, result, wasAsked: task.wasAsked)
+    }
     if task.isOfChildMission { return .child(task.giver, mission: task.holder) }
     if let gone = gone(task.holder) { return gone }
     if task.state == .interrupted { return .taskInterrupted(task.holder) }
@@ -247,11 +319,17 @@ nonisolated extension MissionFacts {
     if member?.activity.isWorking == true {
       return .working([task.holder], accepted: acceptedCount, tasks: parts.count)
     }
-    return member?.activity.hasBackgroundWork == true ? .background([task.holder]) : .result(task.holder)
+    return member?.activity.hasBackgroundWork == true ? .background([task.holder]) : stopped(task.holder)
   }
 
+  private func stopped(_ party: Party) -> Reason {
+    stoppedRoles.first { $0.startedBy == party }.map { .role($0.name, startedBy: party) } ?? .result(party)
+  }
+
+  private func isGone(_ party: Party) -> Bool { members.contains { $0.party == party && $0.state == .gone } }
+
   private func gone(_ party: Party) -> Reason? {
-    guard members.contains(where: { $0.party == party && $0.state == .gone }) else { return nil }
+    guard isGone(party) else { return nil }
     let open = parts.count { $0.holder == party && [.open, .interrupted].contains($0.state) }
     return open > 0 ? .memberGone(party, tasks: open) : nil
   }
@@ -260,10 +338,10 @@ nonisolated extension MissionFacts {
     if state == .interrupted {
       // A reopen or a resume still starts the lead.
       if members.contains(where: { $0.party == .lead && $0.state == .starting }) { return nil }
-      return switch interruption {
-      case .quit: .interrupted
-      case .reopen: .leadNotStarted
-      case .resume: .leadLeftResume
+      switch interruption {
+      case .reopen: return .leadNotStarted
+      case .resume: return .leadLeftResume
+      case .quit: if !wasLeadGone || brief?.result != nil { return .interrupted }
       }
     }
     let gone = members.filter { $0.state == .gone }.map(\.party)
@@ -271,12 +349,15 @@ nonisolated extension MissionFacts {
     if gone.contains(.lead), brief?.result == nil {
       return brief == nil || brief?.state == .accepted ? .leadGoneWithNoTask : .leadGone
     }
+    if let gateMemberGone, let gatePending { return .gateMemberGone(gateMemberGone, gatePending) }
     for party in gone {
       if let reason = self.gone(party) { return reason }
       if let question = questions.first(where: { $0.receiver == party }) {
         return .memberGoneWithQuestion(party, asker: question.asker)
       }
     }
+    if let role = failedRoles.first { return .roleError(role) }
+    if let party = parties(where: \.failed).first { return .runtimeError(party) }
     if let member = members.first(where: \.isUnseen) { return .unseen(member.party) }
     if let role = unseenRoles.first { return .unseenRole(role) }
     // A member that starts again continues its task.
@@ -303,7 +384,16 @@ nonisolated extension MissionFacts {
   /// its result, and the lead cannot send its own before that.
   fileprivate var waiting: Reason {
     // A queued report from a paused child does not mean the parent has a draft.
-    if let task = tasks.first(where: \.isPausedChild) { return missing(task) }
+    if let task = tasks.first(where: { $0.childPause != nil }) { return missing(task) }
+    if pause != nil,
+      let member = members.first(where: { member in
+        member.state == .live
+          && (member.activity.heldMessages > 0
+            || member.activity.launch == .ready && tasks.contains { $0.holder == member.party && $0.state == .open })
+      })
+    {
+      return .pausedMember(member.party)
+    }
     if let member = members.first(where: { $0.state == .live && $0.activity.heldMessages > 0 }) {
       return .held(member.party, messages: member.activity.heldMessages)
     }
@@ -314,17 +404,46 @@ nonisolated extension MissionFacts {
     if let task = tasks.first(where: { !$0.isBrief && $0.result != nil }) { return missing(task) }
     let unread = openWork.first { if case .unread = $0 { true } else { false } }
     if let unread { return blocker(unread) }
-    if let task = parts.first(where: { $0.state == .open }) { return .result(task.holder) }
+    if let task = parts.first(where: { $0.state == .open }) { return stopped(task.holder) }
     if let task = tasks.first(where: \.isOfChildMission) { return .child(task.giver, mission: task.holder) }
     switch brief?.state {
     case .submitted(let result): return resultDecision(of: parent, result)
-    case .open, .interrupted: return .result(.lead)
+    case .open, .interrupted: return stopped(.lead)
     case .accepted, nil: return isParentGone ? .noTaskAndParentGone : .noTask(parent)
     }
   }
 }
 
+nonisolated extension MissionSummary {
+  /// What the person must look at. Nil while a Mission needs nobody.
+  enum Attention: Equatable, Sendable {
+    case needsYou
+    case problem
+    /// The Mission is completed, and the person did not see that.
+    case completed
+  }
+
+  var attention: Attention? {
+    switch state {
+    case .needsYou: .needsYou
+    case .problem: .problem
+    case .completed: isSeen == false ? .completed : nil
+    case .running, .waiting: nil
+    }
+  }
+}
+
 // MARK: - Text
+
+nonisolated extension MissionSummary.Attention {
+  var label: String {
+    switch self {
+    case .needsYou: String(localized: "Needs you")
+    case .problem: String(localized: "Problem")
+    case .completed: String(localized: "Completed")
+    }
+  }
+}
 
 nonisolated extension MissionSummary.Party {
   var name: String {
@@ -359,10 +478,12 @@ nonisolated extension MissionSummary {
 nonisolated extension MissionSummary.Reason {
   var text: String {
     switch self {
-    case .question(let id, let asker):
-      String(localized: "\(asker.start) asks you a question (\(id)). Read it in Needs You.")
-    case .approval(let id, let asker):
-      String(localized: "\(asker.start) asks for your approval (question \(id)). Read it in Needs You.")
+    case .question(_, let asker, let isGone):
+      String(localized: "\(asker.start) asks you a question. Read it in Needs You.")
+        + (isGone ? Self.gone(asker) : "")
+    case .approval(_, let asker, let isGone):
+      String(localized: "\(asker.start) asks for your approval. Read it in Needs You.")
+        + (isGone ? Self.gone(asker) : "")
     case .several(let reason, let others): reason.text + Self.more(others)
     case .prompt(let members):
       if members.count == 1 {
@@ -373,7 +494,18 @@ nonisolated extension MissionSummary.Reason {
     case .interrupted, .leadNotStarted, .leadLeftResume, .leadGone, .leadGoneWithNoTask, .memberGone,
       .memberGoneWithQuestion, .taskInterrupted, .unseen, .unseenRole:
       problemText
+    case .rolePrompt(let role):
+      String(
+        localized: "The agent of the workflow role “\(role)” shows a prompt in its pane and waits for your answer.")
+    case .roleError(let role):
+      String(localized: "The workflow role “\(role)” stopped with an error. Check its pane before you try again.")
+    case .runtimeError(let member):
+      String(localized: "\(member.start) stopped with an error. Check its pane before you try again.")
     case .gateAttention(let workflow): String(localized: "The gate \(workflow) needs your attention.")
+    case .gateMemberGone(let member, let workflow):
+      String(
+        localized:
+          "Gate \(workflow) waits for \(member). Resume the member with prowl mission assign \(member) --resume.")
     case .gatePending(let workflow): String(localized: "Waiting for the gate \(workflow).")
     case .starting(let members):
       if members.count == 1 {
@@ -430,6 +562,7 @@ nonisolated extension MissionSummary.Reason {
 
   private var waitingText: String {
     switch self {
+    case .pausedMember(let member): String(localized: "\(member.start) waits for the pause to end.")
     // The usual cause is a draft that somebody forgot.
     case .held(let member, let messages):
       (messages == 1
@@ -443,22 +576,32 @@ nonisolated extension MissionSummary.Reason {
     case .returnLimit(let task, let receiver):
       String(localized: "The task \(task.id) of \(task.holder.name) was returned too many times.") + " "
         + String(localized: "\(receiver.start) must decide what to do with it.")
-    case .decision(let holder, let giver, .failed):
+    case .decision(let holder, let giver, let result, wasAsked: true):
+      Self.decision(holder: holder, giver: giver, result).text + " "
+        + String(localized: "Its question about one more return got no decision.")
+    case .decision(let holder, let giver, .failed, _):
       String(localized: "\(holder.start) could not do its task. \(giver.start) must return or cancel it.")
-    case .decision(let holder, let giver, .blocked):
+    case .decision(let holder, let giver, .blocked, _):
       String(localized: "\(holder.start) sent its result, but \(giver.name) cannot accept it yet.") + " "
         + String(localized: "That Mission has open work.")
     case .unread(let member): String(localized: "\(member.start) did not read a message.")
     case .unanswered(let member):
       String(localized: "\(member.start) did not answer a question of another member.")
-    case .decision(let holder, let giver, .acceptable):
+    case .decision(let holder, let giver, .acceptable, _):
       String(localized: "\(holder.start) sent its result. \(giver.start) must accept or return it.")
-    case .pausedChild(let party, let mission):
+    case .pausedChild(let party, let mission, .automatic):
+      String(localized: "\(party.start) waits for \(mission.name), which Prowl paused automatically.")
+    case .pausedChild(let party, let mission, .person):
       String(localized: "\(party.start) waits for \(mission.name), which you paused.")
     case .child(let party, let mission):
       String(localized: "\(party.start) waits for the result of \(mission.name).")
     case .result(let party):
       String(localized: "\(party.start) stopped and did not send its result. The Mission waits for it.")
+    case .role(let role, let starter):
+      String(
+        localized: """
+          The agent of the workflow role “\(role)” stopped, and \(starter.name) waits for its workflow. Check its pane.
+          """)
     case .resultDecision(let party, .failed, _):
       String(localized: "The lead could not do the work. \(party.start) must return or cancel it.")
     case .resultDecision(let party, .blocked, let blocker):
@@ -473,6 +616,10 @@ nonisolated extension MissionSummary.Reason {
     case .noTask(let party): String(localized: "The lead has no task. It waits for work from \(party.name).")
     default: ""
     }
+  }
+
+  private static func gone(_ asker: MissionSummary.Party) -> String {
+    " " + String(localized: "\(asker.start) is gone, and gets your answer when it is back.")
   }
 
   private static func more(_ count: Int) -> String {

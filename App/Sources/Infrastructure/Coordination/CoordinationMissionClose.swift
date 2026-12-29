@@ -79,6 +79,7 @@ extension CoordinationStore {
         try database.run("DELETE FROM mission_panes WHERE mission_id = ? AND state = 'starting'", [id])
         try database.run("DELETE FROM mission_members WHERE mission_id = ? AND agent_id = ''", [id])
         try database.run("UPDATE mission_panes SET state = 'ended' WHERE mission_id = ?", [id])
+        if pauses.automatic.contains(id) { try retirePauseNotice(of: id) }
         try setState(state, of: id, actor: actor)
       }
       for (agentID, id) in parents where !members.contains(agentID) {

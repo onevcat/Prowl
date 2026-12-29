@@ -100,14 +100,19 @@ extension CoordinationStore {
     var item = item
     item.question = receipt
     try writeBody(text) { name in
-      try database.run(
-        "INSERT INTO questions(id, asker, receiver, task_id, state, reply_id) VALUES (?, ?, ?, ?, 'open', '')",
-        [item.id, asker, receiver, item.task?.id ?? ""])
-      try event("question.asked", id: item.id, actor: Self.actor)
+      try registerQuestion(item, from: asker, to: receiver)
       try insertInbox(item, for: receiver, name: name, actor: Self.actor)
     }
     offerQuestion(TaskNotice(recipient: receiver, item: item, body: text))
     return receipt
+  }
+
+  /// The caller publishes the inbox item in the same transaction.
+  func registerQuestion(_ item: InboxItem, from asker: String, to receiver: String) throws {
+    try database.run(
+      "INSERT INTO questions(id, asker, receiver, task_id, state, reply_id) VALUES (?, ?, ?, ?, 'open', '')",
+      [item.id, asker, receiver, item.task?.id ?? ""])
+    try event("question.asked", id: item.id, actor: Self.actor)
   }
 
   private func child(of id: String) throws -> CoordinationMachine.Question? {
@@ -269,6 +274,8 @@ extension CoordinationStore {
       try event(late ? "question.late" : "question.answered", id: id, actor: Self.actor)
       try insertInbox(item, for: original.asker, name: name, actor: Self.actor)
       if !late {
+        let missions = try [original.asker, agent].compactMap { try missionMember(agentID: $0)?.missionID }
+        for mission in Set(missions) { try recordProgress(in: mission) }
         if let child = try child(of: id), child.state == .open {
           withdrawals = try withdrawChain(from: child, actor: Self.actor, caller: agent)
         }
@@ -333,7 +340,7 @@ extension CoordinationStore {
     return notices
   }
 
-  private func inboxOwner(for actor: String) -> String? {
+  func inboxOwner(for actor: String) -> String? {
     guard actor.hasPrefix("pane:"), let pane = UUID(uuidString: String(actor.dropFirst(5))) else { return nil }
     return inboxOwner(at: pane)
   }

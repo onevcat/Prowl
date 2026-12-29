@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "trace": "mission",
+  "roles": ["parent"],
+  "scripts": {
+    "parent": {"[Prowl] Task": [["state", "working"]]},
+    "lead": {"[Prowl] Task": [["state", "working"]]},
+    "dev-1": {"[Prowl] Task": [["state", "working"]]}
+  },
+  "steps": [
+    ["start", "parent", "new", "brief"],
+    ["assign", "one", "dev"],
+    ["done", "one"],
+    ["accept", "one"],
+    ["exchange", "lead", "dev-1"],
+    ["release-loop"],
+    ["report", "brief"],
+    ["accept", "brief"]
+  ],
+  "events": [
+    ["mission.registered", "mission"],
+    ["bound", "brief"],
+    ["member.started", "lead"],
+    ["mission.started", "mission"],
+    ["task.delivered", "brief"],
+    ["task.read", "brief"],
+    ["bound", "one"],
+    ["member.started", "dev-1"],
+    ["task.delivered", "one"],
+    ["task.read", "one"],
+    ["completed", "one"],
+    ["accepted", "one"],
+    ["mission.paused", "mission"],
+    ["mission.continued", "mission"],
+    ["completed", "brief"],
+    ["accepted", "brief"],
+    ["mission.completed", "mission"]
+  ],
+  "restarts": {},
+  "summary": ["completed", "The result is accepted."],
+  "receipts": {}
+}

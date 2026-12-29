@@ -21,6 +21,8 @@ struct ActiveAgentsFeature {
     /// Surface that currently has terminal focus, mirrored from `focusChanged` events.
     /// Used as the anchor for keyboard list navigation; not persisted.
     var focusedSurfaceID: UUID?
+    /// What the agents of Missions wait for, by pane. `RepositoriesFeature` keeps it current.
+    var waits: [UUID: String] = [:]
     var isIslandEnabled = false
     var isIslandRosterExpanded = false
     var islandNavigation = AgentIslandNavigation()

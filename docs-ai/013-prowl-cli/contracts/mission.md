@@ -18,7 +18,7 @@ any state. Any caller can read.
   "missions": [
     {
       "id": "…", "name": "…", "state": "running", "created": "2026-12-28T00:00:00.000Z",
-      "summary": { "state": "needs_you", "reason": "The lead asks for your approval (question …). Read it in Needs You." },
+      "summary": { "state": "needs_you", "reason": "The lead asks for your approval. Read it in Needs You." },
       "needs_you": [
         { "kind": "approval", "id": "…", "member": "lead", "task": "…", "time": "2026-12-28T00:00:00.000Z" }
       ],
@@ -49,10 +49,23 @@ any state. Any caller can read.
   absent when the parent passed the question on, and `task` when the question names none.
 - `pause` is present only while automatic delivery is on hold for an open Mission. It does not change `state`.
   `all` is true when the person paused all Missions. `individual` is `person` when the person paused this
-  Mission separately, and absent otherwise. Both can apply. `waiting_reports` counts queued reports to the
-  parent agent, not reports that the person can already read and decide. `reason` tells the person how to
+  Mission separately, `automatic` when Prowl paused it after repeated wakes without progress, and absent
+  otherwise. Both the global and individual pauses can apply. `waiting_reports` counts queued reports to the
+  parent agent, not reports that the person can already read and decide. `waiting_inbox` is present when
+  other items are queued in member inboxes or notices about the child wait for its parent. It includes
+  silent notices but not tasks, read items, past prompts or the reports above. `reason` tells the person how to
   end the pause in Active Agents or the Command Palette. No agent command can end a pause. The text
   output shows this reason once. The summary starts with it and keeps the current description of the work.
+- An automatic pause puts one `mission_paused` item in the parent agent's inbox. It wakes that agent
+  once unless its own Mission is paused. This notice does not count toward any Mission's wake limit.
+  It expires when the pause ends or the child closes. Reopening does not send another notice.
+  If the automatic pause still applies, `mission reopen` says so on its first line and returns
+  `pause.individual: automatic` in JSON.
+- A permission request in a member or workflow pane adds one silent `member_blocked` inbox item
+  for the lead. It does not start a turn or count as an automatic wake.
+  The lead cannot answer it. When the prompt clears, the notice leaves the unread list. A read by ID
+  returns `historical: true`. The lead does not receive a notice about its own pane. A failed turn
+  shows a problem in the summary until a new turn starts or the pane closes.
 - `worktree.branch` is the branch at the start.
 - `parent.kind` is `person` or `agent`. Only an agent has `agent_id`.
 - A member is `starting`, `live`, `unconfirmed`, `gone` or `dismissed`. An `unconfirmed` member has an open pane, but
@@ -64,7 +77,8 @@ any state. Any caller can read.
   starts again now and continues it: do not give this work again. It is absent when the member did not come back.
 - `progress` has the `time` and the `text` of the last progress report. It is absent before the first one.
 - `workflow_panes` has the open panes of the workflow runs that a member started, and `member` is that member. Such a
-  pane counts for the limit of 20 live panes until it closes or its agent ends, also when its run ended or was cancelled.
+  pane counts for the limit of 20 live panes until it closes or its agent ends, even after an ordinary run ends.
+  A gate closes its own role panes on completion, failure or cancellation.
   It is `starting`, with no `pane_id`, or `live`.
 
 ## `prowl mission log <mission> [--after <sequence>] [--limit <count>]`
@@ -95,11 +109,17 @@ paused, the command fails with `MISSION_STATE_CONFLICT` before it creates a work
 | Option | Meaning |
 | --- | --- |
 | `--seat <seat>=<profile>` | A seat and the name or ID of its Agent Profile. One to six. `lead` is required. A name uses `a-z`, `0-9` and `-`, and does not end with `-` and a number |
+| `--gate <seat>=prowl.review-loop` | Require Review Loop for successful answers from this worker seat. Use once per seat. Requires `--adhoc` and a matching `--seat` other than `lead` |
 | `--worktree <worktree>` | The worktree, by ID, path or name. The default is the worktree of the calling pane |
 | `--new-worktree <repository>` | Create the worktree first, with `--branch`, `--base` and `--fetch` as in `worktree create` |
 | `--brief <file or ->` | The first task of the lead. An agent must give it |
 | `--protocol <file or ->` | Instructions of this team, at most 32 KiB. Each member gets the same text |
 | `--name <name>` | One line. The default is the name of the worktree |
+
+An unknown workflow has no verdict mapping and is rejected. The gate stays on the seat after a resume
+or reopen. In `mission status`, `seats[].gate` names the workflow and `tasks[].gate` shows the current
+attempt, state and any request for help. Pending gate notifications to the lead count toward
+`pause.waiting_inbox`. See [submit gate attempts](agents-wait.md#submit-gate-attempts).
 
 The parent is the agent of the calling pane, or the person when that pane has no agent. An agent needs a live
 record and a native session. When a start fails, nothing of it stays, except a new worktree: its message gives the

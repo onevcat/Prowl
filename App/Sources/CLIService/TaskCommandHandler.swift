@@ -130,12 +130,22 @@ final class TaskCommandHandler: CommandHandler {
     case .noGate:
       return CommandError(
         code: CLIErrorCode.taskInvalidDecision, message: "Task \(input.id) has no gate attempt to retry or cancel.")
-    case .gateOpen:
+    case .unverified(let review, let current):
+      let why =
+        review?.covers(current) == true
+        ? "Gate verdict: \(review?.verdict.rawValue ?? "unknown")." : "Coverage not verified."
+      return CommandError(
+        code: CLIErrorCode.taskInvalidDecision,
+        message:
+          "\(why) At review: \(TaskGateReview.version(review?.review)). "
+          + "At gate end: \(TaskGateReview.version(review?.end)). Now: \(TaskGateReview.version(current)). "
+          + "Retry the gate or supply --reason to accept this version.")
+    case .gateOpen(let gate):
       return CommandError(
         code: CLIErrorCode.taskInvalidDecision,
         message: "Wait for the gate to finish. The task giver or the person can cancel it with "
-          + "prowl task gate \(input.id) --assignment <n> --submission <s> --attempt <a> --cancel. "
-          + "Get the current numbers from prowl task read \(input.id).")
+          + "prowl task gate \(gate.task) --assignment \(gate.assignment) --submission \(gate.submission) "
+          + "--attempt \(gate.attempt) --cancel")
     case .failedAnswer:
       return CommandError(code: CLIErrorCode.taskInvalidDecision, message: "A failed answer cannot be accepted.")
     case .invalid:
@@ -245,19 +255,49 @@ final class TaskCommandHandler: CommandHandler {
       return try RawJSON(encoding: await answer(input, pane: pane))
     case .accept, .return, .cancel, .move:
       let caller = try party(pane, in: input.id, context: context)
-      let result = try await queue.afterSubmission(input.id) { [self] in
-        try queue.deferringNotices { try decide(input, caller: caller, pane: pane) }
-      }
-      if !result.replayed, result.snapshot.record.state == .pending, let binding = result.snapshot.binding {
-        let pane = binding.surfaceID.uuidString
-        if queue.messages(for: pane).first?.id == input.id {
-          await queue.flush(pane)
-        }
-      }
+      let result = try await settle(input, caller: caller, sender: AgentMessageLine.sender(senderLabel(pane)))
       return try read(
         result.snapshot, caller: caller, prompt: result.prompt, reason: result.reason, replayed: result.replayed,
         question: result.question)
     }
+  }
+
+  /// The answer of the person in the app. No command can give each of these answers.
+  func decideInApp(_ input: TaskInput, about subject: NeedsYouDecision.Subject) async -> NeedsYouFailure? {
+    // The app makes all other values, so only the reason of the person can break a rule.
+    guard input.validationErrorMessage == nil else { return .invalidText }
+    do {
+      _ = try await settle(input, caller: .person, sender: TaskParty.person.stored, inApp: subject)
+      return nil
+    } catch {
+      return NeedsYouFailure(error)
+    }
+  }
+
+  private func settle(
+    _ input: TaskInput, caller: TaskParty, sender: String, inApp subject: NeedsYouDecision.Subject? = nil
+  ) async throws -> AgentDispatchStore.TaskReviewResult {
+    let measured: TaskFacts?
+    if input.action == .accept, input.attempt != nil,
+      let target = try store.readableTask(id: input.id, party: caller).binding?.target,
+      store.canMeasureFacts(for: input.id)
+    {
+      measured = await facts(target)
+    } else {
+      measured = nil
+    }
+    let result = try await queue.afterSubmission(input.id) { [self] in
+      try queue.deferringNotices {
+        try decide(input, caller: caller, sender: sender, inApp: subject, measured: measured)
+      }
+    }
+    if !result.replayed, result.snapshot.record.state == .pending, let binding = result.snapshot.binding {
+      let pane = binding.surfaceID.uuidString
+      if queue.messages(for: pane).first?.id == input.id {
+        await queue.flush(pane)
+      }
+    }
+    return result
   }
 
   private func read(
@@ -295,7 +335,10 @@ final class TaskCommandHandler: CommandHandler {
     }
     payload.viewer = caller == .pane(binding.surfaceID) ? .holder : .giver
     if task.mission != nil, let number = payload.submission {
-      payload.gate = try store.coordination?.latestGate(item.record.id, submission: number)?.payload
+      if let store = store.coordination, let gate = try store.latestGate(item.record.id, submission: number) {
+        payload.gate = try store.gatePayload(gate)
+        payload.gate?.acceptance = task.gateAcceptance
+      }
     }
     payload.awaitingDecision = payload.submission != nil && task.decision == nil && payload.gate?.isOpen != true
     return try RawJSON(encoding: payload)
@@ -341,10 +384,11 @@ final class TaskCommandHandler: CommandHandler {
   }
 
   private func decide(
-    _ input: TaskInput, caller: TaskParty, pane: CallerPane
+    _ input: TaskInput, caller: TaskParty, sender: String, inApp subject: NeedsYouDecision.Subject?,
+    measured: TaskFacts?
   ) throws -> AgentDispatchStore.TaskReviewResult {
     let result = try store.reviewTask(
-      input, party: caller, sender: AgentMessageLine.sender(senderLabel(pane)),
+      input, party: caller, sender: sender, inApp: subject, measured: measured,
       moveTarget: { try destination($0, of: input.id) },
       holderPane: holderPane,
       checkReturn: { binding in

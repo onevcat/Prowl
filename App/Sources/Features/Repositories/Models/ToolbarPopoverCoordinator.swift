@@ -56,6 +56,8 @@ final class ToolbarPopoverCoordinator {
     showPinned(destination)
   }
 
+  func isPinned(_ destination: Destination) -> Bool { pinned == destination }
+
   func dismiss(_ destination: Destination) {
     guard presented == destination else { return }
     closeTask?.cancel()

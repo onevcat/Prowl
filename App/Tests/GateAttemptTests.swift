@@ -28,6 +28,12 @@ struct GateAttemptTests {
       """, [id])
   }
 
+  @Test func thePaneLimitExplainsGateCleanup() {
+    let message = MissionCommandHandler.failure(MissionRefusal.liveLimit).error.message
+    #expect(message.contains("Gates close their own role panes"))
+    #expect(message.contains("prowl mission status"))
+  }
+
   private func answer(_ id: String, success: Bool = true) async -> CommandError? {
     await team.run(TaskInput(action: success ? .done : .fail, id: id, assignment: 1, summary: "Report"), from: dev)
       .error
@@ -49,7 +55,9 @@ struct GateAttemptTests {
     #expect(try store.obligations(of: giver, hasBackgroundWork: false).allSatisfy { $0.record != first })
     #expect(try store.readyGates().map(\.task) == [second])
     let accept = TaskInput(action: .accept, id: second, assignment: 1, submission: 1)
-    #expect(await team.run(accept, from: lead).error?.code == CLIErrorCode.taskInvalidDecision)
+    let error = try #require(await team.run(accept, from: lead).error)
+    #expect(error.code == CLIErrorCode.taskInvalidDecision)
+    #expect(error.message.contains("prowl task gate \(second) --assignment 1 --submission 1 --attempt 1 --cancel"))
     let gate = try #require(try store.latestGate(second))
     try store.finishGate(gate, outcome: .refused)
     try store.finishGate(gate, outcome: .refused)
@@ -250,6 +258,17 @@ extension GateAttemptTests {
     try team.store.saveWorkflowRun(row, gate: gate)
     let record = try #require(try team.store.mission(id: mission))
     #expect(try team.store.missionSummary(of: record, needsYou: [])?.reason == .gatePending(gate.workflow))
+    let facts = try team.store.missionFacts(of: record, needsYou: [])
+    #expect([.lead, .member("dev-1")].allSatisfy { facts.wait(of: $0) == .gatePending(gate.workflow) })
+    let maker = PaneMaker(surfaceID: dev, agentID: team.agentID(dev))
+    let launch = try #require(
+      try team.store.reserve(MissionWorkflowPane(runID: id, role: "reviewer"), startedBy: maker))
+    let reviewer = UUID()
+    try team.store.bind(launch, to: reviewer, agentID: nil)
+    team.store.memberActivity = { .init(isWorking: $0 == reviewer) }
+    let working = try team.store.missionFacts(of: record, needsYou: [])
+    #expect(working.members.contains { $0.activity.hasBackgroundWork })
+    #expect([.lead, .member("dev-1")].allSatisfy { working.wait(of: $0) == .gatePending(gate.workflow) })
     try team.store.database.run("UPDATE workflow_runs SET state = 'needs_attention' WHERE id = ?", [id.uuidString])
     #expect(try team.store.missionSummary(of: record, needsYou: [])?.reason == .gateAttention(gate.workflow))
     #expect(try team.store.readyGates().isEmpty)
@@ -266,5 +285,234 @@ extension GateAttemptTests {
     try team.restart()
     #expect(try team.store.unreadInbox(for: giver).filter { $0.kind == .submission }.count == 1)
     #expect(try team.store.readyGates().isEmpty)
+  }
+}
+
+extension GateAttemptTests {
+  private func review(_ outcome: String, end: String = "A") async throws -> GateAttempt {
+    let store = team.store
+    try store.database.run(
+      "UPDATE missions SET body = json_set(body, '$.submitGates.dev', ?) WHERE id = ?",
+      [MissionStartInput.reviewLoop, mission])
+    #expect(await answer(first) == nil)
+    let gate = try #require(try store.latestGate(first))
+    let evidence = GateEvidence(
+      state: ["outcome": .string(outcome)], summary: "Reviewed.",
+      review: TaskFacts(head: "A", changedFiles: 0), end: TaskFacts(head: end, changedFiles: 0))
+    try store.finishGate(gate, outcome: .completed, evidence: evidence.encoded())
+    return try #require(try store.latestGate(first))
+  }
+
+  @Test(arguments: ["needs_attention", "running", "completed"], [true, false])
+  func retryOnlyTheCurrentGateNotice(_ state: String, failLookup: Bool) async throws {
+    let store = team.store
+    #expect(await answer(first) == nil)
+    let gate = try #require(try store.latestGate(first))
+    let id = UUID()
+    let date = Date()
+    func row(_ value: String) -> WorkflowHistoryIndex {
+      WorkflowHistoryIndex(
+        id: id, name: "Review", worktreeID: "tree", root: "/project",
+        status: .init(state: value, step: "review", dependent: nil, attention: nil),
+        startedAt: date, updatedAt: date, finishedAt: value == "completed" ? date : nil,
+        directory: "missing", sourcePaneID: dev, participants: [:], sessions: [:])
+    }
+    try store.saveWorkflowRun(row("running"), gate: gate)
+    // Shadow the gate table on this connection so the first query fails before any write.
+    if failLookup {
+      try store.database.run("CREATE TEMP TABLE gate_attempts(unavailable TEXT)")
+    } else {
+      try store.database.run(
+        "CREATE TRIGGER refuse BEFORE INSERT ON inbox_items BEGIN SELECT RAISE(ABORT, 'full'); END")
+    }
+    var scheduled = false
+    store.gatesChanged = { scheduled = true }
+    #expect(throws: (any Error).self) { try store.saveWorkflowRun(row("needs_attention")) }
+    #expect(scheduled)
+    #expect(try store.workflowRun(id: id)?.state == "running")
+    #expect(!store.retryGateProgress { _ in row("needs_attention") })
+    try store.database.run(failLookup ? "DROP TABLE temp.gate_attempts" : "DROP TRIGGER refuse")
+    #expect(store.retryGateProgress { _ in row(state) })
+    #expect(store.retryGateProgress { _ in row("needs_attention") })
+    let notices = try store.unreadInbox(for: gate.giver).filter { $0.task?.id == first }
+    #expect(notices.count == (state == "needs_attention" ? 1 : 0))
+    let payload = try await team.run(TaskInput(action: .read, id: first), from: lead).get(TaskReadPayload.self)
+    #expect((payload.gate?.attention != nil) == (state == "needs_attention"))
+  }
+
+  @Test func attentionExplainsTheCauseAndAvailableAction() {
+    let reason = "The reviewer is blocked."
+    func explanation(_ actions: [WorkflowAttentionAction]) -> String {
+      let attention = WorkflowRunRecord.Attention(
+        reason: "blocked", message: reason, actions: actions, step: "review", role: "reviewer", ordinal: 2, issues: nil)
+      return CoordinationStore.gateAttention(
+        WorkflowHistoryIndex(
+          id: UUID(), name: "Review", worktreeID: "tree", root: "/project",
+          status: .init(state: "needs_attention", step: nil, dependent: nil, attention: attention),
+          startedAt: Date(), updatedAt: Date(), finishedAt: nil, directory: "missing", sourcePaneID: dev,
+          participants: [:], sessions: [:]))
+    }
+    let text = explanation([.focusPane, .retry, .cancel])
+    #expect(text.contains(reason) && text.contains("Retry") && text.contains("panel"))
+    #expect(!explanation([.focusPane, .cancel]).contains("Retry"))
+  }
+
+  @Test(arguments: [true, false])
+  func gateAttentionNotifiesOnceAndRetractsOnResume(paneFirst: Bool) async throws {
+    let store = team.store
+    #expect(await answer(first) == nil)
+    let gate = try #require(try store.latestGate(first))
+    let id = UUID()
+    func row(_ state: String) -> WorkflowHistoryIndex {
+      WorkflowHistoryIndex(
+        id: id, name: "Review", worktreeID: "tree", root: "/project",
+        status: .init(state: state, step: "review", dependent: nil, attention: nil),
+        startedAt: Date(), updatedAt: Date(), finishedAt: nil, directory: "missing", sourcePaneID: dev,
+        participants: [:], sessions: [:])
+    }
+    try store.saveWorkflowRun(row("running"), gate: gate)
+    let launch = try #require(
+      try store.reserve(
+        MissionWorkflowPane(runID: id, role: "reviewer"),
+        startedBy: PaneMaker(surfaceID: dev, agentID: team.agentID(dev))))
+    let reviewer = UUID()
+    try store.bind(launch, to: reviewer, agentID: nil)
+    try store.setPaused(true, missionID: mission)
+    let record = try #require(try store.mission(id: mission))
+    if paneFirst { try store.notifyLeadOfPermission(at: reviewer, id: "permission") }
+    try store.saveWorkflowRun(row("needs_attention"))
+    if !paneFirst { try store.notifyLeadOfPermission(at: reviewer, id: "permission") }
+    try store.saveWorkflowRun(row("needs_attention"))
+    let notices = try store.unreadInbox(for: gate.giver)
+    #expect(notices.map(\.kind) == [.message])
+    #expect(notices.first?.wake == false)
+    #expect(try store.pauseStatus(of: record)?.waitingReports == 0)
+    #expect(try store.pauseStatus(of: record)?.waitingInbox == 1)
+    let payload = try await team.run(TaskInput(action: .read, id: first), from: lead).get(TaskReadPayload.self)
+    #expect(payload.gate?.attention?.contains("review") == true)
+    #expect(payload.awaitingDecision == false)
+    try store.saveWorkflowRun(row("running"))
+    #expect(try store.pauseStatus(of: record)?.waitingInbox == nil)
+    #expect(try store.unreadInbox(for: gate.giver).allSatisfy { $0.task?.id != first })
+    let active = try #require(try store.latestGate(first))
+    try store.finishGate(active, outcome: .interrupted)
+    #expect(try store.pauseStatus(of: record)?.waitingReports == 0)
+    #expect(try store.pauseStatus(of: record)?.waitingInbox == 1)
+    let notice = try #require(try store.unreadInbox(for: gate.giver).first { $0.kind == .submission })
+    let body = try #require(try store.readInbox(id: notice.id, for: gate.giver)?.body)
+    #expect(body.contains("prowl task gate \(first) --assignment 1 --submission 1 --attempt 1 --retry"))
+    #expect(body.contains("Prowl stopped"))
+    #expect(try store.pauseStatus(of: record)?.waitingInbox == nil)
+  }
+
+  @Test func refusalIncludesTheReasonAndRequiresAnExplanationToAccept() async throws {
+    let store = team.store
+    try store.database.run(
+      "UPDATE missions SET body = json_set(body, '$.submitGates.dev', ?) WHERE id = ?",
+      [MissionStartInput.reviewLoop, mission])
+    #expect(await answer(first) == nil)
+    let gate = try #require(try store.latestGate(first))
+    team.close(dev)
+    let record = try #require(try store.mission(id: mission))
+    #expect(try store.missionSummary(of: record, needsYou: [])?.reason == .gateMemberGone("dev-1", gate.workflow))
+    try store.finishGate(gate, outcome: .refused, evidence: "No pane available.")
+    let notice = try #require(try store.unreadInbox(for: gate.giver).first { $0.kind == .submission })
+    let body = try #require(try store.readInbox(id: notice.id, for: gate.giver)?.body)
+    #expect(body.contains("No pane available."))
+    #expect(body.contains("--attempt 1 --reason -"))
+    #expect(!body.contains("If correct, accept it"))
+    let payload = try await team.run(TaskInput(action: .read, id: first), from: lead).get(TaskReadPayload.self)
+    #expect(payload.gate?.detail == "No pane available.")
+    let ended = try #require(try store.latestGate(first))
+    #expect(try store.gateStatus(ended).description.contains("No pane available."))
+  }
+
+  @Test func aQuestionReplacesTheNoticeAndRetryWithdrawsIt() async throws {
+    let gate = try await review("needs user decision")
+    let store = team.store
+    let inbox = try store.unreadInbox(for: gate.giver)
+    let item = try #require(inbox.first { $0.kind == .question })
+    #expect(try store.question(id: item.id).receiver == gate.giver)
+    #expect(!inbox.contains { $0.kind == .submission })
+    #expect(try store.obligations(of: gate.giver, hasBackgroundWork: false).allSatisfy { $0.record != first })
+    let body = try #require(try store.readInbox(id: item.id, for: gate.giver)?.body)
+    #expect(body.hasPrefix("Question for the lead"))
+    #expect(body.contains("answer"))
+    #expect(body.contains("--attempt 1 --reason -"))
+    #expect(!body.contains("After checking the work, accept it"))
+    #expect(body.components(separatedBy: "Reviewed.").last?.contains("Report") == true)
+    #expect(await team.run(control(first, .retry), from: lead).error == nil)
+    #expect(try store.question(id: item.id).state == .withdrawn)
+    let updated = try #require(try store.readInbox(id: item.id, for: gate.giver)?.body)
+    #expect(updated.contains("attempt 2: queued"))
+  }
+
+  @Test func anAcceptedGateQuestionNoLongerAsksForADecision() async throws {
+    let gate = try await review("needs user decision")
+    let store = team.store
+    let item = try #require(try store.unreadInbox(for: gate.giver).first { $0.kind == .question })
+    let accept = TaskInput(
+      action: .accept, id: first, assignment: 1, submission: 1, reason: "Checked", attempt: 1)
+    #expect(await team.run(accept, from: lead).error == nil)
+    let read = try #require(try store.readInbox(id: item.id, for: gate.giver))
+    #expect(read.item.historical == true)
+    #expect(read.body.contains("No decision required"))
+    #expect(!read.body.contains("--retry"))
+  }
+
+  @Test func acceptanceKeepsTheVersionsAndTheReason() async throws {
+    let gate = try await review("clean", end: "B")
+    let accept = TaskInput(action: .accept, id: first, assignment: 1, submission: 1, attempt: 1)
+    let refusal = await team.run(accept, from: lead).error
+    #expect(refusal?.message.contains("At review: A. At gate end: B.") == true)
+    let confirmed = TaskInput(
+      action: .accept, id: first, assignment: 1, submission: 1, reason: "Checked B", attempt: 1)
+    #expect(await team.run(confirmed, from: lead).error == nil)
+    let decision = try #require(try team.store.dispatch(id: first)?.binding?.task?.gateAcceptance)
+    #expect(decision.reason == "Checked B")
+    #expect(decision.actor == gate.giver)
+    let read = TaskInput(action: .read, id: first)
+    let payload = try await team.run(read, from: lead).get(TaskReadPayload.self)
+    #expect(payload.gate?.acceptance == decision)
+    #expect(payload.gate?.description.contains("Checked B") == true)
+  }
+
+  @Test(arguments: ["not clean", "needs user decision"])
+  func aVerifiedVersionStillNeedsAReasonForAnAdverseVerdict(_ outcome: String) async throws {
+    let gate = try await review(outcome)
+    let current = TaskFacts(head: "A", changedFiles: 0)
+    let store = team.store
+    #expect(try store.gatePayload(gate).review?.covers(current) == true)
+    #expect(throws: (any Error).self) {
+      try store.acceptance(gate, actor: gate.giver, reason: nil, at: current)
+    }
+    let decision = try store.acceptance(gate, actor: gate.giver, reason: "Resolved", at: current)
+    #expect(decision.actor == gate.giver)
+    #expect(decision.description.contains("Accepted by lead at A."))
+  }
+
+  @Test func onlyTheReviewedCleanVersionIsVerified() async throws {
+    let gate = try await review("clean")
+    let clean = TaskFacts(head: "A", changedFiles: 0)
+    let dirty = TaskFacts(head: "A", changedFiles: 1)
+    let review = try #require(try team.store.gatePayload(gate).review)
+    #expect(review.covers(clean))
+    #expect(!review.covers(dirty))
+    #expect(!review.covers(.init(head: "B", changedFiles: 0)))
+    #expect(!review.covers(nil))
+    var evidence = GateEvidence(state: ["outcome": .string("not clean")], summary: "Fix", review: dirty, end: dirty)
+    #expect(!evidence.verdict().covers(dirty))
+    #expect(evidence.verdict().problem == nil)
+    for value in ["", "new value"] {
+      evidence.state = ["outcome": .string(value)]
+      #expect(evidence.verdict().verdict == .notClean)
+      #expect(evidence.verdict().problem != nil)
+    }
+    evidence.state = nil
+    #expect(evidence.verdict().headline(at: nil).contains("missing"))
+    evidence.state = ["outcome": .string("clean")]
+    evidence.summary = " "
+    #expect(evidence.verdict().verdict == .notClean)
+    #expect(evidence.verdict().headline(at: nil).contains("Missing summary"))
   }
 }

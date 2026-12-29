@@ -46,6 +46,29 @@ nonisolated struct WorkflowRunSession: Equatable, Sendable {
     Set(run.bindings.values.compactMap { $0.pane?.surfaceID })
   }
 
+  /// A relaunch can leave an earlier pane behind. Current and picked panes belong to their owners.
+  var gateRolePanes: Set<UUID> {
+    guard gate != nil else { return [] }
+    var launched = Set<UUID>()
+    for (role, binding) in run.bindings where binding.source == .launch {
+      launched.formUnion(run.participants[role, default: []].map(\.surfaceID))
+      if let pane = binding.pane { launched.insert(pane.surfaceID) }
+    }
+    if let source = run.context.sourcePaneID { launched.remove(source) }
+    return launched
+  }
+
+  /// Retry cannot deliver to a pane that still shows the prompt. Keep the original attention
+  /// and its notice until the person clears the block instead of starting another wait.
+  var gatePromptStillOpen: Bool {
+    guard gate != nil, let attention = run.status.attention,
+      case .injectionFailed(.roleBlocked) = attention.reason,
+      let role = attention.role, let pane = run.bindings[role]?.pane,
+      case .object(let values) = run.observations[pane.surfaceID.uuidString]
+    else { return false }
+    return values["state"] == .string("blocked")
+  }
+
   func machine(now: @escaping @Sendable () -> Date, makeToken: @escaping @Sendable () -> String)
     -> WorkflowRunMachine
   {
@@ -95,6 +118,15 @@ struct WorkflowRunsFeature {
 
     var activeSessions: [WorkflowRunSession] {
       sessions.values.filter { !$0.run.status.isTerminal }
+    }
+
+    /// Restoring these temporary splits as shells would take space from the member on every restart.
+    var transientGatePanes: Set<UUID> {
+      var panes = Set<UUID>()
+      for session in activeSessions where session.gate != nil {
+        panes.formUnion(session.gateRolePanes.filter { paneOwners[$0] == session.run.id })
+      }
+      return panes
     }
 
     var recentlyFinishedSessions: [WorkflowRunSession] {
@@ -245,6 +277,7 @@ struct WorkflowRunsFeature {
         session.run.observations = runtime.observe(session.run)
         session.run.captureParticipantSessions()
         var machine = session.machine(now: { timestamp }, makeToken: { generator().uuidString })
+        if userAction == .retry, session.gatePromptStillOpen { return .none }
         let effects = machine.apply(.user(userAction))
         let previous = session.run
         session.run = machine.run
@@ -318,7 +351,8 @@ struct WorkflowRunsFeature {
       title: base.title,
       body: base.body,
       targetSurfaceID: base.targetSurfaceID,
-      postsNotification: !(base.kind == .completed && hasExplicitNotification)
+      postsNotification: !(base.kind == .completed && hasExplicitNotification),
+      subject: base.subject
     )
     return .send(.delegate(.notice(notice)))
   }
@@ -564,7 +598,8 @@ struct WorkflowRunsFeature {
         observers.append(roleWait(runID: runID, surfaceID: surfaceID, ordinal: ordinal))
       case .cancelRoleWait(let ordinal):
         observers.append(.cancel(id: CancelID.roleWait(runID, ordinal)))
-      case .armWatchdog(let request):
+      case .armWatchdog(var request):
+        if session.gate != nil { request.gateStep = session.run.currentInvocation?.kind }
         observers.append(watchdogObserver(runID: runID, request: request))
       case .disarmWatchdog(let ordinal):
         // A re-arm in the same batch replaces the driver through `cancelInFlight`; a lone
@@ -850,7 +885,15 @@ struct WorkflowRunsFeature {
         await send(.event(runID: runID, .deliveryPersistFailed(ordinal: ordinal, reason: "\(error)")))
       }
 
+    case .stateAssigned(let names):
+      if session.gate != nil, names.contains("outcome") {
+        await sampleGate(session, atEnd: false)
+      }
+
     case .persist:
+      if session.gate != nil, session.run.status.isTerminal {
+        await sampleGate(session, atEnd: true)
+      }
       do {
         try store.ensureLayout(runID: runID)
         try store.writeRecord(WorkflowRunRecord(run: session.run))
@@ -866,10 +909,21 @@ struct WorkflowRunsFeature {
     case .finished:
       queue.finish(runID)
       session.run.context.occupancy?.finish()
+      for pane in session.gateRolePanes {
+        _ = runtime.close(session.worktree, pane, runID)
+      }
       if session.gate != nil { runIndex.released(runID) }
       await Self.maintainHistory(historyOperations)
     }
     return .continue
+  }
+
+  private func sampleGate(_ session: WorkflowRunSession, atEnd: Bool) async {
+    do {
+      try await runIndex.gateSample(session.run.id, session.run.context.worktree.rootURL, atEnd)
+    } catch {
+      Self.logger.warning("Could not sample the worktree for a gate.", error: error)
+    }
   }
 
   /// Nothing saves a finished run again, so its last state gets two more tries. The run still holds
@@ -947,7 +1001,7 @@ extension WorkflowRunEffect {
     case .openActivation, .inject, .typeLine, .launch, .runAction, .close: true
     case .awaitRoleIdle, .cancelRoleWait, .materializePrompt, .materializeSkill, .notify,
       .abandonActivation, .completeActivation, .armWatchdog, .disarmWatchdog, .persistDelivery, .persist, .log,
-      .finished, .yieldControl:
+      .finished, .yieldControl, .stateAssigned:
       false
     }
   }

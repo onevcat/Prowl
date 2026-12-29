@@ -93,7 +93,9 @@ extension CoordinationStore {
         lead
       }
     let items = try tasks.compactMap { try dispatch(id: $0) }
-    let notices = givers(of: items, startingWith: above).map { giver in
+    // The person has nothing to do about it, and sees it in the result of the command.
+    let agents = givers(of: items, startingWith: above).filter { $0 != Self.personID }
+    let notices = agents.map { giver in
       var item = InboxItem(id: UUID().uuidString, kind: .memberNewSession, sender: "Prowl", wake: true)
       item.missionID = member.missionID
       return TaskNotice(

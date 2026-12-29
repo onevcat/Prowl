@@ -23,6 +23,7 @@ struct AppFeatureSettingsChangedTests {
     settings.showActiveAgentTabTitles = true
     settings.showActiveAgentNames = false
     settings.showSidebarChangeCounts = false
+    settings.showSidebarMissions = false
     settings.activeAgentsSortOrder = .status
     let store = TestStore(initialState: AppFeature.State()) {
       AppFeature()
@@ -32,6 +33,7 @@ struct AppFeatureSettingsChangedTests {
       $0.repositories.showActiveAgentTabTitles = true
       $0.repositories.showActiveAgentNames = false
       $0.repositories.showSidebarChangeCounts = false
+      $0.repositories.missions.showsRows = false
       $0.repositories.activeAgents.sortOrder = .status
     }
     await store.receive(\.repositories.githubIntegration.setGithubIntegrationEnabled) {
@@ -57,6 +59,15 @@ struct AppFeatureSettingsChangedTests {
     let state = AppFeature.State(settings: SettingsFeature.State(settings: settings))
 
     #expect(!state.repositories.showSidebarChangeCounts)
+  }
+
+  @Test func initialStateCopiesSidebarMissionsSetting() {
+    var settings = GlobalSettings.default
+    settings.showSidebarMissions = false
+
+    let state = AppFeature.State(settings: SettingsFeature.State(settings: settings))
+
+    #expect(!state.repositories.missions.showsRows)
   }
 
   @Test func initialStateCopiesActiveAgentsSortOrder() {

@@ -198,8 +198,15 @@ final class GhosttySurfaceView: NSView, Identifiable {
   /// Keys that answer an agent's prompt do not reach its input box.
   func recordLocalDraft(_ change: (inout TerminalLocalDraft) -> Void) {
     guard isAgentPromptOpen?() != true else { return }
+    let returns = localDraft.returns
     change(&localDraft)
+    if localDraft.returns != returns, !isAutomaticSubmit { onLineSubmitted?(localDraft.lastReturnHadText) }
   }
+
+  /// Prowl presses Return itself, for a line that no person wrote.
+  var isAutomaticSubmit = false
+  /// The key press comes from a phone and answers only the open prompt.
+  var isPromptKey = false
 
   func recordPaste() {
     recordEditingActivity()
@@ -269,6 +276,9 @@ final class GhosttySurfaceView: NSView, Identifiable {
   var onFocusChange: ((Bool) -> Void)?
   var onKeyInput: (() -> Void)?
   var isAgentPromptOpen: (() -> Bool)?
+  /// A person pressed Return, here or on a mirror. `hadText` is false for a line in which nobody typed; it can
+  /// hold a recalled prompt.
+  var onLineSubmitted: ((_ hadText: Bool) -> Void)?
   var onCommittedText: ((String) -> Void)?
   var onMirroredKey: ((MirroredTerminalKey) -> Void)?
   var onFontSizeShortcut: (() -> Void)?

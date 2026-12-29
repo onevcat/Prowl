@@ -16,12 +16,13 @@ enum ActiveAgentRowPresentation {
     for entry: ActiveAgentEntry,
     branchName: String,
     showTabTitles: Bool,
-    showAgentName: Bool = true
+    showAgentName: Bool = true,
+    wait: String? = nil
   ) -> String {
     [
       showAgentName ? nil : entry.displayName,
       showTabTitles ? branchName : paneTitle(for: entry),
-      remoteHelpText(for: entry),
+      stateHelpText(for: entry, wait: wait),
     ]
     .compactMap(\.self)
     .joined(separator: "\n")
@@ -44,8 +45,15 @@ enum ActiveAgentRowPresentation {
     return "\(entry.displayName), \(shownSubtitle)"
   }
 
+  /// Why the state of the row is as it is. The island roster, whose subtitle already shows title and branch, uses it
+  /// alone.
+  static func stateHelpText(for entry: ActiveAgentEntry, wait: String?) -> String? {
+    let lines = [remoteHelpText(for: entry), AgentWaitStatus(entry.displayState, wait: wait)?.reason]
+      .compactMap(\.self)
+    return lines.isEmpty ? nil : lines.joined(separator: "\n")
+  }
+
   /// The reason a remote agent's observation rests on what it does; nil for a local agent.
-  /// The island roster, whose subtitle already shows title and branch, uses it alone.
   static func remoteHelpText(for entry: ActiveAgentEntry) -> String? {
     entry.remote.map(RemoteAgentPresentation.explanation)
   }

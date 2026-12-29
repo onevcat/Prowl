@@ -18,6 +18,14 @@ struct WorktreeRowActivityIndicatorTests {
     #expect(resolve(taskStatus: .running, hasBlockedAgent: true, hasBusyAgent: true) == .blocked)
   }
 
+  /// The rest of the team often still works. A prompt in a pane is the same call for the person.
+  @Test(arguments: [MissionSummary.Attention.needsYou, .problem])
+  func aMissionThatNeedsThePersonWinsOverWork(alert: MissionSummary.Attention) {
+    #expect(resolve(taskStatus: .running, hasBusyAgent: true, missionAlert: alert) == .mission(alert))
+    #expect(resolve(hasBlockedAgent: true, missionAlert: alert) == .blocked)
+    #expect(resolve(isLoading: true, missionAlert: alert) == .progress)
+  }
+
   @Test func workingAgentShowsTheBagua() {
     #expect(resolve(taskStatus: .running, hasBusyAgent: true) == .agentWorking)
   }
@@ -35,6 +43,7 @@ struct WorktreeRowActivityIndicatorTests {
     taskStatus: WorktreeTaskStatus? = nil,
     hasBlockedAgent: Bool = false,
     hasBusyAgent: Bool = false,
+    missionAlert: MissionSummary.Attention? = nil,
     reduceMotion: Bool = false
   ) -> WorktreeRowActivityIndicator {
     WorktreeRowActivityIndicator(
@@ -42,6 +51,7 @@ struct WorktreeRowActivityIndicatorTests {
       taskStatus: taskStatus,
       hasBlockedAgent: hasBlockedAgent,
       hasBusyAgent: hasBusyAgent,
+      missionAlert: missionAlert,
       reduceMotion: reduceMotion
     )
   }

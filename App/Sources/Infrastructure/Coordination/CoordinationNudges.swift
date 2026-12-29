@@ -130,7 +130,9 @@ extension CoordinationStore {
         FROM dispatches d
         WHERE d.state = 'completed' AND json_extract(d.binding, '$.task.giverAgentID') = ?1
           AND json_extract(d.binding, '$.task.decision') IS NULL AND \(Self.followsTask)
-          AND NOT EXISTS (SELECT 1 FROM gate_attempts WHERE task = d.id AND state IN ('queued','running'))
+          AND NOT EXISTS (
+            SELECT 1 FROM gate_attempts g LEFT JOIN questions q ON q.id = g.notice
+            WHERE g.task = d.id AND (g.state IN ('queued','running') OR q.state = 'open'))
         UNION ALL
         SELECT 'held', d.id, json_extract(d.binding, '$.task.assignment'),
           ?2 = '1' OR \(asked) OR \(askedBelow) OR EXISTS (
@@ -179,7 +181,7 @@ extension CoordinationStore {
     let id = obligation.record
     var progress = obligation.progress ?? .init()
     let event: String
-    let notice: TaskNotice?
+    var notice: TaskNotice?
     switch step {
     case .clear:
       try clearNudge(id)
@@ -194,15 +196,26 @@ extension CoordinationStore {
       return try expireQuestion(id)
     case .nudge:
       let reminder = try taskReminder(id, for: agent)
-      progress = .init(nudge: reminder.item.id)
+      progress = .init(nudge: reminder.item.id, isReported: progress.isReported)
       (event, notice) = ("task.nudged", reminder)
     case .report:
       progress.isReported = true
       progress.hasFailed = false
       (event, notice) = ("task.no_action", try taskReport(obligation, failed: false, holder: agent, excused: excused))
+      // The person does not see which submission waits, so one notification for the brief is sufficient.
+      if obligation.kind == .submission, notice?.recipient == Self.personID,
+        let brief = notice?.item.task, try personKnows(brief)
+      {
+        notice = nil
+      }
     case .reportFailure:
       progress.hasFailed = true
       (event, notice) = ("task.turn_failed", try taskReport(obligation, failed: true, holder: agent, excused: excused))
+      if notice?.recipient == Self.personID {
+        // The person sees the same notification for both reports, so it comes one time.
+        if progress.isReported { notice = nil }
+        progress.isReported = true
+      }
     }
     func commit() throws {
       try save(progress, of: obligation)
@@ -220,6 +233,22 @@ extension CoordinationStore {
     return notice
   }
 
+  /// The person got a report about this assignment of the brief, and its holder gave no work for it since then.
+  private func personKnows(_ brief: InboxItem.TaskVersion) throws -> Bool {
+    try !database.run(
+      """
+      SELECT 1 FROM inbox_items i JOIN events e ON e.record_id = i.id AND e.kind = 'inbox.queued'
+      WHERE i.agent_id = ?1 AND json_extract(i.header, '$.kind') = 'no_action'
+        AND json_extract(i.header, '$.task.id') = ?2
+        AND json_extract(i.header, '$.task.assignment') = CAST(?3 AS INTEGER)
+        AND CAST(e.time AS REAL) > (
+          SELECT coalesce(max(coalesce(json_extract(d.binding, '$.task.assignedAt'), CAST(d.created AS REAL))), 0)
+          FROM dispatches d WHERE json_extract(d.binding, '$.task.serves') = ?2)
+      LIMIT 1
+      """, [Self.personID, brief.id, String(brief.assignment)]
+    ).isEmpty
+  }
+
   private func taskReminder(_ id: String, for agent: String) throws -> TaskNotice {
     guard let snapshot = try dispatch(id: id), let task = snapshot.binding?.task else { throw Failure.invalidRecord }
     let item = InboxItem(
@@ -230,10 +259,13 @@ extension CoordinationStore {
         recipient: agent, item: item, body: NudgeText.held(id: id, task: task))
     }
     guard let answer = task.current, let number = task.number else { throw Failure.invalidRecord }
+    let gate = try latestGate(id, submission: number).map { try gatePayload($0) }
     let submission = TaskChange.submissionBody(
       id: id, submission: number, returns: task.returns, answer: answer, summary: summary,
-      attempt: try latestGate(id, submission: number)?.attempt)
-    return TaskNotice(recipient: agent, item: item, body: NudgeText.undecided + "\n" + submission)
+      gate: gate)
+    return TaskNotice(
+      recipient: agent, item: item,
+      body: NudgeText.undecided + "\n" + (gate.map { $0.description + "\n" } ?? "") + submission)
   }
 
   /// The party above a held task is its giver. A submission has one only when it serves a task
@@ -249,12 +281,14 @@ extension CoordinationStore {
       let row = try database.run(
         """
         SELECT d.id, json_extract(d.binding, '$.task.assignment'), json_extract(d.binding, '$.surfaceID'),
-          json_extract(d.binding, '$.task.giverAgentID'), coalesce(json_extract(d.binding, '$.task.isBrief'), 0),
+          coalesce(json_extract(d.binding, '$.task.giverAgentID'), ?3),
+          coalesce(json_extract(d.binding, '$.task.isBrief'), 0),
           json_extract(d.binding, '$.task.mission') IS NOT NULL
         FROM dispatches d
         WHERE d.id = \(task) AND d.state = 'pending' AND \(Self.holder) = ?2 AND \(Self.followsTask)
-          AND json_extract(d.binding, '$.task.giverAgentID') IS NOT NULL
-        """, [obligation.record, holder]
+          AND (json_extract(d.binding, '$.task.giverAgentID') IS NOT NULL
+            OR json_extract(d.binding, '$.task.giver') = ?4)
+        """, [obligation.record, holder, Self.personID, TaskParty.person.stored]
       ).first
     else { return nil }
     guard obligation.kind == .held || excused.contains(row[0]) else { return nil }

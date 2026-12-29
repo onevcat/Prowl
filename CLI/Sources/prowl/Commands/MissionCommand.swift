@@ -57,7 +57,11 @@ struct MissionCommand: ParsableCommand {
     @Option(
       name: .customLong("seat"), parsing: .singleValue,
       help: ArgumentHelp("A seat and its Agent Profile (name or ID). Repeat it. 'lead' is required.", valueName: "seat=profile")
-    ) var seats: [String]
+    ) var seats: [String] = []
+    @Option(
+      name: .customLong("gate"), parsing: .singleValue,
+      help: ArgumentHelp("Run Review Loop before the giver decides. Use once per worker seat.", valueName: "seat=prowl.review-loop")
+    ) var gates: [String] = []
     @Option(help: "The ID, path or name of a worktree.") var worktree: String?
     @Option(help: ArgumentHelp("Create a worktree in this repository.", valueName: "repository")) var newWorktree: String?
     @Option(help: "The branch of the new worktree.") var branch: String?
@@ -70,7 +74,11 @@ struct MissionCommand: ParsableCommand {
     @OptionGroup var options: GlobalOptions
 
     func validate() throws {
+      if !adhoc, let gate = gates.first {
+        throw ValidationError("--gate \(gate) requires --adhoc and a matching --seat <seat>=<profile>.")
+      }
       guard adhoc else { throw ValidationError("Use --adhoc with --seat <seat>=<profile>.") }
+      guard !seats.isEmpty else { throw ValidationError("Supply --seat lead=<profile> and any worker seats.") }
       guard worktree == nil || newWorktree == nil else {
         throw ValidationError("Use --worktree or --new-worktree, not both.")
       }
@@ -99,6 +107,16 @@ struct MissionCommand: ParsableCommand {
         place =
           worktree.map { .existing(WorktreeCommand.reference($0, currentDirectory: currentDirectory)) } ?? .current
       }
+      var mapping: [String: String] = [:]
+      for gate in gates {
+        let parts = gate.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2, !parts[0].isEmpty else {
+          throw ExitError(code: CLIErrorCode.invalidArgument, message: "Invalid gate '\(gate)'. Use --gate dev=prowl.review-loop.")
+        }
+        guard mapping.updateValue(String(parts[1]), forKey: String(parts[0])) == nil else {
+          throw ExitError(code: CLIErrorCode.invalidArgument, message: "Seat '\(parts[0])' can have only one --gate. Remove the duplicate.")
+        }
+      }
       let input = MissionStartInput(
         seats: try seats.map { argument in
           guard let seat = MissionStartInput.Seat(argument: argument) else {
@@ -107,7 +125,7 @@ struct MissionCommand: ParsableCommand {
           return seat
         },
         place: place, brief: try brief.map { try read($0, "--brief") },
-        protocolText: try protocolFile.map { try read($0, "--protocol") }, name: name)
+        protocolText: try protocolFile.map { try read($0, "--protocol") }, name: name, gates: mapping.isEmpty ? nil : mapping)
       try MissionText.check(input.validationErrorMessage)
       return input
     }

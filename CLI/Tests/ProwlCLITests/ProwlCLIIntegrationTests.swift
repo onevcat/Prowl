@@ -451,6 +451,35 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     XCTAssertTrue(result.stdout.contains("Gate pair, attempt 5: queued."), result.stdout)
   }
 
+  func testGateAcceptanceReportsVersionsBeforeTheWorkerSummary() throws {
+    var task = TaskReadPayload(
+      id: "t1", assignment: 2, giver: "pane:a", target: makeTabTarget(), prompt: "Review", state: .completed)
+    task.submission = 3
+    task.summary = "Original report"
+    let end = TaskFacts(head: "B", changedFiles: 0)
+    task.gate = TaskGatePayload(workflow: "prowl.review-loop", attempt: 5, state: .completed, run: nil)
+    task.gate?.review = .init(
+      verdict: .clean, summary: "Checked A", problem: nil, review: .init(head: "A", changedFiles: 0), end: end)
+    task.gate?.acceptance = .init(actor: "agent-1", member: "lead", reason: "Inspected B", facts: end)
+    let response = try CommandResponse(
+      ok: true, command: "task.accept", schemaVersion: "prowl.cli.task.accept.v1", data: RawJSON(encoding: task))
+    let (request, result) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "gate-accept"), response: response,
+      args: ["task", "accept", "t1", "--assignment", "2", "--submission", "3", "--attempt", "5",
+             "--reason", "-"], stdin: .data(Data("Inspected B\n".utf8)))
+    XCTAssertEqual(result.exitCode, 0)
+    let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: request)
+    guard case .task(let input) = envelope.command else { return XCTFail("Expected task.accept") }
+    XCTAssertEqual(input.action, .accept)
+    XCTAssertEqual(input.reason, "Inspected B")
+    XCTAssertEqual(input.attempt, 5)
+    XCTAssertTrue(result.stdout.contains("clean, coverage not verified"), result.stdout)
+    XCTAssertTrue(result.stdout.contains("Accepted by lead at B. Reason: Inspected B"))
+    let review = try XCTUnwrap(result.stdout.range(of: "Checked A"))
+    let report = try XCTUnwrap(result.stdout.range(of: "Original report"))
+    XCTAssertLessThan(review.lowerBound, report.lowerBound)
+  }
+
   func testDispatchRoundTripsOverSocketWithStdinPrompt() throws {
     let socketPath = temporarySocketPath(suffix: "dispatch")
     let response = try CommandResponse(

@@ -97,6 +97,7 @@ struct WorkflowRunsFeatureTests {
     var typed: [WorkflowTypedLineRecord] = []
     var launches: [WorkflowLaunchRequest] = []
     var launchMakers: [PaneMaker?] = []
+    var observations: [String: WorkflowJSONValue] = [:]
     var closed: [UUID] = []
     var notifications: [WorkflowRuntimeNotification] = []
     var opened: [UUID] = []
@@ -136,6 +137,7 @@ struct WorkflowRunsFeatureTests {
 
     var runtime: WorkflowRuntimeClient {
       WorkflowRuntimeClient(
+        observe: { [self] _ in observations },
         waitForRole: { [self] _ in roleWaitOutcome },
         deliverLine: { [self] _, surfaceID, line, isLive in
           let live = isLive()
@@ -1016,11 +1018,14 @@ struct WorkflowRunsFeatureTests {
   /// A relaunch drops the old pane from the role's binding, but the pane stays among the panes
   /// the run ever owned: admission prunes launch reservations against that set, so the old pane
   /// is neither reserved forever nor handed back to the run that left it.
-  @Test(.dependencies) func aRelaunchKeepsTheOldPaneAmongTheOwnedOnes() async throws {
+  @Test(.dependencies, arguments: [true, false])
+  func aRelaunchKeepsTheOldPaneAmongTheOwnedOnes(gated: Bool) async throws {
     let fixture = try Fixture()
     defer { fixture.cleanUp() }
     let store = makeStore(fixture, queue: WorkflowEffectQueue().client)
-    let (session, effects) = try fixture.session()
+    let (initial, effects) = try fixture.session()
+    var session = initial
+    if gated { session.gate = Self.submitGate }
     let runID = session.run.id
     await store.send(.started(session, effects: effects))
     await store.receive(.event(runID: runID, .roleIdle(ordinal: 1)))
@@ -1047,11 +1052,16 @@ struct WorkflowRunsFeatureTests {
     #expect(store.state.sessions[runID]?.boundSurfaceIDs == [Self.authorPane.surfaceID, second.surfaceID])
     #expect(store.state.paneOwners[first.surfaceID] == runID, "the pane the relaunch left stays owned")
     #expect(store.state.paneOwners[second.surfaceID] == runID)
+    #expect(store.state.transientGatePanes == (gated ? [first.surfaceID, second.surfaceID] : []))
+    var rebound = store.state
+    rebound.paneOwners[first.surfaceID] = UUID()
+    #expect(!rebound.transientGatePanes.contains(first.surfaceID))
     #expect(
       reservations.pending(for: store.state, isLive: { _ in true }).isEmpty,
       "admission no longer holds the pane the relaunch left, even while it lives")
     await store.send(.userAction(runID: runID, .cancel))
     await store.finish()
+    #expect(Set(fixture.closed) == (gated ? [first.surfaceID, second.surfaceID] : []))
   }
 
   /// A fence that lands before the executor even reaches the action's batch skips it at the
@@ -1177,6 +1187,34 @@ struct WorkflowRunsFeatureTests {
     await store.finish()
   }
 
+  private static let submitGate = GateAttempt(
+    task: "t", assignment: 1, submission: 1, mission: "m", member: "dev", giver: "lead", workflow: "pair")
+
+  @Test(.dependencies) func retryWhileTheGatePaneIsStillBlockedKeepsItsNotice() async throws {
+    let fixture = try Fixture()
+    defer { fixture.cleanUp() }
+    fixture.roleWaitOutcome = .blocked
+    let key = Self.authorPane.surfaceID.uuidString
+    fixture.observations[key] = .object(["state": .string("blocked")])
+    let store = makeStore(fixture, queue: RecordingQueue().client)
+    let (initial, effects) = try fixture.session()
+    var session = initial
+    session.gate = Self.submitGate
+    let id = session.run.id
+    await store.send(.started(session, effects: effects))
+    await store.receive(.event(runID: id, .roleUnavailable(ordinal: 1, .roleBlocked)))
+    let before = try #require(store.state.sessions[id]?.run.status.attention)
+    await store.send(.userAction(runID: id, .retry))
+    #expect(store.state.sessions[id]?.run.status.attention == before)
+    fixture.observations[key] = .object(["state": .string("idle")])
+    fixture.roleWaitOutcome = .idle
+    await store.send(.userAction(runID: id, .retry))
+    await store.receive(.event(runID: id, .roleIdle(ordinal: 2)))
+    #expect(store.state.sessions[id]?.run.status.attention == nil)
+    await store.send(.userAction(runID: id, .cancel))
+    await store.finish()
+  }
+
   // MARK: - Idle wait outcomes
 
   @Test(.dependencies) func aBlockedRoleDuringTheIdleWaitRaisesAttention() async throws {
@@ -1214,6 +1252,24 @@ struct WorkflowRunsFeatureTests {
   }
 
   // MARK: - Presentation notices
+
+  /// The role is first, then the other panes of the run, then the pane that started it.
+  @Test(arguments: [true, false]) func aNoticeAboutAClosedPaneStaysWithItsRun(hasAuthor: Bool) throws {
+    let fixture = try Fixture()
+    defer { fixture.cleanUp() }
+    var (session, _) = try fixture.session()
+    let (author, role, maker) = (Self.authorPane.surfaceID, WorkflowRunMachineTests.reviewerPane, UUID())
+    session.run.bindings["reviewer"] = .launch(Self.reviewerProfile, pane: role)
+    if !hasAuthor { session.run.bindings["author"] = nil }
+    session.maker = PaneMaker(surfaceID: maker, agentID: nil)
+    func surface(open: Set<UUID>) -> UUID? {
+      WorkflowRunNotice.openSurfaceID(for: role.surfaceID, in: session, isOpen: open.contains)
+    }
+    #expect(surface(open: [author, role.surfaceID, maker]) == role.surfaceID)
+    #expect(surface(open: [author, maker]) == (hasAuthor ? author : maker))
+    #expect(surface(open: [maker]) == maker)
+    #expect(surface(open: [UUID()]) == nil)
+  }
 
   @Test(.dependencies) func statusEdgesEmitOneTypedNotice() async throws {
     let fixture = try Fixture()
@@ -1296,6 +1352,9 @@ struct WorkflowRunsFeatureTests {
       WorkflowRunNotice.statusEdge(from: .needsAttention(blocked), to: session.run)?.kind == .needsAttention
     )
     #expect(WorkflowRunNotice.statusEdge(from: session.run.status, to: session.run) == nil)
+    #expect(WorkflowRunNotice.statusEdge(from: .running, to: session.run)?.subject == .message)
+    session.run.status = .needsAttention(blocked)
+    #expect(WorkflowRunNotice.statusEdge(from: .running, to: session.run)?.subject == .prompt)
   }
 
   @Test(.dependencies) func explicitFinalNotifySuppressesTheDuplicateGenericCompletionNotification() async throws {

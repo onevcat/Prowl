@@ -86,6 +86,9 @@ struct RepositorySectionView: View, @MainActor Equatable {
               : String(localized: "Open terminal in folder")),
           remoteHost: remoteHost
         )
+        if let worktree = repository.terminalWorktree {
+          RepoHeaderMissionMark(worktreeID: worktree.id, store: store)
+        }
         // Expanded git repos move the count into the worktree rows, so the
         // header stays quiet. Workspaces keep the header badge even when
         // expanded (child rows carry no per-row count — tab attribution is
@@ -284,6 +287,9 @@ struct RepositorySectionView: View, @MainActor Equatable {
     VStack(spacing: 0) {
       header
         .tag(SidebarSelection.repository(repository.id))
+      if let worktree = repository.terminalWorktree, isExpanded || !isExpandable {
+        SidebarMissionRowsView(worktreeID: worktree.id, store: store)
+      }
       if isExpanded {
         if repository.isWorkspace {
           WorkspaceChildRowsView(
