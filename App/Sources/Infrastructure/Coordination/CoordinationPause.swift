@@ -243,9 +243,11 @@ extension CoordinationStore {
         ).first
       else { return nil }
       guard let time = Double(row[1]) else { throw Failure.invalidRecord }
+      // The pane of a lead that is gone can be closed, and then a button to it does nothing.
+      let lead = try missionMembers(of: id).first { $0.isLead && $0.state != .gone }
       return NeedsYouItem(
         id: "pause-\(row[0])", kind: .paused, time: Date(timeIntervalSinceReferenceDate: time), missionID: id,
-        agentID: try missionMembers(of: id).first(where: \.isLead)?.agentID, task: nil, text: try pauseText(of: id))
+        agentID: lead?.agentID, task: nil, text: try pauseText(of: id))
     }
   }
 

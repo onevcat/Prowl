@@ -115,6 +115,18 @@ struct MissionWakeTests {
     #expect(list.items == [item] && new == 0)
   }
 
+  @Test func aPauseHasNoPaneToOpenAfterItsLeadIsGone() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission.id
+    for _ in 1...20 { try team.store.recordWake(in: mission, obligations: ["item"], at: .now) }
+    func pause() throws -> NeedsYouItem? { try team.store.needsYou().first { $0.kind == .paused } }
+    let lead = try team.pane(of: "lead", in: mission)
+    #expect(try pause()?.agentID == team.agentID(lead))
+    team.close(lead)
+    let item = try pause()
+    #expect(item != nil && item?.agentID == nil)
+  }
+
   /// An old record has no agent, and the sender can be gone.
   @Test func theReasonOfAPauseNamesOnlyWhatProwlKnows() async throws {
     let team = try MissionTeamFixture()
