@@ -36,6 +36,8 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     case interrupted
     /// A reopen that did not bring the lead back.
     case leadNotStarted
+    /// The lead started again and left before the end of the resume.
+    case leadLeftResume
     case leadGone
     case leadGoneWithNoTask
     case memberGone(Party, tasks: Int)
@@ -154,14 +156,20 @@ nonisolated struct MissionFacts: Equatable, Sendable {
     case result
   }
 
+  enum Interruption: Equatable, Sendable {
+    case quit
+    /// A reopen or a resume that ended without the lead.
+    case reopen, resume
+  }
+
   var state = MissionState.running
   var parent = Party.person
   /// The parent is an agent with no session.
   var isParentGone = false
   var isSeen = false
   var pause: MissionStatusPause?
-  /// An interrupted Mission is so because of a reopen, and not because Prowl quit.
-  var isReopened = false
+  /// Why an interrupted Mission is so.
+  var interruption = Interruption.quit
   var members: [Member] = []
   /// Without the cancelled ones. A task of an earlier brief is here only while it is not finished.
   var tasks: [Task] = []
@@ -258,7 +266,11 @@ nonisolated extension MissionFacts {
     if state == .interrupted {
       // A reopen or a resume still starts the lead.
       if members.contains(where: { $0.party == .lead && $0.state == .starting }) { return nil }
-      return isReopened ? .leadNotStarted : .interrupted
+      return switch interruption {
+      case .quit: .interrupted
+      case .reopen: .leadNotStarted
+      case .resume: .leadLeftResume
+      }
     }
     let gone = members.filter { $0.state == .gone }.map(\.party)
     // The party above can still accept a result that is there.
@@ -375,8 +387,8 @@ nonisolated extension MissionSummary.Reason {
       } else {
         String(localized: "\(Self.list(members)) show prompts in their panes and wait for your answers.")
       }
-    case .interrupted, .leadNotStarted, .leadGone, .leadGoneWithNoTask, .memberGone, .memberGoneWithQuestion,
-      .taskInterrupted, .unseen, .unseenRole:
+    case .interrupted, .leadNotStarted, .leadLeftResume, .leadGone, .leadGoneWithNoTask, .memberGone,
+      .memberGoneWithQuestion, .taskInterrupted, .unseen, .unseenRole:
       problemText
     case .rolePrompt(let role):
       String(
@@ -416,6 +428,9 @@ nonisolated extension MissionSummary.Reason {
         + String(localized: "Resume the Mission to continue.")
     case .leadNotStarted:
       String(localized: "The Mission opened again, but its lead did not start.") + " " + Self.resumeLead
+    case .leadLeftResume:
+      String(localized: "The lead started again, but its pane closed or its agent ended.") + " "
+        + String(localized: "Resume the Mission to continue.")
     case .leadGoneWithNoTask: String(localized: "The lead is gone.") + " " + Self.resumeLead
     case .memberGone(let member, let tasks):
       if tasks == 1 {

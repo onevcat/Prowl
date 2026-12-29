@@ -900,9 +900,7 @@ enum OutputRenderer {
     for mission in payload.missions {
       lines.append("\(mission.id)  \(mission.name) (\(mission.state.rawValue))")
       if let pause = mission.pause { lines.append("  " + pause.reason) }
-      if let problem = mission.problem {
-        lines.append("  " + (mission.state == .closed ? "" : "Nothing started here. ") + problem)
-      }
+      if let problem = mission.problem { lines.append("  " + problem) }
       lines += mission.members.map { member in
         "  " + line(member.name, member.result, member.target?.pane.id, member.problem)
           + (member.continued.isEmpty ? "" : ", open tasks: \(member.continued.joined(separator: ", "))")

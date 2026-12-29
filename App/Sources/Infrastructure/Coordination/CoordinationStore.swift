@@ -146,6 +146,8 @@ final class CoordinationStore {
   /// The panes of workflow roles that the last quit ended, with the Mission of each. Their rows are gone, and the
   /// recovery of a gate needs the member that started the run.
   var interruptedWorkflowPanes: [(missionID: String, pane: MissionWorkflowPane)] = []
+  /// The Missions that a `mission resume` starts now.
+  var resumingMissions: Set<String> = []
   /// The agents that this launch found live: they stopped when the previous app process ended.
   private(set) var stoppedAgents: [String] = []
 
@@ -401,7 +403,8 @@ final class CoordinationStore {
     let id: String
     let assignment: Int
     let agentID: String?
-    /// The command that brings the holder back, when it is a member of a Mission.
+    /// The name of the holder and the command that brings it back, when it is a member of a Mission.
+    var member: String?
     var resumeCommand: String?
     /// The name of the holder, when it starts now and continues the task. The giver has nothing to do.
     var startingMember: String?
@@ -458,7 +461,8 @@ final class CoordinationStore {
         return InterruptedTask(id: row[0], assignment: assignment, agentID: agentID, startingMember: member.name)
       }
       return InterruptedTask(
-        id: row[0], assignment: assignment, agentID: agentID, resumeCommand: member?.resumeCommand)
+        id: row[0], assignment: assignment, agentID: agentID, member: member?.name,
+        resumeCommand: member?.resumeCommand)
     }
   }
 

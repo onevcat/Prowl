@@ -87,7 +87,7 @@ struct AgentRecovery: Equatable {
     }
     let waiting = interrupted.filter { $0.startingMember == nil }
     for task in waiting {
-      let holder = task.agentID.map { ", agent " + $0 } ?? ""
+      let holder = task.member.map { ", member " + $0 } ?? task.agentID.map { ", agent " + $0 } ?? ""
       digest.append(
         "Interrupted task \(task.id) (assignment \(task.assignment)\(holder)). Run prowl task read \(task.id)."
           + (task.resumeCommand.map { " Its member is gone. To continue the task, run \($0)." } ?? ""))

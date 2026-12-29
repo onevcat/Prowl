@@ -325,7 +325,8 @@ struct MissionSessionTests {
     team.close(setup.lead)
     _ = try await team.reopen("lead", .resume, mission: setup.mission, from: setup.parent)
     let line = try #require(team.typed.last?.line)
-    #expect(line.contains("Interrupted task \(task)") && line.contains("prowl mission assign dev-1 --resume"))
+    #expect(line.contains("Interrupted task \(task) (assignment 1, member dev-1)"))
+    #expect(line.contains("prowl mission assign dev-1 --resume"))
     #expect(!line.contains("agents --gone"))
   }
 
@@ -340,7 +341,8 @@ struct MissionSessionTests {
     team.close(try team.pane(of: "dev-1", in: setup.mission))
     _ = try await team.reopen("lead", .resume, mission: setup.mission, from: setup.parent)
     let line = try #require(team.typed.last?.line)
-    #expect(line.contains("Interrupted task \(task)") && line.contains("prowl mission assign dev-1 --resume"))
+    #expect(line.contains("Interrupted task \(task) (assignment 1, member dev-1)"))
+    #expect(line.contains("prowl mission assign dev-1 --resume"))
   }
 
   /// The same work for a member and for an agent outside the open Mission. The first try meets a draft.
