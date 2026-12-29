@@ -108,6 +108,9 @@ final class HeldMessageQueue {
   private let collect: @MainActor () async -> Void
   private var queues: [String: [Message]] = [:]
   private var turns: [String: AgentTurnTracker] = [:]
+  /// The panes that Prowl opened for an agent and where it did not see the agent yet.
+  private var launches: [String: Date] = [:]
+  static let launchGrace: TimeInterval = 60
   private var background: Set<String> = []
   private var working: Set<String> = []
   /// They show a prompt. The turn did not end, so they are also in `working`.
@@ -338,11 +341,17 @@ final class HeldMessageQueue {
     startRetrying()
   }
 
+  /// Prowl opened a pane for an agent. Its first state comes later, or never when the command fails.
+  func agentLaunched(in target: String, at date: Date = .now) {
+    launches[target] = date
+  }
+
   /// The target's agent changed: try its messages now rather than at the next tick.
   func targetChanged(
     _ target: String, state: AgentDisplayState, hookCountsTurns: Bool = false,
     turnEnd: () -> AgentTurnEnd = { .finished }
   ) {
+    launches[target] = nil
     let end = turns[target, default: .init()].displayed(state, hookCounts: hookCountsTurns, end: turnEnd)
     if let end {
       if end == .settled { background.remove(target) }
@@ -362,9 +371,10 @@ final class HeldMessageQueue {
   }
 
   /// What the agent of the pane does now, as far as its screen and its hooks tell.
-  func activity(in target: String) -> MemberActivity {
-    .init(
-      isStarting: turns[target] == nil, isWorking: working.contains(target),
+  func activity(in target: String, at date: Date = .now) -> MemberActivity {
+    let launch = launches[target].map { date.timeIntervalSince($0) < Self.launchGrace }
+    return .init(
+      isStarting: launch == true, isUnseen: launch == false, isWorking: working.contains(target),
       hasBackgroundWork: background.contains(target), isBlocked: blocked.contains(target),
       heldMessages: delivering.contains(target) ? 0 : messages(for: target).count)
   }
@@ -730,6 +740,7 @@ final class HeldMessageQueue {
 
   private func drop(_ target: String, cause: String) {
     turns[target] = nil
+    launches[target] = nil
     working.remove(target)
     blocked.remove(target)
     let hadBackgroundWork = background.remove(target) != nil

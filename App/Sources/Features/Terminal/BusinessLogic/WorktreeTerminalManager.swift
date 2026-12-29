@@ -382,6 +382,7 @@ final class WorktreeTerminalManager {
     let result = state(for: worktree).launchAgentProfile(preparation.context.request)
     switch result {
     case .success(let surface):
+      heldMessages.agentLaunched(in: surface.surfaceID.uuidString)
       if let agentID {
         agentRecords.resumeLaunched(agentID: agentID, surfaceID: surface.surfaceID)
       } else if let restartedID {

@@ -35,6 +35,7 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     case memberGone(Party, tasks: Int)
     case memberGoneWithQuestion(Party, asker: Party)
     case taskInterrupted(Party)
+    case unseen(Party)
     // Running
     case starting([Party])
     case working([Party], accepted: Int, tasks: Int)
@@ -85,6 +86,7 @@ nonisolated struct MissionFacts: Equatable, Sendable {
 
     /// The pane is there before Prowl sees its agent.
     fileprivate var isStarting: Bool { state == .starting || state == .live && activity.isStarting }
+    fileprivate var isUnseen: Bool { state == .live && activity.isUnseen }
   }
 
   /// A result with no decision.
@@ -200,6 +202,7 @@ nonisolated extension MissionFacts {
     if let gone = gone(task.holder) { return gone }
     if task.state == .interrupted { return .taskInterrupted(task.holder) }
     let member = members.first { $0.party == task.holder }
+    if let member, member.isUnseen { return .unseen(member.party) }
     if member?.isStarting == true { return .starting([task.holder]) }
     if member?.activity.isWorking == true {
       return .working([task.holder], accepted: acceptedCount, tasks: parts.count)
@@ -224,6 +227,7 @@ nonisolated extension MissionFacts {
         return .memberGoneWithQuestion(party, asker: question.asker)
       }
     }
+    if let member = members.first(where: \.isUnseen) { return .unseen(member.party) }
     return tasks.first { !$0.isOfChildMission && $0.state == .interrupted }.map { .taskInterrupted($0.holder) }
   }
 
@@ -307,7 +311,7 @@ nonisolated extension MissionSummary.Reason {
       } else {
         String(localized: "\(Self.list(members)) show prompts in their panes and wait for your answers.")
       }
-    case .interrupted, .leadGone, .memberGone, .memberGoneWithQuestion, .taskInterrupted: problemText
+    case .interrupted, .leadGone, .memberGone, .memberGoneWithQuestion, .taskInterrupted, .unseen: problemText
     case .starting(let members):
       if members.count == 1 {
         String(localized: "\(members[0].start) is starting.")
@@ -343,6 +347,8 @@ nonisolated extension MissionSummary.Reason {
       String(localized: "\(member.start) is gone, and \(asker.name) waits for an answer from it.")
     case .taskInterrupted(let member):
       String(localized: "The task of \(member.name) was interrupted, and nobody works on it.")
+    case .unseen(let member):
+      String(localized: "Prowl has not detected the agent of \(member.name). Check its pane.")
     default: String(localized: "The lead is gone, and its work is not finished.")
     }
   }

@@ -140,6 +140,13 @@ struct MissionSummaryTests {
     #expect(result.state == .running && result.reason.text == "dev-1 is starting.")
     result = try Self.summary { $0.members[1].activity.isStarting = true }
     #expect(result.state == .running && result.reason.text == "dev-1 is starting.")
+    result = try Self.summary {
+      $0.members[0].activity = Self.working
+      $0.members[1].activity.isUnseen = true
+    }
+    #expect(
+      result.state == .problem
+        && result.reason.text == "Prowl has not detected the agent of dev-1. Check its pane.")
     result = try Self.summary { $0.members[1].activity.hasBackgroundWork = true }
     #expect(result.state == .running && result.reason.text == "dev-1 waits for its background job.")
   }
@@ -240,8 +247,8 @@ struct MissionSummaryTests {
   /// `mission start` answers before Prowl sees the agent. A repeated start gives the same line as the status.
   @Test func aMemberThatProwlDidNotSeeYetIsStarting() async throws {
     let fixture = try MissionTeamFixture()
-    fixture.store.memberActivity = { [weak queue = fixture.queue] in
-      queue?.activity(in: $0.uuidString) ?? .init()
+    fixture.store.memberActivity = { [weak fixture] in
+      fixture.map { [pane = $0] in $0.queue.activity(in: pane.uuidString, at: $0.now) } ?? .init()
     }
     let input = fixture.request(brief: nil)
     func start() async throws -> String? {
@@ -251,11 +258,21 @@ struct MissionSummaryTests {
     }
     #expect(try await start() == "The lead is starting.")
     #expect(try await start() == "The lead is starting.")
+    // A command that failed leaves a shell, and nothing reports it. An agent that comes late is as each other one.
+    fixture.now += HeldMessageQueue.launchGrace
+    #expect(try await start() == "Prowl has not detected the agent of the lead. Check its pane.")
     let lead = try fixture.pane(of: "lead", in: input.id).uuidString
+    fixture.queue.targetChanged(lead, state: .idle)
+    #expect(try await start() == "The lead has no task. Type your request into its pane.")
     fixture.queue.targetChanged(lead, state: .working)
     #expect(try await start() == "The lead is working.")
     fixture.queue.targetChanged(lead, state: .done)
     #expect(try await start() == "The lead has no task. Type your request into its pane.")
+    // Each new pane has its own time.
+    _ = try await fixture.reopen("lead", .new, mission: input.id, from: fixture.person)
+    #expect(try await start() == "The lead is starting.")
+    fixture.now += HeldMessageQueue.launchGrace
+    #expect(try await start() == "Prowl has not detected the agent of the lead. Check its pane.")
   }
 
   /// Prowl does not accept a failed result, so the line must not ask for it.
@@ -330,9 +347,10 @@ struct MissionSummaryTests {
     let lead = try fixture.pane(of: "lead", in: mission)
     _ = try await fixture.assign("dev", "Write it", from: lead)
     let dev = try fixture.pane(of: "dev-1", in: mission)
+    let run = UUID()
     let launch = try #require(
       try fixture.store.reserve(
-        MissionWorkflowPane(runID: UUID(), role: "reviewer"), startedBy: .init(surfaceID: dev, agentID: "dev")))
+        MissionWorkflowPane(runID: run, role: "reviewer"), startedBy: .init(surfaceID: dev, agentID: "dev")))
     let waits = MissionSummary.Reason.background([.member("dev-1")])
     #expect(try summary(fixture, mission).reason == waits)
     let reviewer = UUID()
@@ -343,9 +361,16 @@ struct MissionSummaryTests {
     }
     fixture.store.memberActivity = { .init(hasBackgroundWork: $0 == reviewer) }
     #expect(try summary(fixture, mission).reason == waits)
-    // The pane can stay open after the run.
-    fixture.store.memberActivity = { _ in .init() }
-    #expect(try summary(fixture, mission).reason == .result(.member("dev-1")))
+    // The pane can stay open after the run, the command of the role can fail, and a short role can end unseen.
+    try fixture.store.saveWorkflowRun(
+      .init(
+        id: run, name: "Pair", worktreeID: "wt", root: "/w",
+        status: .init(state: "completed", step: nil, dependent: nil, attention: nil), startedAt: .now, updatedAt: .now,
+        finishedAt: .now, directory: "pair", sourcePaneID: dev, participants: [:], sessions: [:]))
+    for activity in [MemberActivity(), .init(isUnseen: true), .init(isStarting: true)] {
+      fixture.store.memberActivity = { $0 == reviewer ? activity : .init() }
+      #expect(try summary(fixture, mission).reason == .result(.member("dev-1")))
+    }
   }
 
   /// `mission status` shows no text of a question, so it must not need the file.

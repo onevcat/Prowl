@@ -28,7 +28,9 @@ extension CoordinationStore {
       try missionWorkflowPanes(of: mission.id).filter { item in
         // A pane that is not there yet starts its agent.
         guard let activity = item.surfaceID.map(memberActivity) else { return true }
-        return activity.isStarting || activity.isWorking || activity.hasBackgroundWork
+        if activity.isWorking || activity.hasBackgroundWork { return true }
+        // A short role can do its work and end before Prowl sees its agent.
+        return try activity.isStarting && workflowRun(id: item.pane.runID)?.finishedAt == nil
       }.compactMap(\.pane.startedBy))
     func activity(_ member: MissionMember) -> MemberActivity {
       var activity = self.activity(of: member)

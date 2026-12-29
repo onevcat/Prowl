@@ -34,6 +34,8 @@ final class MissionTeamFixture {
   /// A resume opens the pane and then waits there, until `isWaitingForAgent` is false.
   var isWaitingForAgent = false
   var working: Set<UUID> = []
+  /// The time of each launch.
+  var now = Date.now
   private(set) var typed: [(pane: UUID, line: String)] = []
   private(set) var createdWorktrees: [String] = []
   /// The open panes of agents, with the ID of the agent. A pane whose agent ended has nil.
@@ -393,6 +395,7 @@ final class MissionTeamFixture {
         guard fault != .launch else { return .failure(.createFailed("No tab")) }
         launches.append(request)
         let pane = UUID()
+        queue.agentLaunched(in: pane.uuidString, at: now)
         if let resume = request.resume {
           waiting[resume.agentID] = pane
           agents.append((pane, nil))

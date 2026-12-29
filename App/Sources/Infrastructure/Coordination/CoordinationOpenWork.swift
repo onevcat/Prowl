@@ -3,8 +3,10 @@ import ProwlCLIShared
 
 /// What the agent in a live pane does now.
 nonisolated struct MemberActivity: Equatable, Sendable {
-  /// Prowl did not see the agent in its pane yet, so nothing tells what it does.
+  /// Prowl opened the pane for the agent and did not see it there yet.
   var isStarting = false
+  /// As `isStarting`, but for too long: the command failed, or Prowl cannot read the screen of the agent.
+  var isUnseen = false
   /// Its turn did not end. A permission prompt is a part of the turn.
   var isWorking = false
   var hasBackgroundWork = false
