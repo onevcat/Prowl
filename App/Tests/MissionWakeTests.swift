@@ -121,4 +121,54 @@ struct MissionWakeTests {
     try team.store.recordWake(in: mission, obligations: ["last"], at: .now)
     #expect(team.store.pauses.automatic.contains(mission))
   }
+
+  @Test func aLateWriteCannotMoveAWakePastATaskSubmission() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person, brief: "Work").mission.id
+    let pane = try team.pane(of: "lead", in: mission)
+    let before = Date.now
+    _ = try await team.report("Done", from: pane)
+    try team.store.recordWake(in: mission, obligations: ["late"], at: before)
+    for _ in 1...19 { try team.store.recordWake(in: mission, obligations: ["new"], at: .now) }
+    #expect(!team.store.pauses.holds(mission))
+    try team.store.recordWake(in: mission, obligations: ["last"], at: .now)
+    #expect(team.store.pauses.automatic == [mission])
+  }
+
+  @Test func aFailedTwentiethWakeRetriesTheWriteNotTheLine() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission.id
+    let pane = try team.pane(of: "lead", in: mission)
+    let owner = try #require(team.agentID(pane))
+    func send() async throws {
+      let item = InboxItem(id: UUID().uuidString, kind: .message, sender: "Peer", wake: true)
+      _ = try team.queue.enqueueInbox(item, body: "Again", target: pane.uuidString, recipient: owner)
+      await team.queue.flushAll()
+    }
+    for _ in 1...19 { try await send() }
+    try team.store.database.run(
+      """
+      CREATE TRIGGER refuse BEFORE INSERT ON events WHEN NEW.kind = 'mission.paused'
+      BEGIN SELECT RAISE(ABORT, 'test'); END
+      """)
+    let before = Date.now
+    try await send()
+    let after = Date.now
+    #expect(team.typed.count == 20)
+    #expect(!team.store.pauses.holds(mission))
+    // The pane need not be there when the database accepts the write.
+    team.close(pane)
+    try team.store.database.run("DELETE FROM mission_panes WHERE surface_id = ? AND state = 'ended'", [pane.uuidString])
+    #expect(try team.store.missionPane(at: pane) == .none)
+    try team.store.database.run("DROP TRIGGER refuse")
+    await team.queue.flushAll()
+    await team.queue.flushAll()
+    #expect(team.typed.count == 20)
+    #expect(team.store.pauses.automatic == [mission])
+    let rows = try team.store.database.run(
+      "SELECT time FROM events WHERE kind = 'mission.paused' AND record_id = ?", [mission])
+    try #require(rows.count == 1)
+    let time = try #require(Double(rows[0][0]))
+    #expect((before.timeIntervalSinceReferenceDate...after.timeIntervalSinceReferenceDate).contains(time))
+  }
 }

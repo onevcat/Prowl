@@ -17,16 +17,23 @@ nonisolated struct MissionWakes: Codable, Equatable {
   }
 
   private var recent: [Wake] = []
+  private var lastProgress: Date?
 
   mutating func madeProgress() {
+    lastProgress = .now
     guard !recent.isEmpty else { return }
     recent[recent.count - 1].progress = true
   }
 
   mutating func append(_ obligations: [String], at time: Date) -> Bool {
-    let cutoff = time.addingTimeInterval(-Double(Self.minutes * 60))
+    // A write can arrive after a later wake or a task submission. Count in delivery order.
+    guard lastProgress.map({ time >= $0 }) ?? true else { return false }
+    let latest = max(time, recent.last?.time ?? time)
+    let cutoff = latest.addingTimeInterval(-Double(Self.minutes * 60))
+    guard time >= cutoff else { return false }
     recent.removeAll { $0.time < cutoff }
     recent.append(Wake(time: time, obligations: obligations))
+    recent.sort { $0.time < $1.time }
     if recent.count > Self.limit { recent.removeFirst(recent.count - Self.limit) }
     return recent.count == Self.limit && !recent.contains(where: \.progress)
   }

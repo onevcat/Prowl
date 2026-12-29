@@ -471,14 +471,20 @@ struct MissionSummaryTests {
     #expect(await fixture.run(.status(id: second), from: fixture.person).ok)
   }
 
-  @Test func aPausedChildKeepsItsReportAndExplainsTheWaitOnBothSides() async throws {
+  @Test(arguments: [false, true])
+  func aPausedChildKeepsItsReportAndExplainsTheWaitOnBothSides(automatic: Bool) async throws {
     let fixture = try MissionTeamFixture()
     let parent = try await fixture.start(from: fixture.person).mission
     let lead = try fixture.pane(of: "lead", in: parent.id)
     let child = try await fixture.start(from: lead, place: .new(.init(repository: "repo"))).mission
     let childLead = try fixture.pane(of: "lead", in: child.id)
-    try fixture.store.setPaused(true, missionID: child.id)
-    let wait = "The lead waits for the Mission “\(child.name)”, which you paused."
+    if automatic {
+      for _ in 1...20 { try fixture.store.recordWake(in: child.id, obligations: ["item"], at: .now) }
+    } else {
+      try fixture.store.setPaused(true, missionID: child.id)
+    }
+    let reason = automatic ? "which Prowl paused automatically." : "which you paused."
+    let wait = "The lead waits for the Mission “\(child.name)”, \(reason)"
     #expect(try summary(fixture, parent.id).text == wait)
     _ = try await fixture.report("Private answer", from: childLead)
     // A queued result is not a draft that the person should delete.

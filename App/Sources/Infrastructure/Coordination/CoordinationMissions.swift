@@ -378,7 +378,11 @@ extension CoordinationStore {
 
   /// Part of the transaction that changed the task or resolved the question. A restart is not progress.
   func recordProgress(in id: String) throws {
-    try updateBody(of: id) { $0.wakes?.madeProgress() }
+    try updateBody(of: id) {
+      var wakes = $0.wakes ?? MissionWakes()
+      wakes.madeProgress()
+      $0.wakes = wakes
+    }
   }
 
   func resetWakes(in id: String) throws {

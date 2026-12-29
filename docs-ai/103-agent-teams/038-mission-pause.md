@@ -93,17 +93,21 @@ silent notice or a restart is not a wake. A task transition, a decision or a res
 as progress. Reading or exchanging messages does not.
 
 Pause one Mission after **20 consecutive automatic wakes without progress in 60 minutes**. Keep the
-count across restarts. A trip creates one item in Needs You, not one per member or per retry. When
-the person ends this pause, clear the item and reset the breaker. The switch for all Missions can
-still hold delivery. The threshold is a default, not a setting in this slice. Only the person can end an
-automatic pause, in Active Agents or the Command Palette in the app. There is no CLI command to end it. A session
-resume, even one that the person requests, does not end a pause.
+count across restarts. Only the person can end an automatic pause, in Active Agents or the Command
+Palette. This resets the breaker. A separate pause of all Missions can still hold delivery. No CLI
+command ends a pause. A session resume does not end one either. The threshold is not a setting.
+
+**Scope of [#1378](https://github.com/onevcat/Prowl/pull/1378).** Only `mission status` and the
+Mission summary explain the automatic pause. The CLI reports `individual: automatic`. The parent
+sees whether the person or Prowl paused the child. A separate change after #1347 and #1364 will add
+one Needs You item and one notification to the person per trip, not per member or per retry. Ending
+the automatic pause will clear that item.
 
 The Mission body keeps a bounded window of timestamps and obligation IDs, not message text. A change
-to a task or an answer marks the last wake in the same transaction. A line counts once after Enter,
-even when it points to multiple inbox items. A recovery digest does not count. The window and the
-pause event commit together. The person can still end a separate pause of all Missions without
-resetting this window. The CLI reports `individual: automatic` for a trip.
+to a task or an answer marks the progress boundary in the same transaction. A line counts once after
+Enter, even when it points to multiple inbox items. A recovery digest does not count. The window and
+the pause event commit together. If the write fails, retry the write, not the line. Use the original
+recipient and delivery time. A write from before the progress boundary cannot start the new count.
 
 When a member returns, retire its outstanding absence notices in the transaction that binds its pane.
 They do not become current again if the member leaves a second time. A direct read by ID explains
@@ -114,7 +118,9 @@ argument, not as input typed into its pane.
 Send the lead one notice when a member blocks on a permission prompt. Repeated samples of the same
 prompt do not repeat the notice. When the prompt clears, a later prompt can produce a new notice.
 Other members can continue. Use the live prompt state for Needs You and `AgentTurnEnd.failed` for a
-runtime error. Do not infer errors from text on the screen.
+runtime error. An explicit failure after a permission prompt is still a failure. A new turn can finish
+before Prowl sees it work. Its hook updates the result. A duplicate hook or a display that settles
+does not clear an error. Do not infer errors from text on the screen.
 
 ### Which signals count
 

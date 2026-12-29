@@ -70,7 +70,16 @@ struct MissionSignalTests {
     team.queue.targetChanged(lead, state: .idle, hookCountsTurns: hook)
     let failed = try summary(team, mission)
     #expect(failed.state == .problem && failed.text.contains("error"))
-    turn(.finished, id: "retry")
+    if hook {
+      func finish(_ id: String) {
+        team.queue.hookEndedTurn(lead, turn: .init(session: "lead", id: id, hookStartedAt: .now), end: .finished)
+      }
+      finish("failed")
+      #expect(try summary(team, mission).state == .problem)
+      finish("retry")
+    } else {
+      turn(.finished, id: "retry")
+    }
     #expect(try summary(team, mission).state != .problem)
   }
 
@@ -130,6 +139,9 @@ struct MissionSignalTests {
     let holder = try #require(team.agentID(dev))
     func finish(_ end: AgentTurnEnd) {
       team.queue.targetChanged(dev.uuidString, state: .working)
+      if end == .failed {
+        team.queue.targetChanged(dev.uuidString, state: .blocked, reason: .programStatus(.blocked(.permission)))
+      }
       team.queue.targetChanged(dev.uuidString, state: .done) { end }
     }
     finish(.failed)
