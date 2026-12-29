@@ -280,6 +280,9 @@ struct ProwlApp: App {
       agentDispatchStore: dispatchStore
     )
     terminalManager.startAgentHookRuntimeMaintenance()
+    #if DEBUG
+      MissionPausePlayback.start(in: terminalManager.missions)
+    #endif
     _terminalManager = State(initialValue: terminalManager)
     let mirrors = Self.makeRemoteMirrorStore(manager: terminalManager, runtime: runtime)
     _remoteMirror = State(initialValue: mirrors)

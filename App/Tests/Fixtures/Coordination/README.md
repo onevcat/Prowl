@@ -176,6 +176,17 @@ The steps of `boundaries` add no event to the log of the team:
 `action` is `message`, `send`, `dispatch`, `launch` (a new agent), `accept` (the target is a task) or `workflow` (the
 target is the source pane). The process layer asks only the policy about these commands, and the real app runs them.
 
+`pause` starts a team and gives a task to a member. The private Debug copy plays the person's
+choices in a fixed order. Only this fixture sets `PROWL_ACCEPTANCE_PAUSE=1`. No CLI command can
+change a pause. On restart, the fixture checks the stored pause without playing those choices again.
+
+| Step | Meaning |
+| --- | --- |
+| `["pause"]` | Pause the team, then pause all Missions. |
+| `["queue-task", alias, member]` | Give another task to the busy member. The member can finish the first task. Neither the new task nor the result reaches its recipient yet. |
+| `["continue", alias, finished]` | End the global pause. Both lines still wait. End the team pause and check that each line arrives once. |
+| `["paused-child", "lead"]` | The lead starts a child Mission. Its result waits while the child is paused. The lead gets one line after the pause and accepts the result. The child has a separate log. |
+
 `merged-while-working` uses the same steps as `adhoc-mission` and `manual-start`. It runs each variant
 with both Archive and Delete. A local `gh` substitute reports a merge for the team and a control worktree.
 For the points in `mergeAfterRestart` it waits until the app has restarted: the Mission is interrupted
