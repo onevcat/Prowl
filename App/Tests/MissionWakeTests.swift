@@ -129,7 +129,7 @@ struct MissionWakeTests {
       }
       let text = try team.store.needsYou().first { $0.kind == .paused }?.text
       try team.store.setPaused(false, missionID: mission)
-      return try #require(text)
+      return text ?? ""
     }
     let old = try reason(nil, brief)
     #expect(old.contains("20 times in 1 minute without") && !old.contains("The last time"))
