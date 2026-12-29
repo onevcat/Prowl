@@ -284,6 +284,9 @@ struct RepositorySectionView: View, @MainActor Equatable {
     VStack(spacing: 0) {
       header
         .tag(SidebarSelection.repository(repository.id))
+      if let worktree = repository.terminalWorktree, isExpanded || !isExpandable {
+        SidebarMissionRowsView(worktreeID: worktree.id, store: store)
+      }
       if isExpanded {
         if repository.isWorkspace {
           WorkspaceChildRowsView(

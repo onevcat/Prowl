@@ -1,0 +1,178 @@
+import AppKit
+import ComposableArchitecture
+import DependenciesTestSupport
+import Foundation
+import ProwlCLIShared
+import SwiftUI
+import Testing
+
+@testable import Prowl
+
+/// The rows of Missions in the sidebar (docs-ai 103.036).
+@MainActor
+struct SidebarMissionsFeatureTests {
+  private static let worktree = "/tmp/repo/wt1"
+
+  private static func row(
+    _ id: String = "m", in worktree: String = worktree, _ facts: MissionFacts = .init(), pane: UUID? = nil
+  ) throws -> MissionRow {
+    MissionRow(
+      id: id, name: id, worktreeID: worktree, summary: try #require(MissionSummary(facts)), leadPane: pane,
+      agents: [
+        .init(
+          id: id + "-lead", name: "lead", state: .idle,
+          pane: pane.map { AgentPane(worktreeID: worktree, surfaceID: $0) })
+      ])
+  }
+
+  private static func entry(_ surfaceID: UUID, in worktree: String = worktree) -> ActiveAgentEntry {
+    ActiveAgentEntry(
+      id: surfaceID, worktreeID: worktree, worktreeName: "wt1", workingDirectory: nil,
+      tabID: TerminalTabID(rawValue: UUID()), paneTitle: "Agent", surfaceID: surfaceID, paneIndex: 0,
+      iconLookupToken: "claude", agent: .claude, rawState: .idle, displayState: .done,
+      lastChangedAt: Date(timeIntervalSince1970: 1_000))
+  }
+
+  private static let needsYou = MissionFacts(items: [.question("q", from: .lead)])
+  private static let problem = MissionFacts(unseenRoles: ["reviewer"])
+  private static let completed = MissionFacts(state: .completed)
+
+  /// Records the Missions that the person saw.
+  private func makeStore(_ rows: [MissionRow], seen: LockIsolated<[String]> = .init([])) -> TestStoreOf<
+    SidebarMissionsFeature
+  > {
+    TestStore(initialState: .init(rows: rows)) {
+      SidebarMissionsFeature()
+    } withDependencies: {
+      $0[TerminalClient.self].markMissionSeen = { id in seen.withValue { $0.append(id) } }
+    }
+  }
+
+  @Test func aTapOpensAndClosesTheRow() async throws {
+    let seen = LockIsolated<[String]>([])
+    let store = makeStore([try Self.row("a"), try Self.row("b", Self.needsYou)], seen: seen)
+    await store.send(.rowTapped("b")) { $0.expandedIDs = ["b"] }
+    await store.send(.rowTapped("a")) { $0.expandedIDs = ["a", "b"] }
+    await store.send(.rowTapped("b")) { $0.expandedIDs = ["a"] }
+    await store.send(.rowTapped("gone"))
+    #expect(seen.value.isEmpty)
+  }
+
+  @Test func onlyTheOpenRowOfACompletedMissionMakesItSeen() async throws {
+    let seen = LockIsolated<[String]>([])
+    var facts = Self.completed
+    facts.isSeen = true
+    let store = makeStore([try Self.row("new", Self.completed), try Self.row("old", facts)], seen: seen)
+    await store.send(.rowTapped("old")) { $0.expandedIDs = ["old"] }
+    #expect(seen.value.isEmpty)
+    await store.send(.rowTapped("new")) { $0.expandedIDs = ["old", "new"] }
+    await store.finish()
+    #expect(seen.value == ["new"])
+    await store.send(.rowTapped("new")) { $0.expandedIDs = ["old"] }
+    #expect(seen.value == ["new"])
+  }
+
+  @Test func aMissionThatEndedIsNotOpenAnyMore() async throws {
+    let rows = [try Self.row("a"), try Self.row("b")]
+    let store = makeStore(rows)
+    await store.send(.rowTapped("a")) { $0.expandedIDs = ["a"] }
+    await store.send(.rowTapped("b")) { $0.expandedIDs = ["a", "b"] }
+    await store.send(.rowsChanged([rows[1]])) {
+      $0.rows = [rows[1]]
+      $0.expandedIDs = ["b"]
+    }
+  }
+
+  @Test func aTapOnAnAgentShowsItsPane() async throws {
+    let store = makeStore([])
+    let pane = AgentPane(worktreeID: Self.worktree, surfaceID: UUID())
+    await store.send(.agentTapped(pane))
+    await store.receive(\.delegate.openPane, pane)
+  }
+
+  @Test func theWorktreeHasItsMissionsAndTheMostUrgentState() throws {
+    typealias State = SidebarMissionsFeature.State
+    let rows = [
+      try Self.row("a", Self.problem), try Self.row("b", Self.needsYou), try Self.row("c", in: "/tmp/repo/wt2"),
+      try Self.row("d", in: "/tmp/repo/wt3", Self.completed),
+    ]
+    var state = State(rows: rows)
+    #expect(state.rows(in: Self.worktree).map(\.id) == ["a", "b"])
+    #expect(state.rows(in: Self.worktree + "/").map(\.id) == ["a", "b"])
+    #expect(state.alert(in: Self.worktree) == .needsYou)
+    #expect(State(rows: [rows[0]]).alert(in: Self.worktree) == .problem)
+    #expect(state.alert(in: "/tmp/repo/wt2") == nil)
+    // The completed Mission has its own mark. It does not call the person.
+    #expect(state.alert(in: "/tmp/repo/wt3") == nil)
+    state.showsRows = false
+    #expect(!state.isVisible && state.rows(in: Self.worktree).isEmpty && state.alert(in: Self.worktree) == nil)
+    #expect(!State().isVisible && State(rows: []).isVisible)
+  }
+
+  @Test func anAgentOfAMissionHasNoSecondRow() throws {
+    let (member, visitor, alone) = (UUID(), UUID(), UUID())
+    // The pane of a member can be in a different worktree than its Mission.
+    let state = SidebarMissionsFeature.State(
+      rows: [try Self.row("a", pane: member), try Self.row("b", in: "/tmp/repo/wt2", pane: visitor)])
+    let entries = [member, visitor, alone].map { Self.entry($0) } + [Self.entry(UUID(), in: "/tmp/repo/wt2")]
+    let agents = SidebarAgentRow.rows(in: Self.worktree, entries: entries, missionPanes: state.missionPanes)
+    #expect(agents.map(\.id) == [alone])
+    // "Done" is a mark of the Active Agents panel for a pane that the person did not see.
+    #expect(agents.first?.state == .idle)
+  }
+
+  // MARK: - Views
+
+  private func height(_ view: some View) -> CGFloat {
+    NSHostingController(rootView: VStack(spacing: 0) { view }).sizeThatFits(in: CGSize(width: 260, height: 2_000))
+      .height
+  }
+
+  private func height(_ missions: SidebarMissionsFeature.State, agent: UUID) -> CGFloat {
+    var state = RepositoriesFeature.State()
+    state.missions = missions
+    state.activeAgents.entries = [Self.entry(agent)]
+    let store = Store(initialState: state) { RepositoriesFeature() }
+    return height(SidebarMissionRowsView(worktreeID: Self.worktree, store: store))
+  }
+
+  @Test(.dependencies) func theSidebarHasNoSignOfMissionsWhileTheyAreOff() throws {
+    let agent = UUID()
+    let rows = [try Self.row("a", Self.needsYou)]
+    #expect(height(SidebarMissionsFeature.State(), agent: agent) == 0)
+    #expect(height(SidebarMissionsFeature.State(rows: rows, showsRows: false), agent: agent) == 0)
+    let agentRow = height(SidebarMissionsFeature.State(rows: []), agent: agent)
+    let all = height(SidebarMissionsFeature.State(rows: rows), agent: agent)
+    let open = height(SidebarMissionsFeature.State(rows: rows, expandedIDs: ["a"]), agent: agent)
+    #expect(agentRow > 0 && all > agentRow && open > all)
+  }
+
+  @Test func theSettingIsThereOnlyWithTheSwitch() {
+    func height(_ value: String) -> CGFloat {
+      withDependencies {
+        $0.featureFlags = FeatureFlags(environment: [MissionSwitch.name: value])
+      } operation: {
+        self.height(SidebarMissionsSection(isOn: .constant(true)))
+      }
+    }
+    #expect(height("0") == 0)
+    #expect(height("1") > 0)
+  }
+
+  /// The hotkeys of worktrees count these rows.
+  @Test func missionsDoNotChangeTheOrderOfWorktrees() throws {
+    let worktrees = ["wt1", "wt2"].map { name in
+      Worktree(
+        id: "/tmp/repo/" + name, name: name, detail: "", workingDirectory: URL(filePath: "/tmp/repo/" + name),
+        repositoryRootURL: URL(filePath: "/tmp/repo"))
+    }
+    let repository = Repository(
+      id: "/tmp/repo", rootURL: URL(filePath: "/tmp/repo"), name: "repo", worktrees: .init(uniqueElements: worktrees))
+    var state = RepositoriesFeature.State()
+    state.repositories = [repository]
+    state.repositoryRoots = [.local(URL(filePath: "/tmp/repo"))]
+    let order = state.orderedWorktreeRows()
+    state.missions.rows = [try Self.row("a", in: "/tmp/repo/wt2", Self.needsYou)]
+    #expect(order.map(\.id) == worktrees.map(\.id) && state.orderedWorktreeRows() == order)
+  }
+}

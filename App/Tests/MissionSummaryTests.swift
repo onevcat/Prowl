@@ -71,7 +71,8 @@ struct MissionSummaryTests {
     }
     #expect(
       result.reason.text
-        == "The lead asks you a question (q). Read it in Needs You. The lead is gone, and gets your answer when it is back."
+        == "The lead asks you a question (q). Read it in Needs You. "
+        + "The lead is gone, and gets your answer when it is back."
     )
     result = try Self.summary { $0.items = [.question("q", from: .parent)] }
     #expect(
@@ -261,7 +262,8 @@ struct MissionSummaryTests {
     _ = try fixture.store.expireQuestion(question.id)
     #expect(
       try summary(fixture, mission).text
-        == "dev-1 sent its result. The lead must accept or return it. Its question about one more return got no decision."
+        == "dev-1 sent its result. The lead must accept or return it. "
+        + "Its question about one more return got no decision."
     )
     try await fixture.decide(.accept, task, assignment: 3, submission: 3, from: lead)
 

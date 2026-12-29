@@ -65,6 +65,7 @@ struct AppFeature {
       repositories.showActiveAgentTabTitles = settings.showActiveAgentTabTitles
       repositories.showActiveAgentNames = settings.showActiveAgentNames
       repositories.showSidebarChangeCounts = settings.showSidebarChangeCounts
+      repositories.missions.showsRows = settings.showSidebarMissions
       repositories.activeAgents.sortOrder = settings.activeAgentsSortOrder
       repositories.activeAgents.isIslandEnabled = settings.agentIslandEnabled
       self.repositories = repositories
@@ -228,6 +229,9 @@ struct AppFeature {
           effects.append(.send(.repositories(.reloadRepositories(animated: false))))
         }
         effects.append(.run { _ in await worktreeInfoWatcher.send(.refreshLineChanges) })
+        if state.repositories.missions.rows != nil {
+          effects.append(.run { _ in await terminalClient.send(.seeFocusedMission) })
+        }
         return .concatenate(effects)
 
       case .repositories(.delegate(.selectedWorktreeChanged(let worktree))):
@@ -528,6 +532,7 @@ struct AppFeature {
         state.repositories.showActiveAgentTabTitles = settings.showActiveAgentTabTitles
         state.repositories.showActiveAgentNames = settings.showActiveAgentNames
         state.repositories.showSidebarChangeCounts = settings.showSidebarChangeCounts
+        state.repositories.missions.showsRows = settings.showSidebarMissions
         if state.repositories.activeAgents.sortOrder != settings.activeAgentsSortOrder {
           // Set outside `RepositoriesFeature`, so its `onChange` does not see this change.
           state.repositories.activeAgents.sortOrder = settings.activeAgentsSortOrder
@@ -1260,6 +1265,9 @@ struct AppFeature {
         return openWorkflowStart(
           state: &state, workflowKey: workflowKey, worktreeID: entry.worktreeID,
           sourceSurfaceID: entry.surfaceID, forceSheet: false)
+
+      case .repositories(.missions(.delegate(.openPane(let pane)))):
+        return .send(.systemNotificationTapped(worktreeID: pane.worktreeID, surfaceID: pane.surfaceID))
 
       case .repositories:
         return .none

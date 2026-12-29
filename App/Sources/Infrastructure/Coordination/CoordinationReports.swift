@@ -179,6 +179,10 @@ extension CoordinationStore {
     try (questionsForThePerson(in: mission) + resultsForThePerson(in: mission)).sorted { $0.time < $1.time }
   }
 
+  func questionText(id: String) throws -> String? {
+    try database.run("SELECT body FROM inbox_items WHERE id = ?", [id]).first.map { try readBody($0[0]) }
+  }
+
   private func questionsForThePerson(in mission: String? = nil) throws -> [NeedsYouItem] {
     try database.run(
       """

@@ -74,6 +74,7 @@ struct WorktreeRowsView: View {
         moveDisabled: true,
         shortcutHint: shortcutHints.display(for: row.id)
       )
+      SidebarMissionRowsView(worktreeID: row.id, store: store)
     }
     movableRowsGroup(
       rows: sections.pinned,
@@ -171,6 +172,7 @@ struct WorktreeRowsView: View {
           onDragEnded: endWorktreeDrag
         )
       )
+      SidebarMissionRowsView(worktreeID: row.id, store: store)
     }
   }
 
@@ -514,6 +516,7 @@ struct WorktreeRowsView: View {
       taskStatus: taskStatus,
       hasBlockedAgent: hasBlockedAgent,
       hasBusyAgent: hasBusyAgent,
+      missionAlert: store.missions.alert(in: row.id),
       isRunScriptRunning: isRunScriptRunning,
       showsNotificationIndicator: config.showsNotificationIndicator,
       notifications: config.notifications,

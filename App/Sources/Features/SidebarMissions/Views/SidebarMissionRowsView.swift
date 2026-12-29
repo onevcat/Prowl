@@ -1,0 +1,269 @@
+import ComposableArchitecture
+import ProwlCLIShared
+import SwiftUI
+
+/// The Missions of a worktree and its agents outside of Missions, below the row of the worktree (docs-ai 103.036).
+/// It reads the agents itself, so their changes do not draw the row of the worktree again.
+struct SidebarMissionRowsView: View {
+  let worktreeID: Worktree.ID
+  let store: StoreOf<RepositoriesFeature>
+
+  var body: some View {
+    if store.missions.isVisible {
+      let agents = SidebarAgentRow.rows(
+        in: worktreeID, entries: store.activeAgents.entries.elements, missionPanes: store.missions.missionPanes)
+      ForEach(store.missions.rows(in: worktreeID)) { row in
+        SidebarMissionRowView(
+          row: row,
+          isExpanded: store.missions.expandedIDs.contains(row.id),
+          onToggle: { store.send(.missions(.rowTapped(row.id)), animation: .easeOut(duration: 0.2)) },
+          onOpenPane: { store.send(.missions(.agentTapped($0))) }
+        )
+      }
+      ForEach(agents) { agent in
+        SidebarAgentRowView(name: agent.name, state: agent.state, help: agent.help) {
+          store.send(.activeAgents(.entryTapped(agent.id)))
+        } icon: {
+          SidebarAgentIcon(profile: nil, storageString: agent.icon)
+        }
+        .padding(.leading, SidebarMissionLayout.leading)
+      }
+    }
+  }
+}
+
+/// An agent that is in no Mission.
+struct SidebarAgentRow: Equatable, Identifiable {
+  let id: ActiveAgentEntry.ID
+  let name: String
+  let icon: String?
+  let state: MissionRowAgent.State
+  let help: String
+
+  static func rows(
+    in worktreeID: Worktree.ID, entries: [ActiveAgentEntry], missionPanes: Set<UUID>
+  ) -> [SidebarAgentRow] {
+    entries.filter { $0.worktreeID == worktreeID && !missionPanes.contains($0.surfaceID) }.map { entry in
+      .init(
+        id: entry.id, name: entry.displayName, icon: entry.iconSource?.storageString,
+        state: entry.displayState.missionState, help: ActiveAgentRowPresentation.paneTitle(for: entry))
+    }
+  }
+}
+
+extension AgentDisplayState {
+  fileprivate var missionState: MissionRowAgent.State {
+    switch self {
+    case .working: .working
+    case .blocked: .blocked
+    case .idle, .done: .idle
+    }
+  }
+}
+
+private enum SidebarMissionLayout {
+  /// The names of the worktrees start here.
+  static let leading: CGFloat = 36
+  static let iconLimit = 3
+}
+
+private struct SidebarMissionRowView: View {
+  let row: MissionRow
+  let isExpanded: Bool
+  let onToggle: () -> Void
+  let onOpenPane: (AgentPane) -> Void
+
+  var body: some View {
+    let attention = row.summary.attention
+    VStack(alignment: .leading, spacing: 0) {
+      Button(action: onToggle) {
+        VStack(alignment: .leading, spacing: 2) {
+          HStack(spacing: 6) {
+            Image(systemName: "chevron.right")
+              .font(.caption2.weight(.semibold))
+              .foregroundStyle(.secondary)
+              .rotationEffect(.degrees(isExpanded ? 90 : 0))
+              .frame(width: 10)
+              .accessibilityHidden(true)
+            Text(verbatim: row.name)
+              .font(.callout)
+              .foregroundStyle(isDone ? .secondary : .primary)
+              .lineLimit(1)
+              .truncationMode(.tail)
+            Spacer(minLength: 4)
+            if let attention {
+              MissionAttentionMark(attention: attention)
+                .font(.caption)
+              Text(verbatim: attention.label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize()
+            }
+            icons
+          }
+          if attention != nil || isExpanded {
+            Text(verbatim: row.summary.text)
+              .font(.caption)
+              .foregroundStyle(.secondary)
+              .lineLimit(isExpanded ? nil : 1)
+              .truncationMode(.tail)
+              .fixedSize(horizontal: false, vertical: true)
+              .padding(.leading, 16)
+          }
+        }
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect)
+      }
+      .buttonStyle(.plain)
+      .help(Text(verbatim: row.help))
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(Text(verbatim: accessibilityLabel))
+      .accessibilityValue(isExpanded ? Text("Expanded") : Text("Collapsed"))
+      .accessibilityAddTraits(.isButton)
+      .accessibilityAction(.default, onToggle)
+      .padding(.leading, SidebarMissionLayout.leading - 16)
+      if isExpanded {
+        ForEach(row.agents) { agent in
+          SidebarAgentRowView(
+            name: agent.name, state: agent.state,
+            help: agent.pane == nil ? String(localized: "The pane is closed") : String(localized: "Show the pane"),
+            action: agent.pane.map { pane in { onOpenPane(pane) } }
+          ) {
+            SidebarMemberIcon(agent: agent)
+          }
+          .padding(.leading, SidebarMissionLayout.leading)
+        }
+      }
+    }
+    .padding(.trailing, 14)
+  }
+
+  private var isDone: Bool { row.summary.state == .completed && row.summary.isSeen == true }
+
+  /// The icons say who is in the team. The open row has the agents themselves.
+  @ViewBuilder
+  private var icons: some View {
+    if !isExpanded {
+      HStack(spacing: -4) {
+        ForEach(row.agents.prefix(SidebarMissionLayout.iconLimit)) { SidebarMemberIcon(agent: $0) }
+      }
+      if row.agents.count > SidebarMissionLayout.iconLimit {
+        Text(verbatim: "+\(row.agents.count - SidebarMissionLayout.iconLimit)")
+          .font(.caption2)
+          .foregroundStyle(.secondary)
+      }
+    }
+  }
+
+  private var accessibilityLabel: String {
+    [String(localized: "Mission \(row.name)"), row.summary.attention?.label, row.summary.text]
+      .compactMap(\.self).joined(separator: ", ")
+  }
+}
+
+/// An agent of an open Mission, or one that is in no Mission.
+private struct SidebarAgentRowView<Icon: View>: View {
+  let name: String
+  let state: MissionRowAgent.State
+  let help: String
+  /// Nil when there is no pane to show.
+  let action: (() -> Void)?
+  @ViewBuilder let icon: Icon
+
+  var body: some View {
+    Button {
+      action?()
+    } label: {
+      HStack(spacing: 6) {
+        icon
+        Text(verbatim: name)
+          .font(.callout)
+          .foregroundStyle(state == .gone ? .secondary : .primary)
+          .lineLimit(1)
+          .truncationMode(.tail)
+        Spacer(minLength: 4)
+        Text(verbatim: state.label)
+          .font(.caption)
+          .foregroundStyle(state == .blocked ? .red : .secondary)
+          .lineLimit(1)
+      }
+      .padding(.vertical, 3)
+      .contentShape(.rect)
+    }
+    .buttonStyle(.plain)
+    .disabled(action == nil)
+    .help(Text(verbatim: help))
+  }
+}
+
+private struct SidebarMemberIcon: View {
+  @Shared(.userGlobalSettings) private var globalSettings
+  let agent: MissionRowAgent
+
+  var body: some View {
+    SidebarAgentIcon(
+      profile: globalSettings.agentProfiles.first { $0.id.uuidString == agent.profileID },
+      storageString: agent.runtime.flatMap(CommandIconMap.iconForFirstToken)?.storageString)
+  }
+}
+
+private struct SidebarAgentIcon: View {
+  let profile: AgentProfile?
+  let storageString: String?
+
+  var body: some View {
+    Group {
+      if let profile {
+        AgentProfileIconImage(source: profile.iconSource, pointSize: 13)
+      } else if let storageString {
+        TabIconImage(rawName: storageString, pointSize: 13)
+      } else {
+        Image(systemName: "sparkle")
+          .font(.caption)
+      }
+    }
+    .frame(width: 16, height: 16)
+    .accessibilityHidden(true)
+  }
+}
+
+/// The shape of what a Mission needs, so its color is not the only sign.
+struct MissionAttentionMark: View {
+  let attention: MissionSummary.Attention
+
+  var body: some View {
+    Image(systemName: symbol)
+      .foregroundStyle(style)
+      .accessibilityLabel(Text(verbatim: attention.label))
+  }
+
+  private var symbol: String {
+    switch attention {
+    case .needsYou: "exclamationmark.bubble.fill"
+    case .problem: "exclamationmark.triangle.fill"
+    case .completed: "checkmark.circle.fill"
+    }
+  }
+
+  private var style: Color {
+    switch attention {
+    case .needsYou: .red
+    case .problem: .orange
+    case .completed: .blue
+    }
+  }
+}
+
+extension MissionRowAgent.State {
+  var label: String {
+    switch self {
+    case .starting: String(localized: "Starting")
+    case .working: AgentDisplayState.working.label
+    case .blocked: AgentDisplayState.blocked.label
+    case .idle: AgentDisplayState.idle.label
+    case .gone: String(localized: "Gone")
+    }
+  }
+}

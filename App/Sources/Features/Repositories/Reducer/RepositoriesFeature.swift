@@ -596,6 +596,7 @@ struct RepositoriesFeature {
     /// its request ran rather than being replaced or discarded.
     var lastPerformedCanvasCommandRequestID: Int?
     var activeAgents = ActiveAgentsFeature.State()
+    var missions = SidebarMissionsFeature.State()
     /// `in <workflow> · <role>` labels for panes bound to an active run, synced by AppFeature
     /// from WorkflowRunsFeature state (docs-ai 063 C2).
     var workflowRoleBadgesBySurfaceID: [UUID: String] = [:]
@@ -651,6 +652,7 @@ struct RepositoriesFeature {
     case workspaceCreation(WorkspaceCreationAction)
     case workspaceEditing(WorkspaceEditingAction)
     case activeAgents(ActiveAgentsFeature.Action)
+    case missions(SidebarMissionsFeature.Action)
     case task
     case repositorySnapshotLoaded([Repository]?)
     case setOpenPanelPresented(Bool)
@@ -891,6 +893,9 @@ struct RepositoriesFeature {
       workspaceEditingReducer
       Scope(state: \.activeAgents, action: \.activeAgents) {
         ActiveAgentsFeature()
+      }
+      Scope(state: \.missions, action: \.missions) {
+        SidebarMissionsFeature()
       }
 
       // Presentation requests must never outlive their target. Keeping this

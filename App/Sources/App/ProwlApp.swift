@@ -525,6 +525,9 @@ struct ProwlApp: App {
       },
       agentPane: { agentID in
         terminalManager.pane(ofAgent: agentID)
+      },
+      markMissionSeen: { missionID in
+        terminalManager.missionList.markSeen(missionID)
       }
     )
   }
@@ -1513,6 +1516,7 @@ struct ProwlApp: App {
         return await taskHandler.decideInApp(input, about: subject)
       }
       terminalManager.needsYou.start()
+      terminalManager.missionList.start()
     }
     let missionTeam = coordination.map { coordination in
       makeMissionTeam(

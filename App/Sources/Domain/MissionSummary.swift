@@ -190,7 +190,7 @@ nonisolated extension MissionFacts {
 
   /// A pane is there before Prowl sees its agent, and an agent with a task before its first turn. An agent with no task
   /// can rest from the start.
-  private func isStarting(_ member: Member) -> Bool {
+  func isStarting(_ member: Member) -> Bool {
     guard member.state == .live else { return member.state == .starting }
     return switch member.activity.launch {
     case .opening: true

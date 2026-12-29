@@ -51,7 +51,7 @@ extension RepositoriesFeature {
         await terminalClient.markNotificationsReadForSurface(entry.worktreeID, entry.surfaceID)
       }
 
-    case .activeAgents:
+    case .activeAgents, .missions:
       return .none
 
     case .task:

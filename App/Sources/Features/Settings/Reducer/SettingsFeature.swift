@@ -82,6 +82,7 @@ struct SettingsFeature {
     var externalDiffCustomCommand: String
     var detectRepositoryIconsAutomatically: Bool
     var showSidebarChangeCounts: Bool
+    var showSidebarMissions: Bool
     var activeAgentsSortOrder: ActiveAgentsSortOrder
     var cliInstallStatus: CLIInstallStatus = .notInstalled
     var cliInstallShowAlert: Bool = true
@@ -165,6 +166,7 @@ struct SettingsFeature {
       externalDiffCustomCommand = settings.externalDiffCustomCommand
       detectRepositoryIconsAutomatically = settings.detectRepositoryIconsAutomatically
       showSidebarChangeCounts = settings.showSidebarChangeCounts
+      showSidebarMissions = settings.showSidebarMissions
       activeAgentsSortOrder = settings.activeAgentsSortOrder
       ghosttyConfigPath = settings.ghosttyConfigPath
       remoteAgentDetection = settings.remoteAgentDetection
@@ -244,6 +246,7 @@ struct SettingsFeature {
       settings.externalDiffCustomCommand = externalDiffCustomCommand
       settings.detectRepositoryIconsAutomatically = detectRepositoryIconsAutomatically
       settings.showSidebarChangeCounts = showSidebarChangeCounts
+      settings.showSidebarMissions = showSidebarMissions
       settings.activeAgentsSortOrder = activeAgentsSortOrder
       settings.ghosttyConfigPath = ghosttyConfigPath
       settings.remoteAgentDetection = remoteAgentDetection
@@ -411,6 +414,7 @@ struct SettingsFeature {
         state.canvasDefaultLayout = normalizedSettings.canvasDefaultLayout
         state.detectRepositoryIconsAutomatically = normalizedSettings.detectRepositoryIconsAutomatically
         state.showSidebarChangeCounts = normalizedSettings.showSidebarChangeCounts
+        state.showSidebarMissions = normalizedSettings.showSidebarMissions
         state.activeAgentsSortOrder = normalizedSettings.activeAgentsSortOrder
         state.ghosttyConfigPath = normalizedSettings.ghosttyConfigPath
         state.remoteAgentDetection = normalizedSettings.remoteAgentDetection

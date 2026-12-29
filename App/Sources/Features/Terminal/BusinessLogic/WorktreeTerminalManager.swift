@@ -28,6 +28,9 @@ final class WorktreeTerminalManager {
   /// `prowl message` lines that wait for their pane (docs-ai 103 A2).
   @ObservationIgnored let heldMessages: HeldMessageQueue
   @ObservationIgnored let needsYou: NeedsYouList
+  /// The Missions of the sidebar (docs-ai 103.036).
+  @ObservationIgnored let missionList: MissionList
+  @ObservationIgnored var isAppActive: () -> Bool = { NSApp?.isActive == true }
   /// Durable records of the agents launched from a Profile (docs-ai 103 A6a).
   @ObservationIgnored let agentRecords: AgentRecordBook
   @ObservationIgnored private let codexConfigReadProcess: CodexConfigReadProcess
@@ -98,6 +101,7 @@ final class WorktreeTerminalManager {
     self.agentRecords = AgentRecordBook(
       store: agentDispatchStore.coordination, pendingWrites: agentDispatchStore.pendingWrites)
     self.needsYou = NeedsYouList(store: agentDispatchStore.coordination)
+    self.missionList = MissionList(store: agentDispatchStore.coordination)
     self.heldMessages.tasks = agentDispatchStore
     agentRecords.tasks = agentDispatchStore
     heldMessages.awaitingRecovery = { [weak agentRecords] in agentRecords?.awaitingRecovery(in: $0) == true }
@@ -131,6 +135,13 @@ final class WorktreeTerminalManager {
     agentDispatchStore.offerNotice = { [weak self] in self?.offerNotice($0) }
     agentDispatchStore.coordination?.offerQuestion = agentDispatchStore.offerNotice
     needsYou.changed = { [weak self] in self?.emit(.needsYouChanged($0, new: $1)) }
+    heldMessages.activityChanged = { [weak missionList] in missionList?.schedule() }
+    missionList.timeToLaunchEnd = { [weak heldMessages] in heldMessages?.timeToLaunchEnd() }
+    missionList.pane = { [weak self] in self?.pane(at: $0) }
+    missionList.changed = { [weak self] in
+      self?.emit(.missionsChanged($0))
+      self?.seeFocusedMission()
+    }
     configureDispatchEvidence()
     // A remembered size equal to the config's size means "follow the config".
     // Builds that read the config size as 0 saved such sizes, so clear them here
@@ -583,6 +594,28 @@ final class WorktreeTerminalManager {
     return true
   }
 
+  private func select(worktreeID id: Worktree.ID?) {
+    guard id != selectedWorktreeID else { return }
+    let previousSelectedWorktreeID = selectedWorktreeID
+    let leavingCanvas = previousSelectedWorktreeID == nil
+    if let previousID = previousSelectedWorktreeID, let previousState = states[previousID] {
+      previousState.lastDefocusedAt = Date()
+      previousState.setAllSurfacesOccluded()
+    } else if leavingCanvas {
+      // Leaving canvas mode: occlude all worktrees except the newly selected one.
+      for (wid, state) in states where wid != id {
+        state.setAllSurfacesOccluded()
+      }
+    }
+    selectedWorktreeID = id
+    terminalLogger.info(
+      "[CanvasExit] setSelectedWorktreeID previous=\(previousSelectedWorktreeID ?? "nil") "
+        + "next=\(id ?? "nil") leavingCanvas=\(leavingCanvas) states=\(states.count)"
+    )
+    terminalLogger.info("Selected worktree \(id ?? "nil")")
+    seeFocusedMission()
+  }
+
   private func handleManagementCommand(_ command: TerminalClient.Command) {
     switch command {
     case .prune(let ids):
@@ -606,24 +639,9 @@ final class WorktreeTerminalManager {
         selectedWorktreeID = nil
       }
     case .setSelectedWorktreeID(let id):
-      guard id != selectedWorktreeID else { return }
-      let previousSelectedWorktreeID = selectedWorktreeID
-      let leavingCanvas = previousSelectedWorktreeID == nil
-      if let previousID = previousSelectedWorktreeID, let previousState = states[previousID] {
-        previousState.lastDefocusedAt = Date()
-        previousState.setAllSurfacesOccluded()
-      } else if leavingCanvas {
-        // Leaving canvas mode: occlude all worktrees except the newly selected one.
-        for (wid, state) in states where wid != id {
-          state.setAllSurfacesOccluded()
-        }
-      }
-      selectedWorktreeID = id
-      terminalLogger.info(
-        "[CanvasExit] setSelectedWorktreeID previous=\(previousSelectedWorktreeID ?? "nil") "
-          + "next=\(id ?? "nil") leavingCanvas=\(leavingCanvas) states=\(states.count)"
-      )
-      terminalLogger.info("Selected worktree \(id ?? "nil")")
+      select(worktreeID: id)
+    case .seeFocusedMission:
+      seeFocusedMission()
     case .saveLayoutSnapshot:
       terminalLogger.info("[LayoutRestore] received saveLayoutSnapshot command")
       Task { await persistLayoutSnapshot() }
@@ -1130,6 +1148,9 @@ final class WorktreeTerminalManager {
     if !needsYou.items.isEmpty {
       emit(.needsYouChanged(needsYou.items, new: []))
     }
+    if let rows = missionList.rows {
+      emit(.missionsChanged(rows))
+    }
     return stream
   }
 
@@ -1146,8 +1167,22 @@ final class WorktreeTerminalManager {
     guard let store = agentDispatchStore.coordination else { return nil }
     let pane =
       store.inboxPane(for: agentID) ?? (try? store.agent(id: agentID)).flatMap { UUID(uuidString: $0.lastPane) }
-    guard let pane, let state = states.values.first(where: { $0.surfaceView(for: pane) != nil }) else { return nil }
-    return AgentPane(worktreeID: state.worktreeID, surfaceID: pane)
+    return pane.flatMap(self.pane(at:))
+  }
+
+  private func pane(at surfaceID: UUID) -> AgentPane? {
+    states.values.first { $0.surfaceView(for: surfaceID) != nil }.map {
+      AgentPane(worktreeID: $0.worktreeID, surfaceID: surfaceID)
+    }
+  }
+
+  /// The person looks at the pane of a lead. A command of an agent can also move the focus, but then the person sees
+  /// the pane too.
+  func seeFocusedMission() {
+    guard isAppActive(), let worktreeID = selectedWorktreeID ?? canvasFocusedWorktreeID,
+      let surfaceID = states[worktreeID]?.activeSurfaceID
+    else { return }
+    missionList.markSeen(leadIn: surfaceID)
   }
 
   func state(
@@ -1229,6 +1264,7 @@ final class WorktreeTerminalManager {
     }
     state.onFocusChanged = { [weak self] surfaceID in
       self?.emit(.focusChanged(worktreeID: worktree.id, surfaceID: surfaceID))
+      self?.seeFocusedMission()
     }
     state.onTaskStatusChanged = { [weak self] status in
       self?.emit(.taskStatusChanged(worktreeID: worktree.id, status: status))
@@ -2042,6 +2078,7 @@ final class WorktreeTerminalManager {
       self.agentDispatchStore = AgentDispatchStore()
       self.heldMessages = HeldMessageQueue(store: nil)
       self.needsYou = NeedsYouList(store: nil)
+      self.missionList = MissionList(store: nil)
       self.agentRecords = AgentRecordBook(store: nil)
       self.heldMessages.tasks = agentDispatchStore
       self.codexConfigReadProcess = CodexConfigReadProcess()

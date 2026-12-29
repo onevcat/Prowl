@@ -182,6 +182,9 @@ extension AppFeature {
         [.send(.needsYou(.itemsChanged(items)))]
           + new.map { attentionEffect($0.notification, agentID: $0.agentID, state: state) })
 
+    case .missionsChanged(let rows):
+      return .send(.repositories(.missions(.rowsChanged(rows))))
+
     case .missionNotice(let notice):
       return attentionEffect(notice.notification, agentID: notice.agentID, state: state)
 
