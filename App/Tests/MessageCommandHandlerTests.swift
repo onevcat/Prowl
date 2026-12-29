@@ -135,6 +135,23 @@ struct MessageCommandHandlerTests {
     }
   }
 
+  /// The summary of a Mission uses these facts.
+  @Test func activityShowsAPromptAndTheMessagesThatWait() async throws {
+    let fixture = Fixture()
+    let pane = fixture.target.paneID
+    fixture.queue.targetChanged(pane, state: .working)
+    #expect(fixture.queue.activity(in: pane) == .init(isWorking: true))
+    fixture.queue.targetChanged(pane, state: .blocked)
+    #expect(fixture.queue.activity(in: pane) == .init(isWorking: true, isBlocked: true))
+    fixture.readiness = .inputRefused(AgentInputRefusal("draft"))
+    _ = await fixture.send("First")
+    fixture.queue.targetChanged(pane, state: .idle)
+    #expect(fixture.queue.activity(in: pane) == .init(heldMessages: 1))
+    fixture.readiness = .ready
+    await fixture.queue.flushAll()
+    #expect(fixture.queue.activity(in: pane) == .init())
+  }
+
   @Test func refusedTargetsAndInvalidBodies() async {
     let fixture = Fixture()
     fixture.readiness = .gone

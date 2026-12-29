@@ -174,29 +174,37 @@ extension CoordinationStore {
     try (questionsForThePerson() + resultsForThePerson()).sorted { $0.time < $1.time }
   }
 
-  private func questionsForThePerson() throws -> [NeedsYouItem] {
+  /// Without the text of the questions. A file that cannot be read must not stop a command about a different Mission.
+  func needsYouWithoutText(in mission: String) throws -> [NeedsYouItem] {
+    try (questionsForThePerson(in: mission) + resultsForThePerson(in: mission)).sorted { $0.time < $1.time }
+  }
+
+  private func questionsForThePerson(in mission: String? = nil) throws -> [NeedsYouItem] {
     try database.run(
       """
       SELECT q.id, q.asker, e.time, i.header, i.body FROM questions q JOIN inbox_items i ON i.id = q.id
       JOIN events e ON e.record_id = i.id AND e.kind = 'inbox.queued'
-      WHERE q.receiver = ? AND q.state = 'open' ORDER BY q.rowid
-      """, [Self.personID]
+      WHERE q.receiver = ?1 AND q.state = 'open' AND (?2 = '' OR json_extract(i.header, '$.mission') = ?2)
+      ORDER BY q.rowid
+      """, [Self.personID, mission ?? ""]
     ).map { row in
       guard let time = Double(row[2]) else { throw Failure.invalidRecord }
       let item = try JSONDecoder().decode(InboxItem.self, from: Data(row[3].utf8))
       return NeedsYouItem(
         id: row[0], kind: .question(item.questionKind ?? .judgment), time: Date(timeIntervalSinceReferenceDate: time),
-        missionID: item.missionID, agentID: row[1], task: item.task, text: try readBody(row[4]))
+        missionID: item.missionID, agentID: row[1], task: item.task,
+        text: mission == nil ? try readBody(row[4]) : "")
     }
   }
 
-  private func resultsForThePerson() throws -> [NeedsYouItem] {
+  private func resultsForThePerson(in mission: String? = nil) throws -> [NeedsYouItem] {
     try dispatches(
       where: """
         state = 'completed' AND json_extract(binding, '$.task.isBrief') = 1
           AND json_extract(binding, '$.task.giver') = 'person' AND json_extract(binding, '$.task.decision') IS NULL
           AND EXISTS (SELECT 1 FROM missions WHERE id = json_extract(binding, '$.task.mission') AND state != 'closed')
-        """, []
+          AND (?1 = '' OR json_extract(binding, '$.task.mission') = ?1)
+        """, [mission ?? ""]
     ).compactMap { item in
       guard case .completed(let id, let outcome, let summary, _, let time) = item.record, let task = item.binding?.task
       else { return nil }
