@@ -33,6 +33,19 @@ struct PaneTurnAuthorTests {
     #expect(!author.isPerson)
   }
 
+  @Test func onlyTheTurnThatADeliveryStartedIsItsTurn() {
+    var author = PaneTurnAuthor()
+    author.delivered(isResting: true)
+    #expect(!author.isUnknownInNextTurn)
+    author.turnEnded()
+    #expect(author.isUnknownInNextTurn)
+    author.delivered(isResting: true)
+    #expect(!author.isUnknownInNextTurn)
+    author.personSubmitted(isResting: true)
+    author.turnEnded()
+    #expect(!author.isUnknownInNextTurn)
+  }
+
   /// The runtime can keep the text for its next turn, and a delivery can arrive between the two.
   @Test func textInATurnCountsForTheNextTurnToo() {
     var author = PaneTurnAuthor()

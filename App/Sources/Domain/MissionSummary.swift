@@ -220,6 +220,11 @@ nonisolated extension MissionFacts {
     parent == .parent && brief?.state == .open && !questions.contains { $0.receiver == .parent }
   }
 
+  /// The agent that started this Mission has the next step: an answer, or the decision about the result.
+  var needsParent: Bool {
+    parent == .parent && (brief?.result != nil || questions.contains { $0.receiver == .parent })
+  }
+
   private var acceptedCount: Int { parts.count { $0.state == .accepted } }
 
   fileprivate var needsYou: Reason? {

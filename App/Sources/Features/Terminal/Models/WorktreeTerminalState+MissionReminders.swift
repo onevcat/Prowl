@@ -2,11 +2,10 @@ import Foundation
 
 /// What the person already got about the prompt that a pane of a Mission shows.
 struct MissionPromptReminder {
-  /// The time of the last notification that the agent sent itself.
-  var ownNotice: Date?
-  /// The notification of the Mission, while the prompt is open.
-  var notification: WorktreeTerminalNotification.ID?
-  var isSent = false
+  /// The last notification that the agent sent itself.
+  var ownNotice: (id: WorktreeTerminalNotification.ID, date: Date)?
+  /// The one reminder of the open prompt, from the agent or from the Mission.
+  var sent: WorktreeTerminalNotification.ID?
 }
 
 /// The reminders of the panes of a Mission (docs-ai 103.039). The Mission reports what it needs, so the turns that
@@ -50,22 +49,27 @@ extension WorktreeTerminalState {
       appendNotification(title: title, body: body, surfaceId: surfaceID)
       return
     }
-    guard !isQuietTurn(surfaceID), missionPrompts[surfaceID]?.isSent != true else { return }
-    missionPrompts[surfaceID, default: .init()].ownNotice = date
-    appendNotification(title: title, body: body, surfaceId: surfaceID)
+    guard !isQuietTurn(surfaceID), missionPrompts[surfaceID]?.sent == nil else { return }
+    guard let id = appendNotification(title: title, body: body, surfaceId: surfaceID) else { return }
+    missionPrompts[surfaceID, default: .init()].ownNotice = (id, date)
   }
 
   /// The person gets one reminder for one prompt: the one of the agent when it came first, else this one.
   func remindOfMissionPrompt(title: String, body: String, surfaceID: UUID, at date: Date = .now) {
-    guard surfaceAgentStates[surfaceID]?.state == .blocked, missionPrompts[surfaceID]?.isSent != true else { return }
-    if let own = missionPrompts[surfaceID]?.ownNotice, date.timeIntervalSince(own) < Self.promptNoticeWindow { return }
-    let id = appendNotification(title: title, body: body, surfaceId: surfaceID)
-    missionPrompts[surfaceID] = .init(notification: id, isSent: true)
+    guard surfaceAgentStates[surfaceID]?.state == .blocked, missionPrompts[surfaceID]?.sent == nil else { return }
+    if let own = missionPrompts[surfaceID]?.ownNotice, date.timeIntervalSince(own.date) < Self.promptNoticeWindow {
+      missionPrompts[surfaceID] = .init(sent: own.id)
+      return
+    }
+    // Known before the notification changes the number of the Dock.
+    let id = UUID()
+    missionPrompts[surfaceID] = .init(sent: id)
+    appendNotification(title: title, body: body, surfaceId: surfaceID, id: id)
   }
 
   /// The prompt has its answer, for example from a phone. Then its reminder is old.
   func endMissionPrompt(surfaceID: UUID) {
-    guard let reminder = missionPrompts.removeValue(forKey: surfaceID), let id = reminder.notification else { return }
+    guard let id = missionPrompts.removeValue(forKey: surfaceID)?.sent else { return }
     markNotificationRead(id: id)
   }
 }

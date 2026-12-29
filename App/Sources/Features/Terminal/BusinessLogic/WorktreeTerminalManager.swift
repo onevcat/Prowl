@@ -1832,19 +1832,24 @@ final class WorktreeTerminalManager {
     let count = states.values.reduce(0) { count, state in
       count + (state.hasUnseenNotification ? 1 : 0)
     }
+    let prompts = missionList.prompts
     let dockCount = Self.dockCount(
-      unread: states.values.map { $0.notifications.filter { !$0.isRead }.map(\.surfaceId) },
-      prompts: missionList.prompts, openItems: needsYou.items.count)
+      unread: states.values.map(\.unreadNotificationIDs),
+      promptNotices: Set(states.values.flatMap { state in prompts.compactMap { state.missionPrompts[$0]?.sent } }),
+      prompts: prompts.count, openItems: needsYou.items.count)
     if lastNotificationCounts.map({ $0 == (count, dockCount) }) != true {
       lastNotificationCounts = (count, dockCount)
       emit(.notificationIndicatorChanged(count: count, dockCount: dockCount))
     }
   }
 
-  /// `unread` has the panes with unread notifications for each worktree. A prompt counts until its answer, so the
-  /// notification about it does not count again.
-  nonisolated static func dockCount(unread: [[UUID]], prompts: Set<UUID>, openItems: Int) -> Int {
-    unread.count { !prompts.isSuperset(of: $0) } + prompts.count + openItems
+  /// `unread` has the unread notifications of each worktree. A prompt counts until its answer, so the notification
+  /// about it does not count again.
+  nonisolated static func dockCount(
+    unread: [[WorktreeTerminalNotification.ID]], promptNotices: Set<WorktreeTerminalNotification.ID>, prompts: Int,
+    openItems: Int
+  ) -> Int {
+    unread.count { !promptNotices.isSuperset(of: $0) } + prompts + openItems
   }
 
   private func remind(of prompt: MissionPrompt, in row: MissionRow) {

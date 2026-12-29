@@ -22,40 +22,40 @@ extension WorktreeTerminalState {
   }
 
   func markAllNotificationsRead() {
-    let previousHasUnseen = hasUnseenNotification
+    let previousUnread = unreadNotificationIDs
     for index in notifications.indices {
       notifications[index].isRead = true
     }
-    emitNotificationIndicatorIfNeeded(previousHasUnseen: previousHasUnseen)
+    emitNotificationIndicatorIfNeeded(previousUnread: previousUnread)
   }
 
   func markNotificationsRead(forSurfaceID surfaceID: UUID) {
-    let previousHasUnseen = hasUnseenNotification
+    let previousUnread = unreadNotificationIDs
     for index in notifications.indices where notifications[index].surfaceId == surfaceID {
       notifications[index].isRead = true
     }
-    emitNotificationIndicatorIfNeeded(previousHasUnseen: previousHasUnseen)
+    emitNotificationIndicatorIfNeeded(previousUnread: previousUnread)
   }
 
   func markNotificationRead(id notificationID: WorktreeTerminalNotification.ID) {
-    let previousHasUnseen = hasUnseenNotification
+    let previousUnread = unreadNotificationIDs
     guard let index = notifications.firstIndex(where: { $0.id == notificationID }) else {
       return
     }
     notifications[index].isRead = true
-    emitNotificationIndicatorIfNeeded(previousHasUnseen: previousHasUnseen)
+    emitNotificationIndicatorIfNeeded(previousUnread: previousUnread)
   }
 
   func dismissNotification(_ notificationID: WorktreeTerminalNotification.ID) {
-    let previousHasUnseen = hasUnseenNotification
+    let previousUnread = unreadNotificationIDs
     notifications.removeAll { $0.id == notificationID }
-    emitNotificationIndicatorIfNeeded(previousHasUnseen: previousHasUnseen)
+    emitNotificationIndicatorIfNeeded(previousUnread: previousUnread)
   }
 
   func dismissAllNotifications() {
-    let previousHasUnseen = hasUnseenNotification
+    let previousUnread = unreadNotificationIDs
     notifications.removeAll()
-    emitNotificationIndicatorIfNeeded(previousHasUnseen: previousHasUnseen)
+    emitNotificationIndicatorIfNeeded(previousUnread: previousUnread)
   }
 
   func recordKeyInput(forSurfaceID surfaceId: UUID) {
@@ -136,16 +136,16 @@ extension WorktreeTerminalState {
     body: String,
     surfaceId: UUID,
     treatAsViewedWhenWorktreeIsVisible: Bool = false,
-    workflowRunID: UUID? = nil
+    workflowRunID: UUID? = nil,
+    id: WorktreeTerminalNotification.ID = UUID()
   ) -> WorktreeTerminalNotification.ID? {
     let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
     let trimmedBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !(trimmedTitle.isEmpty && trimmedBody.isEmpty) else { return nil }
-    let id = UUID()
     let isWorktreeSelected = isSelected()
     let isWorkflowViewed = treatAsViewedWhenWorktreeIsVisible && isViewingWorktree()
     if notificationsEnabled {
-      let previousHasUnseen = hasUnseenNotification
+      let previousUnread = unreadNotificationIDs
       let isRead =
         treatAsViewedWhenWorktreeIsVisible
         ? isWorkflowViewed
@@ -161,7 +161,7 @@ extension WorktreeTerminalState {
         ),
         at: 0
       )
-      emitNotificationIndicatorIfNeeded(previousHasUnseen: previousHasUnseen)
+      emitNotificationIndicatorIfNeeded(previousUnread: previousUnread)
     }
     let isViewed = treatAsViewedWhenWorktreeIsVisible ? isWorkflowViewed : isViewedSurface(surfaceId)
     onNotificationReceived?(surfaceId, trimmedTitle, trimmedBody, isViewed)

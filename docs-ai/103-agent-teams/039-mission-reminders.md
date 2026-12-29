@@ -8,13 +8,14 @@ person takes part in it.
 
 `PaneTurnAuthor` keeps this for each pane, in memory.
 
-- **Text of the person makes the turn theirs**, also in a turn that a delivery started. Typed text, a paste, a Return
-  from a phone, and `prowl send` count. No agent can use `prowl send` into the pane of a member.
+- **Text of the person makes the turn theirs**, also in a turn that a delivery started. Typed text, a paste, the
+  composer and the keys of a phone, and `prowl send` count. No agent can use `prowl send` into the pane of a member.
 - **In a pane at rest, each Return of the person counts.** An arrow key shows the last prompt, and Prowl sees no typed
   text then. In a turn, a Return in an empty line sends nothing. A Return in a permission prompt is an answer and no
   text.
 - **The turn stays theirs until the pane rests and a delivery starts the next one.** A delivery that arrives in the turn
   of the person changes nothing.
+- **A delivery starts one turn.** When the next turn starts and Prowl saw no text for it, its author is unknown.
 - **Text in a running turn protects the next turn too.** The runtime can add the text to this turn or keep it for the
   next one, and nothing says which.
 
@@ -28,14 +29,15 @@ person takes part in it.
 - **The agent that started a Mission and waits for it is a coordinator.** Its turn is quiet only when a delivery started
   it. Prowl does not see each way in which a person starts this agent, for example a prompt in its launch command, and
   a missing reminder is worse than an extra one. When the Mission needs the coordinator, or has ended, the reminders of
-  today apply.
+  today apply. An agent can wait for two Missions: when one of them needs it, it does not wait for the other. Only the
+  live agent counts, because its pane can have a different agent later.
 
 ## What makes a reminder
 
 - **An item in Needs You**, as before. It is now in the number of the Dock.
 - **A prompt in the pane of a member or of a coordinator.** The Mission needs you, and the person gets one notification
   with the name of the Mission. When the agent reports its prompt itself, the first of the two is the only one, within
-  5 seconds. After the answer, also from a phone, the notification is read.
+  5 seconds. After the answer, also from a phone, this notification is read. An older one of the pane stays unread.
 - **The number of the Dock** is the number of worktrees with unread notifications, plus the open items, plus the panes
   that show a prompt. The notification about a prompt does not count again. The setting of the Dock number applies to
   all of these.

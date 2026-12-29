@@ -415,6 +415,10 @@ final class WorktreeTerminalState {
     notifications.contains { !$0.isRead }
   }
 
+  var unreadNotificationIDs: [WorktreeTerminalNotification.ID] {
+    notifications.filter { !$0.isRead }.map(\.id)
+  }
+
   func hasUnseenNotification(forSurfaceID surfaceID: UUID) -> Bool {
     notifications.contains { !$0.isRead && $0.surfaceId == surfaceID }
   }

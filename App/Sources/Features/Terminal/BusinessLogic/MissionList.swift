@@ -59,17 +59,25 @@ final class MissionList {
     guard let store, isStarted else { return }
     waitForLaunchEnd()
     do {
-      let current = try store.openMissions().compactMap { try row(for: $0, in: store) }
+      let missions = try store.openMissions().map { mission in
+        (mission, try store.missionFacts(of: mission, needsYou: store.needsYouWithoutText(in: mission.id)))
+      }
+      let needed = missions.filter(\.1.needsParent).map(\.0.parent)
+      let current = try missions.compactMap { mission, facts in
+        // An agent that one of its Missions needs does not wait, also when a different one still runs.
+        try row(for: mission, facts, waitingParent: needed.contains(mission.parent) ? nil : mission.parent, in: store)
+      }
       guard current != rows else { return }
       rows = current
       panes = current.paneRoles
       let old = prompts
       prompts = current.prompts
-      changed(current)
-      watchForLook()
+      // First the notifications, so the number of the Dock does not count a prompt two times for a moment.
       for row in current {
         for prompt in row.prompts where !old.contains(prompt.surfaceID) { prompted(row, prompt) }
       }
+      changed(current)
+      watchForLook()
     } catch {
       missionListLogger.warning("Could not read the Missions for the sidebar.", error: error)
     }
@@ -114,8 +122,9 @@ final class MissionList {
     }
   }
 
-  private func row(for mission: MissionRecord, in store: CoordinationStore) throws -> MissionRow? {
-    let facts = try store.missionFacts(of: mission, needsYou: store.needsYouWithoutText(in: mission.id))
+  private func row(
+    for mission: MissionRecord, _ facts: MissionFacts, waitingParent: MissionParent?, in store: CoordinationStore
+  ) throws -> MissionRow? {
     guard let summary = MissionSummary(facts) else { return nil }
     let profiles = Dictionary(mission.seats.map { ($0.name, $0.profileID) }, uniquingKeysWith: { first, _ in first })
     let members = try store.missionMembers(of: mission.id).filter { $0.state != .dismissed }
@@ -136,15 +145,16 @@ final class MissionList {
     return MissionRow(
       id: mission.id, name: mission.name, worktreeID: mission.worktree.id, summary: summary,
       question: text.flatMap(MissionRow.firstLine), leadPane: members.first(where: \.isLead)?.pane.flatMap(pane),
-      agents: agents + roles, coordinator: try coordinator(of: mission, facts, in: store))
+      agents: agents + roles,
+      coordinator: facts.isParentWaiting ? coordinator(waitingParent, of: mission, in: store) : nil)
   }
 
+  /// The pane of an agent that ended can have a different agent now, so only a live one counts.
   private func coordinator(
-    of mission: MissionRecord, _ facts: MissionFacts, in store: CoordinationStore
-  ) throws -> PaneWait? {
-    guard case .agent(let id) = mission.parent, facts.isParentWaiting else { return nil }
-    let surfaceID = try store.inboxPane(for: id) ?? store.agent(id: id).flatMap { UUID(uuidString: $0.lastPane) }
-    return surfaceID.map {
+    _ parent: MissionParent?, of mission: MissionRecord, in store: CoordinationStore
+  ) -> PaneWait? {
+    guard case .agent(let id) = parent else { return nil }
+    return store.inboxPane(for: id).map {
       .init(
         surfaceID: $0, reason: String(localized: "It waits for the result of the Mission “\(mission.name)”."),
         showsPrompt: store.memberActivity($0).isBlocked)

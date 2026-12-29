@@ -220,6 +220,36 @@ struct MissionListTests {
     #expect(team.row?.agents.first?.wait?.contains("answer") == true)
   }
 
+  /// The pane of the coordinator can have a different agent later.
+  @Test func anAgentAfterTheCoordinatorDoesNotWait() async throws {
+    let fixture = try MissionTeamFixture()
+    let root = try fixture.openAgent("root")
+    let team = try await makeTeam(from: root, fixture)
+    team.list.start()
+    #expect(team.row?.coordinator?.surfaceID == root)
+    fixture.endAgent(in: root)
+    fixture.store.locateInbox(agentID: "root", at: nil)
+    fixture.store.locateInbox(agentID: "next", at: root)
+    team.list.refresh()
+    #expect(team.row != nil && team.row?.coordinator == nil && team.list.panes[root] == nil)
+  }
+
+  @Test func aCoordinatorThatOneMissionNeedsDoesNotWaitForADifferentOne() async throws {
+    let fixture = try MissionTeamFixture()
+    let root = try fixture.openAgent("root")
+    let team = try await makeTeam(from: root, fixture)
+    let second = try await fixture.start(
+      from: root, place: .new(.init(repository: "repo")), brief: "Test it"
+    ).mission.id
+    team.list.start()
+    #expect(team.list.rows?.compactMap(\.coordinator?.surfaceID) == [root, root])
+    _ = try fixture.store.reportQuestion(
+      id: "q", kind: .judgment, from: (try fixture.pane(of: "lead", in: second), "lead"), taskID: nil, text: "Which?")
+    team.list.refresh()
+    #expect(team.list.rows?.count == 2 && team.list.rows?.compactMap(\.coordinator) == [])
+    #expect(team.list.panes[root] == nil)
+  }
+
   @Test func eachNewPromptIsReportedOneTime() async throws {
     let fixture = try MissionTeamFixture()
     let root = try fixture.openAgent("root")

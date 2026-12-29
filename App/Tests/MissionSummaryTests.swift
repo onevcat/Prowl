@@ -258,19 +258,19 @@ struct MissionSummaryTests {
   @Test func aCoordinatorWaitsUntilTheMissionNeedsIt() {
     var facts = MissionFacts(
       parent: .parent, members: [.init(party: .lead)], tasks: [.init(isBrief: true, holder: .lead)])
-    #expect(facts.isParentWaiting)
+    #expect(facts.isParentWaiting && !facts.needsParent)
     facts.questions = [.init(asker: .lead, receiver: .parent)]
-    #expect(!facts.isParentWaiting)
+    #expect(!facts.isParentWaiting && facts.needsParent)
     facts.questions = [.init(asker: .lead, receiver: .person)]
-    #expect(facts.isParentWaiting)
+    #expect(facts.isParentWaiting && !facts.needsParent)
     for state in [MissionFacts.TaskState.submitted(.acceptable), .accepted, .interrupted] {
       facts.tasks[0].state = state
-      #expect(!facts.isParentWaiting)
+      #expect(!facts.isParentWaiting && facts.needsParent == (state == .submitted(.acceptable)))
     }
     facts.tasks = []
-    #expect(!facts.isParentWaiting)
+    #expect(!facts.isParentWaiting && !facts.needsParent)
     facts = .init(parent: .person, tasks: [.init(isBrief: true, holder: .lead)])
-    #expect(!facts.isParentWaiting)
+    #expect(!facts.isParentWaiting && !facts.needsParent)
   }
 
   @Test func theStoreGivesTheFactsOfATeam() async throws {

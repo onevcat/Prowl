@@ -17,22 +17,24 @@ struct MissionReminderTests {
     var role: MissionPaneRole? = .agent
     var received: [String] = []
 
-    init() {
+    /// A real surface needs a program. Prowl cannot read the input box of this agent, so the program shows none.
+    init(program: String? = nil) {
       state = WorktreeTerminalState(
         runtime: GhosttyRuntime(),
         worktree: Worktree(
           id: "/tmp/repo/wt", name: "wt", detail: "", workingDirectory: URL(filePath: "/tmp/repo/wt"),
           repositoryRootURL: URL(filePath: "/tmp/repo")))
       view = GhosttySurfaceView(
-        runtime: state.runtime, workingDirectory: URL(filePath: "/tmp/repo/wt"), fontSize: nil,
-        context: GHOSTTY_SURFACE_CONTEXT_TAB, skipsSurfaceCreationForTesting: true)
+        runtime: state.runtime, workingDirectory: URL(filePath: "/tmp"), fontSize: nil,
+        context: GHOSTTY_SURFACE_CONTEXT_TAB, command: program, skipsSurfaceCreationForTesting: program == nil)
       tab = state.tabManager.createTab(title: "tab", icon: nil)
       state.surfaces[view.id] = view
       state.trees[tab] = SplitTree<GhosttySurfaceView>(view: view)
       state.configureSurfaceCallbacks(for: view, tabId: tab)
       state.missionPaneRole = { [weak self] _ in self?.role }
       state.onNotificationReceived = { [weak self] _, title, _, _ in self?.received.append(title) }
-      state.surfaceAgentStates[view.id] = PaneAgentState(detectedAgent: .claude, state: .idle)
+      state.surfaceAgentStates[view.id] = PaneAgentState(
+        detectedAgent: program == nil ? .claude : .pi, state: .idle)
     }
 
     var display: AgentDisplayState? { state.surfaceAgentStates[view.id]?.displayState }
@@ -99,6 +101,40 @@ struct MissionReminderTests {
     pane.role = nil
     try pane.finishTurn()
     #expect(pane.display == .done && pane.received.count == 2)
+  }
+
+  /// A coordinator can start a turn by itself, and a person can start one in a way that Prowl does not see.
+  @Test func theTurnOfACoordinatorAfterADeliveryIsNotQuiet() throws {
+    let pane = Pane()
+    pane.role = .coordinator
+    pane.pressReturn(origin: .automated)
+    try pane.show(.working)
+    try pane.finishTurn()
+    #expect(pane.display == .idle && pane.received.isEmpty)
+    try pane.show(.working)
+    try pane.finishTurn()
+    #expect(pane.display == .done && pane.received.count == 1)
+  }
+
+  /// The composer of the phone and Prowl use the same path, so only the origin tells them apart.
+  @Test(arguments: [AgentRawState.idle, .working])
+  func theComposerOfThePhoneKeepsTheReminder(_ state: AgentRawState) async throws {
+    for origin in [TerminalInputOrigin.interactive, .automated] {
+      let pane = Pane(program: "/bin/cat")
+      defer { pane.view.closeSurface() }
+      pane.pressReturn(origin: .automated)
+      if state == .working { try pane.show(.working) }
+      let sent = await pane.state.deliverAgentInput(
+        "Go on", surfaceID: pane.view.id, policy: .refuse, origin: origin)
+      guard case .submitted = sent else {
+        Issue.record("Not sent: \(sent)")
+        return
+      }
+      if state == .idle { try pane.show(.working) }
+      try pane.finishTurn()
+      let isPerson = origin == .interactive
+      #expect(pane.display == (isPerson ? .done : .idle) && pane.received.count == (isPerson ? 1 : 0))
+    }
   }
 
   enum Input: CaseIterable {
@@ -207,12 +243,50 @@ struct MissionReminderTests {
     #expect(pane.received.suffix(2) == ["Agent", "Mission"])
   }
 
+  /// A phone answers a prompt with raw bytes, and no key press marks the pane as read.
+  @Test(arguments: [true, false])
+  func theAnswerReadsOnlyTheReminderOfThePrompt(isAgentFirst: Bool) throws {
+    let pane = Pane()
+    let now = Date.now
+    pane.type("Go on")
+    pane.pressReturn()
+    pane.state.receiveNotification(title: "Old", body: "News", surfaceID: pane.view.id, at: now - 60)
+    try pane.show(.working)
+    if isAgentFirst { pane.state.receiveNotification(title: "Agent", body: "Ask", surfaceID: pane.view.id, at: now) }
+    try pane.show(.blocked)
+    pane.state.remindOfMissionPrompt(title: "Mission", body: "Prompt", surfaceID: pane.view.id, at: now + 1)
+    #expect(pane.unread == 2 && pane.received.count == 2)
+    #expect(pane.state.missionPrompts[pane.view.id]?.sent == pane.state.notifications.first?.id)
+    // The agent repeats it.
+    pane.state.receiveNotification(title: "Agent", body: "Ask", surfaceID: pane.view.id, at: now + 2)
+    #expect(pane.received.count == 2)
+    try pane.show(.working)
+    #expect(pane.state.notifications.filter { !$0.isRead }.map(\.title) == ["Old"])
+  }
+
+  /// The mark of the worktree stays, but the number of the Dock can change.
+  @Test func eachChangeOfTheUnreadNotificationsIsReported() {
+    let pane = Pane()
+    var reports = 0
+    pane.state.onNotificationIndicatorChanged = { reports += 1 }
+    let other = UUID()
+    pane.state.appendNotification(title: "Prompt", body: "", surfaceId: pane.view.id)
+    pane.state.appendNotification(title: "News", body: "", surfaceId: other)
+    #expect(reports == 2)
+    pane.state.markNotificationsRead(forSurfaceID: other)
+    pane.state.markNotificationsRead(forSurfaceID: other)
+    #expect(reports == 3)
+  }
+
   @Test func theDockCountsEachReminderOneTime() {
     let (first, second, other) = (UUID(), UUID(), UUID())
     func count(_ unread: [[UUID]], prompts: Set<UUID> = [], items: Int = 0) -> Int {
-      WorktreeTerminalManager.dockCount(unread: unread, prompts: prompts, openItems: items)
+      WorktreeTerminalManager.dockCount(
+        unread: unread, promptNotices: prompts, prompts: prompts.count, openItems: items)
     }
-    #expect(count([[], [other, other], [first]]) == 2)
+    #expect(count([[], [other, second], [first]]) == 2)
+    // An older notification of the same pane is a different reminder.
+    #expect(count([[other]]) == 1 && count([[first, other]], prompts: [first]) == 2)
     // The notification about the prompt is read or not: the prompt is one reminder.
     #expect(count([[first]], prompts: [first]) == 1 && count([[]], prompts: [first]) == 1)
     #expect(count([[first, second]], prompts: [first, second]) == 2)
