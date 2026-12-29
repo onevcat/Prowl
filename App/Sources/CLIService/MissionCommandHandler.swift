@@ -222,6 +222,8 @@ final class MissionCommandHandler: CommandHandler {
     of mission: MissionRecord, in store: CoordinationStore, state: (MissionMember) -> MissionMemberState = \.state,
     isResuming: (MissionMember) -> Bool = { $0.state == .starting }
   ) throws -> MissionStatus {
+    let needsYou = try store.needsYouWithoutText(in: mission.id)
+    let agentID: String? = if case .agent(let id) = mission.parent { id } else { nil }
     let members = try store.missionMembers(of: mission.id)
     return MissionStatus(
       id: mission.id, name: mission.name, state: mission.state,
@@ -252,7 +254,25 @@ final class MissionCommandHandler: CommandHandler {
           runID: pane.runID.uuidString, role: pane.role,
           member: members.first { $0.agentID != nil && $0.agentID == pane.startedBy }?.name,
           state: surfaceID == nil ? .starting : .live, paneID: surfaceID?.uuidString)
+      },
+      summary: try store.missionSummary(of: mission, needsYou: needsYou).map {
+        .init(state: $0.state, reason: $0.text, seen: $0.isSeen)
+      },
+      needsYou: needsYou.map { item in
+        .init(
+          kind: need(item.kind), id: item.id,
+          member: members.first { $0.agentID != nil && $0.agentID == item.agentID }?.name, task: item.task?.id,
+          time: CoordinationStore.eventTime(item.time))
       })
+  }
+
+  private static func need(_ kind: NeedsYouItem.Kind) -> MissionStatusNeed.Kind {
+    switch kind {
+    case .question(.judgment): .judgment
+    case .question(.approval): .approval
+    case .question(.returnLimit): .returnLimit
+    case .result: .result
+    }
   }
 
   private func log(_ input: MissionLogInput, from store: CoordinationStore) throws -> MissionLogPayload {

@@ -95,5 +95,6 @@
   "restarts": {
     "member.gone lead": "The lead is gone with an open brief. Its member still works."
   },
+  "summary": ["completed", "The result is accepted."],
   "receipts": {}
 }

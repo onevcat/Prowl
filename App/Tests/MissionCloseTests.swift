@@ -176,7 +176,8 @@ struct MissionCloseTests {
     #expect(await team.close(from: team.root).error?.message.contains("10 seconds") == false)
     team.fixture.protected = [team.lead: [.recentInput]]
     for pane in [team.root, team.fixture.person] {
-      #expect(await team.close(from: pane).error?.message.contains("10 seconds after the last input") == true)
+      let message = try #require(await team.close(from: pane).error?.message)
+      #expect(message.contains("10 seconds after the last input") && message.contains("input method"))
     }
   }
 

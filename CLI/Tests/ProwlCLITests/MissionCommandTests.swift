@@ -247,6 +247,8 @@ final class MissionCommandTests: XCTestCase {
       OutputRenderer.missionStatusText(.init(missions: [mission(parent: "a9")])),
       """
       m1  Work\\u{1B} (running)
+        needs you: The lead asks for your approval.
+        waits for the person: approval q1 from lead, since 2026-12-28T00:00:00.000Z
         worktree: /w (started on main)
         parent: agent a9
         seats: lead, dev
@@ -364,7 +366,9 @@ final class MissionCommandTests: XCTestCase {
       workflowPanes: [
         .init(runID: "r1", role: "reviewer", member: "dev-1", state: .live, paneID: "p2"),
         .init(runID: "r2", role: "reviewer", member: nil, state: .starting, paneID: nil),
-      ])
+      ],
+      summary: .init(state: .needsYou, reason: "The lead asks for your approval."),
+      needsYou: [.init(kind: .approval, id: "q1", member: "lead", task: "b1", time: "2026-12-28T00:00:00.000Z")])
   }
 
   private let target = TabTarget(

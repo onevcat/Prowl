@@ -1,0 +1,154 @@
+import Foundation
+import ProwlCLIShared
+
+/// The facts of the summary of a Mission (docs-ai 103.036).
+extension CoordinationStore {
+  /// `needsYou` has the items of this Mission.
+  func missionSummary(of mission: MissionRecord, needsYou: [NeedsYouItem]) throws -> MissionSummary? {
+    MissionSummary(try missionFacts(of: mission, needsYou: needsYou))
+  }
+
+  func missionFacts(of mission: MissionRecord, needsYou: [NeedsYouItem]) throws -> MissionFacts {
+    let members = try missionMembers(of: mission.id)
+    let parentID = if case .agent(let agentID) = mission.parent { agentID } else { Self.personID }
+    func party(_ agentID: String?) throws -> MissionSummary.Party {
+      guard let agentID else { return .other }
+      if let member = members.first(where: { $0.agentID == agentID }) { return Self.party(member) }
+      if agentID == Self.personID { return .person }
+      if let member = try missionMember(agentID: agentID), let other = try self.mission(id: member.missionID) {
+        return .outside(member: member.name, mission: other.name)
+      }
+      return agentID == parentID ? .parent : .other
+    }
+    func returned(_ task: String) throws -> MissionFacts.ReturnedTask {
+      .init(id: task, holder: try party(dispatch(id: task)?.binding?.agentID))
+    }
+    // A member that started a workflow can end its turn while the agent of a role works.
+    var helped: Set<String> = []
+    var unseenRoles: [String] = []
+    for (pane, surfaceID) in try missionWorkflowPanes(of: mission.id) {
+      // A pane that is not there yet starts its agent.
+      let activity = surfaceID.map(memberActivity) ?? .init(launch: .opening)
+      // A short role can do its work and end before Prowl sees its agent, and the person can delete an ended run.
+      let isOpen = try workflowRun(id: pane.runID).map { $0.finishedAt == nil } ?? false
+      let launch = isOpen ? activity.launch : nil
+      if launch == .unseen { unseenRoles.append(pane.role) }
+      if let member = pane.startedBy,
+        activity.isWorking || activity.hasBackgroundWork || [.opening, .ready].contains(launch)
+      {
+        helped.insert(member)
+      }
+    }
+    func activity(_ member: MissionMember) -> MemberActivity {
+      var activity = self.activity(of: member)
+      if let id = member.agentID, helped.contains(id) { activity.hasBackgroundWork = true }
+      return activity
+    }
+    return MissionFacts(
+      state: mission.state, parent: try party(parentID), isSeen: mission.isSeen,
+      isReopened: try mission.state == .interrupted && wasReopened(mission.id),
+      members: members.map {
+        .init(agentID: $0.agentID, party: Self.party($0), state: $0.state, activity: activity($0))
+      },
+      tasks: try missionTaskFacts(of: mission.id, party: party),
+      questions: try openQuestions(of: mission.id).map { row in
+        .init(
+          asker: try party(row[0]), receiver: try party(row[1]),
+          returned: row[2] == MissionQuestionKind.returnLimit.rawValue ? try returned(row[3]) : nil)
+      },
+      items: try needsYou.map { item in
+        switch item.kind {
+        case .question(.judgment): .question(item.id, from: try party(item.agentID))
+        case .question(.approval): .approval(item.id, from: try party(item.agentID))
+        case .question(.returnLimit): .returnLimit(try returned(item.task?.id ?? ""))
+        case .result: .result
+        }
+      },
+      unseenRoles: unseenRoles, openWork: try openWork(of: mission.id))
+  }
+
+  /// The last event that made the Mission `interrupted`.
+  private func wasReopened(_ missionID: String) throws -> Bool {
+    try database.run(
+      """
+      SELECT kind FROM events WHERE record_id = ? AND kind IN ('mission.interrupted', 'mission.reopened')
+      ORDER BY sequence DESC LIMIT 1
+      """, [missionID]
+    ) == [["mission.reopened"]]
+  }
+
+  private static func party(_ member: MissionMember) -> MissionSummary.Party {
+    member.isLead ? .lead : .member(member.name)
+  }
+
+  /// The last brief, the tasks that serve it, and the briefs that members gave to child Missions.
+  private func missionTaskFacts(
+    of missionID: String, party: (String?) throws -> MissionSummary.Party
+  ) throws -> [MissionFacts.Task] {
+    let tasks = try missionTasks(of: missionID)
+    let brief = tasks.last { $0.binding?.task?.isBrief == true }
+    let children = try database.run(
+      """
+      SELECT d.id FROM dispatches d JOIN mission_members m
+        ON m.agent_id != '' AND m.agent_id = json_extract(d.binding, '$.task.giverAgentID') AND m.mission_id = ?1
+      WHERE json_extract(d.binding, '$.task.isBrief') = 1 AND json_extract(d.binding, '$.task.mission') != ?1
+        AND json_extract(d.binding, '$.task.decision') IS NULL AND d.state != 'abandoned' ORDER BY d.rowid
+      """, [missionID]
+    ).compactMap { try dispatch(id: $0[0]) }
+    return try (tasks + children).compactMap { item in
+      guard let binding = item.binding, let task = binding.task, task.decision != .cancelled else { return nil }
+      let isBrief = task.mission == missionID && task.isBrief == true
+      guard !isBrief || item.record.id == brief?.record.id else { return nil }
+      let isFinished = item.record.state == .completed
+      if task.mission == missionID, !isBrief, isFinished, let brief, task.serves != brief.record.id { return nil }
+      let state: MissionFacts.TaskState
+      switch item.record.state {
+      case .pending: state = .open
+      case .interrupted, .gone: state = .interrupted
+      case .completed:
+        guard case .completed(_, let outcome, _, _, _) = item.record else { throw Failure.invalidRecord }
+        state = task.decision == .accepted ? .accepted : .submitted(try result(outcome, of: task))
+      case .abandoned: return nil
+      }
+      let child = task.mission == missionID ? nil : try task.mission.flatMap(mission(id:))
+      return .init(
+        id: item.record.id, isBrief: isBrief, holder: try child.map { .mission($0.name) } ?? party(binding.agentID),
+        giver: try party(task.giverAgentID), state: state)
+    }
+  }
+
+  /// The accept of a brief has the same check.
+  private func result(
+    _ outcome: DispatchCompletionOutcome, of task: AgentDispatchBinding.Assignment
+  ) throws -> MissionFacts.Result {
+    guard outcome == .succeeded else { return .failed }
+    guard task.isBrief == true, let mission = task.mission else { return .acceptable }
+    return try openWork(of: mission).isEmpty ? .acceptable : .blocked
+  }
+
+  /// A question that somebody passed on waits at the last party of its chain, which can be in a different Mission.
+  /// The asker is the last member of this Mission in the chain. When a member only got the question, for example the
+  /// lead of the parent Mission, the asker is the member of the other Mission.
+  private func openQuestions(of missionID: String) throws -> [[String]] {
+    try database.run(
+      """
+      WITH RECURSIVE members AS (SELECT agent_id FROM mission_members WHERE mission_id = ?1 AND agent_id != ''),
+      chain(last, receiver, id, parent_id, asker, depth) AS (
+        SELECT q.id, q.receiver, q.id, q.parent_id, q.asker, 0 FROM questions q
+        WHERE q.state = 'open' AND NOT EXISTS (
+          SELECT 1 FROM questions child
+          WHERE child.parent_id != '' AND child.parent_id = q.id AND child.state = 'open')
+        UNION ALL
+        SELECT c.last, c.receiver, q.id, q.parent_id, q.asker, c.depth + 1
+        FROM chain c JOIN questions q ON c.parent_id != '' AND q.id = c.parent_id AND q.state = 'open'
+      )
+      SELECT c.asker, c.receiver, coalesce(json_extract(i.header, '$.question_kind'), ''),
+        coalesce(json_extract(i.header, '$.task.id'), ''), min(c.depth)
+      FROM chain c JOIN inbox_items i ON i.id = c.last
+      WHERE c.asker IN members
+        OR (c.depth = 0 AND c.receiver IN members
+          AND c.asker IN (SELECT agent_id FROM mission_members WHERE agent_id != ''))
+      GROUP BY c.last ORDER BY i.rowid
+      """, [missionID])
+  }
+}

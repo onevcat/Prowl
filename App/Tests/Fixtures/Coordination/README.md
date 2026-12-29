@@ -38,6 +38,7 @@ The runners resolve each alias to the ID returned at runtime. Do not put dates, 
 | `events` | Pairs of event kind and alias in commit order. Dispatch events omit the prefix. Message events keep `message.`. |
 | `restarts` | Points where the real app also quits and starts again, each with its reason. A point is an event such as `returned x`. A repeated event has a number: `completed x 2`. `inbox-states` adds the points in `deliveryStops`. The Swift harness ignores this field and quits after every event. |
 | `recorded` | Only in a recording: the commands that each agent sent, in order, and the ends of its turns. The runners ignore it. `record.py compare` shows how two recordings differ. |
+| `summary` | Only in a `mission` trace: the state and the line of `prowl mission status` after the last step, when each agent ended its turn. Absent when the Mission is closed then. |
 | `receipts` | Final summary by task alias, checked against the dispatch ID and worker pane. |
 
 A trigger can write at most one event. A worker receiving a dispatch must first

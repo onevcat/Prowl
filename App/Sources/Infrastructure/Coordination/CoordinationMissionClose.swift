@@ -62,7 +62,8 @@ extension CoordinationStore {
         }
         let team = try missionMembers(of: id)
         members.formUnion(team.compactMap(\.agentID))
-        try saveMembersAtClose(team.filter { $0.agentID != nil && !$0.isAway }.map(\.id), of: id)
+        // Not a member that starts: it can be a dismissed one, and it did not come back yet.
+        try saveMembersAtClose(team.filter { $0.state == .live }.map(\.id), of: id)
         if case .agent(let agentID) = mission.parent, mission.parent != closer { parents.append((agentID, id)) }
         // One withdrawal can end more than one of these questions.
         for question in try openQuestions(of: id) {

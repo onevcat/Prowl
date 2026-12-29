@@ -5,6 +5,7 @@ A scenario and its restarts stay together. Pull requests use measured times.
 The daily pack has many more restarts and still uses the number of runs.
 """
 
+import argparse
 from collections import Counter
 import json
 import os
@@ -103,11 +104,13 @@ def read_manifests(root):
     return [json.loads(path.read_text()) for path in Path(root).glob("**/manifest.json")]
 
 
-def problems(plan, manifests):
+def problems(plan, manifests, *, expected_count=None):
     """Compare the newest manifest of each shard with the plan."""
     if not manifests:
         return ["No shard left a manifest. Read the build jobs."]
     count, newest = newest_manifests(manifests)
+    if expected_count is not None and count != expected_count:
+        return [f"Expected {expected_count} shards, but the manifests specify {count}."]
     unfinished = []
     for shard in range(count):
         manifest = newest.get(shard)
@@ -129,12 +132,16 @@ def problems(plan, manifests):
             + [f"Not in the plan: {label}" for label in sorted(passed.keys() - expected)])
 
 
-def main(root):
+def main():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from acceptance import run
 
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", type=Path)
+    parser.add_argument("--expected-shards", type=int)
+    args = parser.parse_args()
     plan = run.plan(run.scenario_names())
-    found = problems(plan, read_manifests(root))
+    found = problems(plan, read_manifests(args.root), expected_count=args.expected_shards)
     for problem in found:
         print(f"::error title=Coordination acceptance::{problem}")
     if not found:
@@ -143,4 +150,4 @@ def main(root):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1]))
+    sys.exit(main())

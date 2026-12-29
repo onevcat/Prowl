@@ -99,6 +99,7 @@ private struct Scenario: Decodable {
   let scripts: [String: [String: [[String]]]]
   let steps: [[String]]
   let events: [[String]]
+  let summary: [String]?
   let receipts: [String: String]
 
   static func files() throws -> [URL] {
@@ -701,7 +702,8 @@ extension CoordinationMachineTests {
       if scenario.trace == "mission" {
         for count in 1...scenario.events.count {
           try await MissionTrace.play(
-            role: #require(scenario.roles.first), steps: scenario.steps, events: scenario.events, count: count)
+            role: #require(scenario.roles.first), steps: scenario.steps, events: scenario.events, count: count,
+            summary: scenario.summary)
         }
         continue
       }

@@ -62,5 +62,6 @@
     ["accepted", "brief"],
     ["mission.completed", "mission"]
   ],
+  "summary": ["completed", "The result is accepted."],
   "receipts": {}
 }

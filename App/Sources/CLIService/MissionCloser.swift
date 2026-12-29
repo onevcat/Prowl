@@ -149,7 +149,8 @@ struct MissionCloser {
     guard work.contains(where: { $0.reasons?.contains(.recentInput) == true }) else { return advice }
     // The end of a task often comes some seconds after a person or an agent typed in the pane.
     let seconds = Int(TerminalCloseConfirmationPolicy.recentEditingThreshold)
-    return advice + " recent_input ends \(seconds) seconds after the last input to the pane. Wait, then try again."
+    return advice + " recent_input ends \(seconds) seconds after the last input to the pane. Text that an input method "
+      + "still composes there must be confirmed or cancelled first. Wait, then try again."
   }
 
   private static let personAdvice =

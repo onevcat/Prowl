@@ -1920,6 +1920,8 @@ def validate_mission(case):
         require(set(case["mergeAfterRestart"]) <= variants(case, every=True).keys(), case)
     events = [event for step in mission_effects(case["steps"]) for event in step]
     require(events == case["events"], events)
+    # Nothing changes in a closed Mission, so it has no summary.
+    require(("summary" in case) == (events[-1] != ["mission.closed", "mission"]), "A summary is for an open Mission")
 
 
 class MissionReplay(InboxCommands):
@@ -2016,7 +2018,7 @@ class MissionReplay(InboxCommands):
         require(len(self.app.run("list")["items"]) == panes, "A refused command opened a pane")
         require(not received or received.read_bytes() == before, "A refused command reached its target")
 
-    def allow(self, who, action, target):
+    def allow(self, who, action, target, read=True):
         text, args = self.attempt(who, action, target)
         self.after_local_edit(target)
         self.write_script(target, text, [["state", "working"]])
@@ -2028,6 +2030,8 @@ class MissionReplay(InboxCommands):
         line = text if action == "send" else "[Prowl] Run prowl inbox read "
         wait_for(f"{action} did not reach {target}", lambda: line.encode() in received.read_bytes()[start:])
         self.state(target, "working")
+        if read and action == "message":
+            self.line(target, "message")  # An unread message is open work.
         return result
 
     def run_workflow(self, member, outcome):
@@ -2193,15 +2197,42 @@ class MissionReplay(InboxCommands):
             self.app.send(self.panes[role], "work")
             self.state(role, "working")
 
-    def end_turn(self, role):
+    def end_turn(self, role, news=None):
+        """`news` is the one item, (owner, kind, task), that the end of this turn must make."""
         pane, (_, inbox, questions) = self.panes[role], self.inspect()
         self.begin_turn(role)
         self.write_script(role, "end", [["state", "done"]])
         self.app.send(pane, "end")
         self.last_send[role] = time.monotonic()
-        self.state(role, "done")
+        # The line of a reminder can start the next turn before the runner sees the end of this one.
+        if news:
+            wait_for(f"The end of the turn of {role} made no {news[1]}", lambda: len(self.inspect()[1]) > len(inbox))
+        else:
+            self.state(role, "done")
         time.sleep(1)  # A reminder or a "no answer" would come with the end of the turn.
-        require(self.inspect()[1:] == (inbox, questions), "The end of the turn made an item")
+        found = self.inspect()
+        new = [(owner, item["kind"], item["task"]["id"]) for owner, item in found[1][len(inbox):]]
+        require(new == ([news] if news else []), new)
+        if not news:
+            require(found[1:] == (inbox, questions), "The end of the turn changed an item")
+
+    def end_turns(self):
+        """Nobody in the Mission works after this. The lead is the last one."""
+        status = self.status()
+        for member in sorted(status["members"], key=lambda member: member["lead"]):
+            name = member["name"]
+            if member["state"] != "live" or not (member["lead"] or self.states[name] == "working"):
+                continue
+            held = [task["id"] for task in status["tasks"] if task["member"] == name and task["state"] == "pending"]
+            for task in held:
+                self.end_turn(name, (self.agent_ids[name], "reminder", task))
+                self.line(name, "reminder")
+                giver = self.parent if member["lead"] else "lead"
+                self.end_turn(name, (self.agent_ids[giver], "no_action", task))
+            if held:
+                self.state(name, "done")
+            else:
+                self.end_turn(name)
 
     def question(self, op, alias, *args):
         if op == "ask":
@@ -2441,6 +2472,7 @@ class MissionReplay(InboxCommands):
                 flags += ["--brief", "-"]
             result = self.ask(role, f"Do {brief}", "mission", "start", "--adhoc", *flags)
             self.mission = result["mission"]["id"]
+            require(result["mission"]["summary"]["state"] == "running", result)
             require((result["mission"]["worktree"]["id"] == self.worktree.rstrip("/")) == (place == "current"), result)
             text = self.add_member("lead")
             if brief:
@@ -2511,7 +2543,7 @@ class MissionReplay(InboxCommands):
             self.add_task(alias, result["task"], member, "lead", self.add_member(member))
         elif op == "tell":
             member, = args
-            self.unread.setdefault(member, []).append(self.allow("lead", "message", member)["message_id"])
+            self.unread.setdefault(member, []).append(self.allow("lead", "message", member, read=False)["message_id"])
         elif op == "stays":
             member, = args
             self.command("lead", ["refuse-input", "", "mission", "dismiss", member], error="MISSION_OPEN_WORK")
@@ -2598,9 +2630,21 @@ class MissionReplay(InboxCommands):
             # One command can make several events, so a stop is at the end of its step.
             if stop and len(self.expected) >= stop:
                 break
+        if not stop:
+            self.end_turns()
+
+            def summary():
+                found = self.status().get("summary")
+                return found and [found["state"], found["reason"]]
+
+            try:
+                wait_for("The summary did not settle", lambda: summary() == self.case.get("summary"))
+            except TimeoutError:
+                require(False, (summary(), self.case.get("summary")))
         if merge and not deferred:
             merged_worktree.check(self, merge, wait_for, require)
         before, log = self.status(), self.log()
+        require(before["state"] != "closed" or "summary" not in before, before)
         self.check_person()
         self.app.stop()
         if merge and deferred:
@@ -2615,6 +2659,12 @@ class MissionReplay(InboxCommands):
         expected = [dict(task, state="interrupted") if task["state"] == "pending" else task for task in before["tasks"]]
         require(after["tasks"] == expected, (after, expected))
         require(self.log()[:len(log)] == log, (self.log(), log))
+        require(after["needs_you"] == before["needs_you"], (after, before))
+        if after["state"] == "closed":
+            require("summary" not in after and not after["needs_you"], after)
+        else:
+            state = "needs_you" if after["needs_you"] else "completed" if after["state"] == "completed" else "problem"
+            require(after["summary"]["state"] == state, after)
         self.check_person()
         if merge and deferred:
             merged_worktree.check(self, merge, wait_for, require)

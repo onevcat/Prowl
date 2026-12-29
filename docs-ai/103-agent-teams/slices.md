@@ -545,7 +545,7 @@ release.
 | B12 | Resume a tree after a restart | M | B1c, B2 | [In progress](037-resume-tree.md) |
 | B3a | Close and reopen | M | B1c, B2, B13a | [In progress](035-close-and-reopen.md) |
 | B4a | Pause, wake breaker, blocked panes | M | B1c, B2 | Planned |
-| B5 | Mission summary and sidebar rows | M | B1c, B2 | Planned |
+| B5 | Mission summary and sidebar rows | M | B1c, B2 | [Part 1 in review](036-mission-summary.md) |
 | B8 | Reminders inside a Mission | M | B5 | Planned |
 | C3a | Gate attempts: record, run, queue, recovery | M–L | B12, B4a, B3a | Planned |
 | C3b | Gate verdicts and gates for ad hoc teams | M | C3a | Planned |
@@ -765,6 +765,8 @@ B1b → B1c → B12 → C3a → C3b.
   member avatars; a state label only when the Mission needs attention. It opens to member rows. An
   agent with no Mission is a row too. The activity mark of the worktree row uses the roll-up
   state. A setting hides the rows.
+- **Amendment, 2026-12-29.** A task over the return limit is not a problem. B2 made it a question to the party above, so
+  the Mission is "needs you" when the person has it, and "waiting" when an agent has it.
 - **Verify.** Unit tests for the roll-up order and each reason line, computed from the final
   state of each scenario of release 2 and with fixtures for the states that later slices add. A click on a member row
   focuses its pane. State is text and shape, not color only. The order of worktrees and the
