@@ -91,14 +91,55 @@ struct NeedsYouFeatureTests {
       $0.sending = []
       $0.failures = ["q": .other]
     }
-    // A change of a different item keeps the draft. The end of this item removes it.
+    // A change of a different item keeps the draft.
     let other = Self.item(.question(.judgment), id: "p")
     await store.send(.itemsChanged([item, other])) { $0.items = [item, other] }
-    await store.send(.itemsChanged([other])) {
-      $0.items = [other]
-      $0.drafts = [:]
-      $0.failures = [:]
+  }
+
+  /// The item ends while the person writes. The text does not go away without a word.
+  @Test func aDraftStaysUntilThePersonDismissesIt() async {
+    let (item, other) = (Self.item(.question(.judgment)), Self.item(.question(.judgment), id: "p"))
+    let store = makeStore([item, other])
+    await store.send(.draftChanged(version: "q", "Blue")) { $0.drafts = ["q": "Blue"] }
+    await store.send(.itemsChanged([])) {
+      $0.items = [item]
+      $0.ended = ["q"]
     }
+    #expect(store.state.isLost(item) && !store.state.canSend(.reply, to: item))
+    await store.send(.dismissTapped(version: "q")) {
+      $0.items = []
+      $0.ended = []
+      $0.drafts = [:]
+    }
+  }
+
+  @Test func aCancelNeedsASecondStep() async {
+    let sent = LockIsolated<[NeedsYouDecision]>([])
+    let item = Self.item(.result(.failed), id: "t")
+    let version = item.version
+    let store = makeStore([item], sent: sent)
+    await store.send(.cancelConfirmed(version: version))
+    await store.send(.answerTapped(.cancel, version: version)) { $0.confirming = [version] }
+    await store.send(.answerTapped(.cancel, version: version))
+    await store.send(.cancelKept(version: version)) { $0.confirming = [] }
+    // The confirmation is about one version of the item.
+    await store.send(.answerTapped(.cancel, version: version)) { $0.confirming = [version] }
+    let new = Self.item(.result(.failed), id: "t", submission: 2)
+    await store.send(.itemsChanged([new])) {
+      $0.items = [new]
+      $0.confirming = []
+    }
+    #expect(sent.value.isEmpty)
+    await store.send(.answerTapped(.cancel, version: new.version)) { $0.confirming = [new.version] }
+    await store.send(.cancelConfirmed(version: new.version)) {
+      $0.confirming = []
+      $0.sending = [new.version]
+    }
+    await store.receive(.answerFinished(version: new.version, nil)) {
+      $0.sending = []
+      $0.items = []
+    }
+    #expect(sent.value.count == 1)
   }
 
   /// The store ends the item, and the failure of the answer comes before or after the new list.

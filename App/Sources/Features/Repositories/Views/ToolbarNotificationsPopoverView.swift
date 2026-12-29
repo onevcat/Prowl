@@ -25,6 +25,8 @@ struct ToolbarNotificationsPopoverView: View {
       .padding()
     }
     .frame(minWidth: 320, maxWidth: 520, maxHeight: 440)
+    // An open popover keeps its first size without this, and cuts an item that comes later.
+    .fixedSize()
   }
 
   @ViewBuilder
