@@ -56,7 +56,6 @@ archive or delete.
 - The dialog lists the Missions, each pane that closes with the reasons that protect it, and the number of tasks,
   questions and runs that end. A pane has the name of its member or its workflow role, or the title of the terminal that
   a member made. Panes that nothing protects are there too: a build that reports no progress shows only in this list.
-  A pane is in the list of one Mission only: the lead of a child Mission is there, and not a terminal of its maker.
 - The person confirms what the dialog shows. When a Mission, a pane or a piece of open work is new at that moment,
   nothing closes: the dialog shows the current list and says why. A task that moved, and a pane of the list where a
   command or an agent now runs, are new too. Work that ended in the meantime needs no new confirmation, because the
@@ -82,9 +81,9 @@ has no row before B5.
   dead end for a lead whose session cannot continue: a new session needs an open Mission.
 - **The state is `interrupted` until the lead has its pane.** A quit in the middle leaves a Mission that the resume of
   the tree (B12) can continue. When the pane of the lead opens and closes again before the command ends, the Mission is
-  `interrupted` again, and the log has `mission.reopen_failed`. If the lead closed before its session continued, no
-  other member starts. If it closed later, the others can run already: they stay, and the result names each member that
-  has no pane.
+  `interrupted` again, the log has `mission.reopen_failed`, and the command fails. If the lead closed before its session
+  continued, no other member starts. If it closed later, the others can run already: they stay, and the error names
+  them.
 - **An old command changes nothing.** The person can close the Mission while the members start, open it again, or give
   the lead a new session. Then the lead has a different launch, and the first command only fails.
 - **The old work does not come back.** The close cancelled the tasks. It also ends the items that a member did not

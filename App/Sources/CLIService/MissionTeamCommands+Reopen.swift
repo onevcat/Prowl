@@ -46,28 +46,31 @@ extension MissionTeamCommands {
     let seats = places.map { TeamSeat(member: $0.member, place: $0.launch) }
     var starts = await resumeTeam(seats, of: opened, context: context)
     try endReopen(of: id, lead: places[0])
-    if let lead = starts.first, lead.target == nil, let failure = lead.failure {
-      let advice =
-        " The Mission is open again, but its lead did not start, so no other member started. Start the lead with "
-        + "\(Self.leadCommand(id)) --resume --prompt -, or with --new for a new session."
-      throw CommandFailure(
-        CommandError(
-          code: failure.error.code, message: failure.error.message + advice, details: failure.error.details))
-    }
     try updatePanes(of: &starts, at: seats, in: id)
+    try requireLead(in: starts, of: id)
     return MissionReopenPayload(
       mission: id,
       members: starts.map { start in
         // Prowl knows the next step for a pane that waits. For a member with no pane, only the lead can start it.
         let advice =
-          if start.target != nil { "" } else if start.member == MissionSeat.lead {
-            " Start the lead with \(Self.leadCommand(id)) --resume --prompt -, or with --new for a new session."
-          } else {
-            " The lead can start it with prowl mission assign \(start.member) --resume --prompt -, or with --new."
-          }
+          start.target != nil
+          ? ""
+          : " The lead can start it with prowl mission assign \(start.member) --resume --prompt -, or with --new."
         return .init(name: start.member, target: start.target, problem: start.failure.map { $0.error.message + advice })
       },
       warnings: starts.flatMap(\.warnings))
+  }
+
+  /// Without a lead, the reopen failed, also when other members run already.
+  private func requireLead(in starts: [TeamStart], of missionID: String) throws {
+    guard let lead = starts.first, lead.target == nil, let failure = lead.failure else { return }
+    let others = starts.dropFirst().filter { $0.target != nil }.map(\.member)
+    let team = others.isEmpty ? "No other member runs." : "These members run: \(others.joined(separator: ", "))."
+    let advice =
+      " The Mission has no lead, so it is interrupted. \(team) Start the lead with "
+      + "\(Self.leadCommand(missionID)) --resume --prompt -, or with --new for a new session."
+    throw CommandFailure(
+      CommandError(code: failure.error.code, message: failure.error.message + advice, details: failure.error.details))
   }
 
   private func reserveAll(of mission: MissionRecord) throws -> (mission: MissionRecord, places: [MissionMemberPlace]) {
@@ -138,13 +141,18 @@ extension MissionTeamCommands {
   private func endReopen(of missionID: String, lead: MissionMemberPlace) throws {
     let current = try store.missionMembers(of: missionID).first { $0.id == lead.member.id }
     // Without a pane, the place is gone and the last launch is the one from before the reopen.
-    guard try store.mission(id: missionID)?.state != .closed, let current,
+    guard try store.mission(id: missionID)?.state != .closed else {
+      throw CommandFailure(
+        CLIErrorCode.missionStateConflict,
+        "The Mission was closed again while this command started the members. The command changed nothing after that.")
+    }
+    guard let current,
       current.launchID == lead.launch.id || (current.isAway && current.launchID == lead.member.launchID)
     else {
       throw CommandFailure(
         CLIErrorCode.missionStateConflict,
-        "The Mission was closed again, or its lead got a different session, while this command started the members. "
-          + "The command changed nothing after that. See prowl mission status \(missionID).")
+        "The lead got a newer session while this command started the members. The command changed nothing after that. "
+          + "The members that it started can still run. See prowl mission status \(missionID).")
     }
     if current.isAway { try store.endFailedReopen(of: missionID, actor: CoordinationStore.actor) }
   }
@@ -162,7 +170,8 @@ extension MissionTeamCommands {
         starts[index].target != nil
         ? nil
         : CommandFailure(
-          CLIErrorCode.missionMemberUnavailable, "The member started, but its pane closed or its agent ended.")
+          CLIErrorCode.missionMemberUnavailable,
+          "The \(seat.member.isLead ? "lead" : "member") started, but its pane closed or its agent ended.")
     }
   }
 

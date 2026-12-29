@@ -857,6 +857,7 @@ enum OutputRenderer {
       (payload.members.first?.problem == nil
         ? "Give the lead a new brief: " : "The lead is not ready for work. When it is, give it a new brief: ")
         + "prowl mission assign lead --mission \(payload.mission) --prompt -")
+    lines.append("The person can also type the request into the pane of the lead.")
     return readableText(lines.joined(separator: "\n"))
   }
 

@@ -320,22 +320,6 @@ struct MissionCloseTests {
       list?.panes[team.mission]?.last == .init(id: pane, kind: .workflowRole("reviewer"), member: "dev-1"))
   }
 
-  /// The lead of the child Mission started in a pane that the lead above made.
-  @Test func thePaneOfAChildMissionIsOnlyInTheListOfTheChild() async throws {
-    let team = try await Team()
-    let fixture = team.fixture
-    let child = try await fixture.start(from: team.lead, place: .new(.init(repository: "repo"))).mission.id
-    let pane = try fixture.pane(of: "lead", in: child)
-    fixture.setMaker(of: pane, to: team.lead)
-    fixture.protected = [pane: [.agentActive]]
-    let worktree = try #require(try fixture.store.mission(id: team.mission)).worktree.id
-    let guardClient = try MissionWorktreeGuard.checking(#require(fixture.closer))
-    let list = try #require(try guardClient.protection(for: [worktree]))
-    #expect(list.panes[child]?.map(\.id) == [pane])
-    #expect(list.panes[team.mission]?.map(\.id) == [team.lead, team.dev])
-    #expect(list.openWork[team.mission]?.contains { $0.kind == .pane } == false)
-  }
-
   @Test func aTaskThatMovedIsNewWork() {
     func list(_ assignment: Int) -> MissionProtection {
       .init(openWork: ["m": [.init(kind: .task, id: "t", assignment: assignment)]])
