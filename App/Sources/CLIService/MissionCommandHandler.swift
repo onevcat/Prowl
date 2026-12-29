@@ -5,18 +5,18 @@ import ProwlCLIShared
 @MainActor
 final class MissionCommandHandler: CommandHandler {
   private let store: CoordinationStore?
-  private let isEnabled: Bool
+  private let flags: FeatureFlags
   private let team: MissionTeamCommands?
   private let resolveCaller: MessageCommandHandler.ResolveCaller
   private let senderLabel: MessageCommandHandler.SenderLabel
 
   init(
-    store: CoordinationStore?, isEnabled: Bool, team: MissionTeamCommands? = nil,
+    store: CoordinationStore?, flags: FeatureFlags, team: MissionTeamCommands? = nil,
     resolveCaller: @escaping MessageCommandHandler.ResolveCaller = { _ in nil },
     senderLabel: @escaping MessageCommandHandler.SenderLabel = { "pane:" + $0.surfaceID.uuidString }
   ) {
     self.store = store
-    self.isEnabled = isEnabled
+    self.flags = flags
     self.team = team
     self.resolveCaller = resolveCaller
     self.senderLabel = senderLabel
@@ -30,10 +30,8 @@ final class MissionCommandHandler: CommandHandler {
     let name = envelope.command.name
     let schema = "prowl.cli.\(name).v1"
     do {
-      guard isEnabled else {
-        throw CommandFailure(
-          CLIErrorCode.missionsDisabled,
-          "Missions are an experiment and are off. Start a Debug build of Prowl with \(MissionSwitch.name)=1.")
+      guard flags.missions else {
+        throw CommandFailure(CLIErrorCode.missionsDisabled, flags.missionsDisabledMessage)
       }
       guard case .mission(let input) = envelope.command else {
         throw CommandFailure(CLIErrorCode.invalidArgument, "Expected a mission command.")
@@ -313,5 +311,14 @@ extension MissionStatusParent {
     case .person: self.init(agentID: nil)
     case .agent(let id): self.init(agentID: id, isGone: try store.isAway(agentID: id))
     }
+  }
+}
+
+extension FeatureFlags {
+  var missionsDisabledMessage: String {
+    let override = missionsDisabledByEnvironment ? "Unset \(MissionSwitch.name) in the app environment. " : ""
+    return "Missions are off. \(override)Turn on Enable Missions in Settings > Advanced, then restart Prowl. "
+      + "Turning Missions off does not close them. If Prowl blocks an archive or deletion, "
+      + "the person can choose Close Missions in the app without removing the worktree."
   }
 }

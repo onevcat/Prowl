@@ -47,7 +47,7 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     XCTAssertTrue(help.stdout.contains("close"))
     XCTAssertTrue(help.stdout.contains("skills"))
     XCTAssertTrue(help.stdout.contains("canvas"))
-    XCTAssertFalse(help.stdout.contains("mission "), "Missions must stay out of root help until K4")
+    XCTAssertTrue(help.stdout.contains("mission "), "The Missions experiment must be discoverable")
     XCTAssertTrue(help.stdout.contains("handoff"), "Retired handoff must remain discoverable for one release")
     XCTAssertTrue(
       help.stdout.contains("prowl skills install"),
