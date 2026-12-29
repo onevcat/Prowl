@@ -6,27 +6,17 @@ Add `ACCEPTANCE_ARGS=--all` to quit at every distinct recovery point. Do this wh
 It needs no model, account, Accessibility permission or installed CLI.
 The app opens a window and can take focus.
 
-In CI, `scripts/ci_test_scope.py` selects changes that need acceptance. The pack includes each
-full trace and its listed restarts. The job **build (0)** packs the Debug app that it tested. When both
-**build** jobs pass, four **scenarios** jobs download that app, and each runs one part on its own copy
-(`run.py --shard <index>/4`). Look for **Run coordination acceptance** in **scenarios (0–3)** and the
-**acceptance-logs-…-shard<index>** artifacts.
+## When to run it
 
-The pack does not run on a draft pull request. The **acceptance** check is then skipped, not passed.
-Mark the pull request as ready for review to run everything on the current head. A re-run of an old
-workflow run keeps the draft state of that run, so it does not start the pack.
+Pull requests do not run the pack, and neither does a push to `main`
+([016.016](../016-dev-build-and-ci-workflow/016-fewer-mac-runs.md)).
 
-A scenario and its restarts stay together. `scripts/acceptance/shards.py` assigns the longest
-scenario first, then puts each remaining scenario on the lightest shard. `PR_SECONDS` estimates
-the first run and each additional run separately. New scenarios use the default estimate until
-there are CI logs. When extending a trace, check the `PASS` times on the Mac runners and update
-its estimate if needed. Include the time before the first scenario when checking the eight-minute
-limit. Aim for at most seven minutes per shard. The daily run still uses the number of runs.
-
-The **acceptance** job requires all four parts and checks that they cover the pack. Each part writes
-the runs that passed to `build/acceptance/manifest.json`. `scripts/acceptance/shards.py` takes the newest attempt of
-each part and compares them with the scenario files. **Re-run failed jobs** therefore repeats only
-the failed part. "Shard N did not finish" means that the job **scenarios (N)** has the failure.
+- **Before you mark a pull request as ready**, run the scenarios that cover your change on your own Mac, for example
+  `make acceptance ACCEPTANCE_ARGS="pause restart-tree"`. Do this for changes of agents, Missions, workflows, terminals,
+  the CLI and the launch of the app. Write the scenarios and their results in the pull request.
+- **Each day**, the **acceptance-daily** workflow runs everything on `main`. A failure opens an issue.
+- **Before a release**, start the full pack by hand on the commit of the release:
+  `gh workflow run acceptance-daily.yml --ref main`.
 
 ## Restarts in the real app
 
@@ -39,8 +29,7 @@ restart, and most of them repeat that check.
 2. To add one, name the point and the reason in `restarts` of the scenario file. The reason must be a
    state that only the real app can show and that no listed restart covers.
 3. Extend a scenario before you add one. A new scenario has at most two restarts.
-4. Keep the eight-minute limit. Check the estimates and rebalance the four parts before changing
-   coverage. Do not remove a restart just to fit the budget.
+4. Do not remove a restart just to save time.
 
 If recovery work moves to the quit, these rules are no longer safe: add restarts in the real app again.
 
@@ -106,7 +95,7 @@ out the `agent.*` events ([011](011-a6a-agent-resume.md#pr-1-durable-agent-recor
 `DISPATCH_INTERRUPTED` with the cause and the agent ID well before the timeout of the wait.
 
 `inbox-states` checks a forged ID, a single reminder at turn end, a blocked batch,
-a draft and replay of reads. The PR pack stops after paste, after Enter and between the two
+a draft and replay of reads. The default pack stops after paste, after Enter and between the two
 deliveries of a batch. The daily pack also stops before insertion (the first queued write).
 An item that was read before the quit must not
 appear in the input of the new pane. The second private launch locates the same

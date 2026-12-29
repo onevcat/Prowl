@@ -1,5 +1,8 @@
 # 016.015 — One App For Acceptance
 
+> Superseded for the pack: pull requests and `main` no longer run it ([016](016-fewer-mac-runs.md)). The two `build`
+> slices stay.
+
 ## Context
 
 GitHub runs at most five Mac jobs at the same time for this repository. On 2026-12-29 these five

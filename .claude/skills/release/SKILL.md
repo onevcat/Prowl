@@ -38,6 +38,7 @@ after the other: two at once in one checkout can hang.
 | --- | --- |
 | Agent contracts, verify + publish | macos |
 | `scripts/test-mirror-push.sh` | macos, ios |
+| Full acceptance pack | macos |
 | `sync-docs` skill | macos |
 | `sync-l10n` skill (the Mac app's string catalog) | macos |
 
@@ -52,6 +53,9 @@ after the other: two at once in one checkout can hang.
   establish workflow release readiness.
 - **Mirror push** (the runbook's **Mirror push release check**): stop if it fails or reports
   the gateway as SKIPPED, and tell the user.
+- **Acceptance.** Pull requests do not run the pack. Start it with
+  `gh workflow run acceptance-daily.yml --ref main` after `main` has the code of the release, and check that the run
+  has that commit. Stop if it fails. A daily run of the same commit counts too.
 - **Docs.** Run the `sync-docs` skill. It sets `last_synced_commit` to the current HEAD (the
   code about to ship). Commit only `docs/**` as its own commit, e.g.
   `git commit -m "Sync docs for <VERSION>"`. Resolve or defer its "needs human decision" items.

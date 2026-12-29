@@ -111,3 +111,4 @@ Anchor wave, all landed 2026-04-04/05:
 - Updated 2026-12-13: Split Mac tests into native bundles and reuse CI build inputs — see [013-test-throughput.md](013-test-throughput.md)
 - Updated 2026-12-14: Record test performance experiments, measurements and upgrade checks — see [014-test-maintenance.md](014-test-maintenance.md)
 - Updated 2026-12-29: Build the acceptance app once and wait with acceptance until review is done — see [015-shared-acceptance-app.md](015-shared-acceptance-app.md)
+- Updated 2026-12-30: Drafts build nothing, and the acceptance pack leaves the pull request CI — see [016-fewer-mac-runs.md](016-fewer-mac-runs.md)

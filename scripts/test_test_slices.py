@@ -41,13 +41,9 @@ class TestSlices(unittest.TestCase):
 
     def test_matrix_runs_every_slice_once(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/test.yml").read_text()
-        slices, shards = (json.loads(re.search(rf"^ +{key}: (\[.*\])$", workflow, re.MULTILINE)[1])
-                          for key in ("slice", "shard"))
+        slices = json.loads(re.search(r"^ +slice: (\[.*\])$", workflow, re.MULTILINE)[1])
         self.assertEqual(slices, list(range(len(module.CI_SLICES))))
         self.assertIn("PROWL_CI_TEST_SLICE: ${{ matrix.slice }}", workflow)
-        self.assertEqual(shards, list(range(len(shards))))
-        self.assertIn("SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}", workflow)
-        self.assertIn(f"shards.py build/acceptance-logs --expected-shards {len(shards)}", workflow)
 
     def test_ci_bundles_partition_the_local_build(self):
         names = [f"Test{i}.swift" for i in range(100)]
