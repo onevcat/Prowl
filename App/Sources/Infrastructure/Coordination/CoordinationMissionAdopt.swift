@@ -11,14 +11,20 @@ nonisolated struct MissionAdoption {
 
 /// What moves to the new parent. The person sees it before the decision.
 nonisolated struct MissionHandover: Equatable {
+  struct Child: Equatable {
+    /// A later Mission can have the same name.
+    let id: String
+    let name: String
+  }
+
   /// The open brief, also when its result waits.
   var brief: String?
   /// The result of the brief that has no decision.
   var result: InboxItem.TaskVersion?
   /// The open questions to the parent, the oldest first.
   var questions: [String] = []
-  /// The names of all open Missions below it, from the top down.
-  var childMissions: [String] = []
+  /// All open Missions below it, from the top down.
+  var childMissions: [Child] = []
 }
 
 extension CoordinationStore {
@@ -27,7 +33,7 @@ extension CoordinationStore {
     var handover = MissionHandover()
     var level = try childMissions(of: mission.id)
     while !level.isEmpty {
-      handover.childMissions += level.map(\.name)
+      handover.childMissions += level.map { .init(id: $0.id, name: $0.name) }
       level = try level.flatMap { try childMissions(of: $0.id) }
     }
     if let brief = try currentBrief(of: mission.id) {

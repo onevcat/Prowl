@@ -212,6 +212,26 @@ struct MissionAdoptTests {
     }
   }
 
+  /// The item needs no action, so the Mission that the former parent is in can report its result.
+  @Test func theNoticeOfTheFormerParentIsNoOpenWork() async throws {
+    let other = try await team.start(from: team.person, place: .new(.init(repository: "repo"))).mission.id
+    let seat = try team.pane(of: "lead", in: other)
+    let former = try #require(team.agentID(seat))
+    team.close(root)
+    try await adopt(by: former)
+    team.close(seat)
+    _ = try team.openAgent("next")
+    try await adopt(by: "next")
+
+    #expect(await team.run(.resume(id: other), from: team.person).error == nil)
+    let back = try team.pane(of: "lead", in: other)
+    await team.queue.flushAll()
+    let unread = try team.store.unreadInbox(for: former)
+    let item = try #require(unread.first { $0.kind == .missionReassigned })
+    #expect(lines(in: back).contains { $0.contains(item.id) })
+    #expect(try team.store.openWorkItems(of: other).isEmpty)
+  }
+
   @Test func theBriefIsOpenWorkOfTheMissionOfTheNewParent() async throws {
     let other = try await team.start(from: team.person, place: .new(.init(repository: "repo"))).mission.id
     let next = try #require(team.agentID(try team.pane(of: "lead", in: other)))
@@ -479,12 +499,20 @@ struct MissionAdoptTests {
     team.close(root)
     _ = try team.openAgent("next")
     let offer = try #require(desk.offer(for: mission))
-    #expect(offer.handover.childMissions == [child.name])
+    #expect(offer.handover.childMissions == [.init(id: child.id, name: child.name)])
     #expect(offer.moves.count == 5 && offer.moves[1].contains(child.name))
     try team.store.closeMissions([child.id], actor: "app")
     // The person confirmed a different tree.
     #expect(desk.adopt(offer, by: "next")?.contains("changed") == true)
     #expect(desk.offer(for: mission)?.moves.count == 4)
+
+    let input = MissionStartInput(
+      seats: [.init(name: "lead", profile: "P")], place: .new(.init(repository: "repo")), brief: "Again",
+      name: child.name)
+    let again = try await team.run(.start(input), from: lead).get(MissionStartPayload.self).mission
+    #expect(again.name == child.name && again.id != child.id)
+    #expect(desk.adopt(offer, by: "next")?.contains("changed") == true)
+    #expect(try parent() == .agent(agentID: "root"))
   }
 
   /// The person decided about other work than the one that would move now.

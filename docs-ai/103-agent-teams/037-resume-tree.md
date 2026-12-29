@@ -145,8 +145,9 @@ command, because an agent must not take a Mission.
   Mission. A new parent that is in no Mission does not get this line.
 - **The former parent gets one item, `mission_reassigned`.** It reads the item when it is back, and not from the first
   command that fails. Nobody else gets a line, and Needs You has no entry. A pause of the Mission does not hold the
-  item, because the change already took effect. When the parent changes again before an agent read its notice, that
-  notice is historical: a parent that got the Mission back does not read that it lost it.
+  item, because the change already took effect. The item needs no action, so it is not open work. When the parent
+  changes again before an agent read its notice, that notice is historical: a parent that got the Mission back does not
+  read that it lost it.
 - **The former parent has no authority over the Mission after that.** Each command that needs it says that the person
   gave the Mission to a different agent, and in which pane that agent is. This includes a late reply to a closed
   question, which Prowl otherwise sends to the lead as a message.
