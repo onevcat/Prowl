@@ -965,6 +965,13 @@ enum OutputRenderer {
     if command == "sync", let details = try? error.details?.decode(as: SyncFindingsDetails.self) {
       return (lines + details.findings.map { "  \(syncFindingText($0))" }).joined(separator: "\n")
     }
+    if error.code == CLIErrorCode.closeProtected,
+       let details = try? error.details?.decode(as: CloseProtectedDetails.self)
+    {
+      return (lines + protectedPaneLines(details.panes)
+        + details.workflowSteps.map { "  pane \($0.paneID): workflow run \($0.runID), step \($0.step), role \($0.role)" })
+        .joined(separator: "\n")
+    }
     if command == "worktree.create" || command == "worktree.archive" || command == "worktree.list" {
       return (lines + worktreeErrorDetailLines(error)).joined(separator: "\n")
     }
@@ -1171,9 +1178,7 @@ enum OutputRenderer {
       return ["  worktree: \(archived.name)  \(archived.displayPath)", "  id: \(archived.id)"]
     }
     if let protected = try? details.decode(as: WorktreeProtectedDetails.self) {
-      return protected.panes.map { pane in
-        "  pane \(pane.id): \(pane.reasons.map(\.rawValue).joined(separator: ", "))"
-      }
+      return protectedPaneLines(protected.panes)
     }
     if let created = try? details.decode(as: WorktreeCreatedDetails.self) {
       // `label:path` for a remote folder: a bare path would name a folder of this Mac.
@@ -1186,6 +1191,10 @@ enum OutputRenderer {
       return ambiguous.candidates.map { "  \($0.name)  \($0.id)" }
     }
     return []
+  }
+
+  private static func protectedPaneLines(_ panes: [WorktreeProtectedPane]) -> [String] {
+    panes.map { "  pane \($0.id): \($0.reasons.map(\.rawValue).joined(separator: ", "))" }
   }
 
   /// The folder, then one line per subfolder, e.g. `  Prowl/  repository, added`.
@@ -1422,7 +1431,8 @@ enum OutputRenderer {
   private static func renderLifecycleWarnings(_ payload: LifecycleCommandPayload) {
     guard let warnings = payload.warnings else { return }
     for warning in warnings {
-      let line = "warning: [\(warning.code.rawValue)] \(warning.runtime): \(warning.message)\n"
+      let source = warning.runtime.map { "\($0): " } ?? ""
+      let line = "warning: [\(warning.code.rawValue)] \(source)\(warning.message)\n"
       FileHandle.standardError.write(Data(line.utf8))
     }
   }
