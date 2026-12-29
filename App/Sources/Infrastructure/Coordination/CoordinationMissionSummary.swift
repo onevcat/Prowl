@@ -26,6 +26,7 @@ extension CoordinationStore {
     // A member that started a workflow can end its turn while the agent of a role works.
     var helped: Set<String> = []
     var unseenRoles: [String] = []
+    var idleRoles: [(name: String, startedBy: String)] = []
     for (pane, surfaceID) in try missionWorkflowPanes(of: mission.id) {
       // A pane that is not there yet starts its agent.
       let activity = surfaceID.map(memberActivity) ?? .init(launch: .opening)
@@ -33,10 +34,11 @@ extension CoordinationStore {
       let isOpen = try workflowRun(id: pane.runID).map { $0.finishedAt == nil } ?? false
       let launch = isOpen ? activity.launch : nil
       if launch == .unseen { unseenRoles.append(pane.role) }
-      if let member = pane.startedBy,
-        activity.isWorking || activity.hasBackgroundWork || [.opening, .ready].contains(launch)
-      {
+      guard let member = pane.startedBy else { continue }
+      if activity.isWorking || activity.hasBackgroundWork || [.opening, .ready].contains(launch) {
         helped.insert(member)
+      } else if isOpen, launch != .unseen {
+        idleRoles.append((pane.role, member))
       }
     }
     func activity(_ member: MissionMember) -> MemberActivity {
@@ -63,7 +65,17 @@ extension CoordinationStore {
         case .result: .result
         }
       },
-      unseenRoles: unseenRoles, openWork: try openWork(of: mission.id))
+      unseenRoles: unseenRoles,
+      stoppedRoles: try idleRoles.filter { !helped.contains($0.startedBy) }.map {
+        .init(name: $0.name, startedBy: try party($0.startedBy))
+      },
+      wasLeadGone: try mission.state == .interrupted && wasGoneBeforeQuit(members.first(where: \.isLead)),
+      openWork: try openWork(of: mission.id))
+  }
+
+  private func wasGoneBeforeQuit(_ member: MissionMember?) throws -> Bool {
+    guard let id = member?.agentID, let reason = try agent(id: id)?.goneReason else { return false }
+    return reason != .restart
   }
 
   private static func party(_ member: MissionMember) -> MissionSummary.Party {
@@ -102,8 +114,20 @@ extension CoordinationStore {
       let child = task.mission == missionID ? nil : try task.mission.flatMap(mission(id:))
       return .init(
         id: item.record.id, isBrief: isBrief, holder: try child.map { .mission($0.name) } ?? party(binding.agentID),
-        giver: try party(task.giverAgentID), state: state)
+        giver: try party(task.giverAgentID), state: state, wasAsked: try wasAskedAboutReturn(of: item.record.id, task))
     }
+  }
+
+  /// The party above ended its turn with no decision about this submission.
+  private func wasAskedAboutReturn(of id: String, _ task: AgentDispatchBinding.Assignment) throws -> Bool {
+    guard let number = task.number else { return false }
+    return try !database.run(
+      """
+      SELECT 1 FROM questions q JOIN inbox_items i ON i.id = q.id
+      WHERE q.task_id = ? AND q.state = 'no_answer' AND json_extract(i.header, '$.question_kind') = ?
+        AND json_extract(i.header, '$.task.submission') = CAST(? AS INTEGER)
+      """, [id, MissionQuestionKind.returnLimit.rawValue, String(number)]
+    ).isEmpty
   }
 
   /// The accept of a brief has the same check.
