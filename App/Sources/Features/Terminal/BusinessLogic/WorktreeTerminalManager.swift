@@ -1170,8 +1170,13 @@ final class WorktreeTerminalManager {
   private func offerNotice(_ notice: TaskNotice) {
     guard notice.recipient == CoordinationStore.personID else { return heldMessages.offerNotice(notice) }
     do {
-      guard let store = agentDispatchStore.coordination, let shown = try store.missionNotice(notice) else { return }
-      emit(.missionNotice(shown))
+      guard let store = agentDispatchStore.coordination else { return }
+      if let shown = try store.missionNotice(notice) {
+        emit(.missionNotice(shown))
+      } else if notice.item.kind != .memberGone {
+        return
+      }
+      // The Needs You list shows a lead that is gone, so its notice does not wait either.
       try store.markInboxDelivered(id: notice.item.id, for: notice.recipient)
     } catch {
       terminalLogger.warning("Could not show a notice of a Mission to the person.", error: error)

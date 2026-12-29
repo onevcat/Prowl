@@ -160,6 +160,8 @@ extension CoordinationStore {
     switch item.kind {
     case .question: try holdsInbox(item.id, for: Self.personID)
     case .result: try holdsTask(item.id)
+    // The end of the pause does not bring the lead back, so the Mission would stand still after it too.
+    case .leadGone: false
     }
   }
 

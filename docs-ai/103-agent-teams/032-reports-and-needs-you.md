@@ -108,10 +108,14 @@ the task, from its own pane, and for the person. Outside Missions it stays as it
   agent. The items of the last launch give none: the bell shows them.
 - An item of a paused Mission is in the list, but its notification waits for the end of the pause
   ([038](038-mission-pause.md)). An item that the person settles during the pause gives none.
-- Two events are notices and not items, because no answer settles them: the lead is gone, and the lead stopped again
-  after its reminder with no result.
-- The notice about a lead that is gone comes also with no brief, and with a result that waits for a decision. Without
-  its lead the Mission stands still. After the accept there is none.
+- One event is a notice and not an item, because no answer settles it: the lead stopped again after its reminder with
+  no result.
+- **A lead that is gone is an item**, for a Mission that the person started. Without its lead the Mission stands still,
+  also with no brief. The item has the buttons of [037](037-resume-tree.md#the-buttons-of-the-app) and no text field. It
+  ends when the lead is back, or when the Mission is completed or closed.
+  - With a result that waits, only the result is an item. A decision about it can end the Mission without the lead.
+  - A quit alone makes no item: all Missions would have one after each start of Prowl.
+  - A resume that fails again shows its cause in the same item and gives no second notification.
 - A turn that ends with an error counts as stopped. The person gets one notice for one assignment, also when an error
   and a normal end follow each other, or when several results wait for the decision of the lead. When the lead gives
   work to others and stops again later, the count starts again. It also starts again when the last open result comes in

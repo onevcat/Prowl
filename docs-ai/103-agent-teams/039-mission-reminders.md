@@ -53,10 +53,10 @@ person takes part in it.
   different role, or else on the pane that started the run. Only when all of these closed, it is on the selected tab of
   the person, as before.
 - **The lead of a Mission that the person started is gone.** The person gets one system notification with the name of
-  the Mission, also when `prowl mission resume` could not start the lead. It makes no unread mark and no number, because
-  no answer settles it: the row of the Mission shows the problem and the next step. There is one until the lead has a
-  session again, so a resume that fails again sends nothing. When a reopen opens no pane for the lead, only the result
-  of the command says so. A member that gets a new session sends nothing to the person.
+  the Mission, also when a resume or a reopen could not start the lead. It is an item in Needs You
+  ([032](032-reports-and-needs-you.md)), so the number of the Dock has it. There is one notification until the lead has
+  a session again, so a resume that fails again sends nothing. With a result that waits for a decision there is none:
+  the result had its own. A member that gets a new session sends nothing to the person.
 - **The number of the Dock** is the number of worktrees with unread notifications, plus the open items, plus the panes
   that show a prompt. The notification about a prompt does not count again. The setting of the Dock number applies to
   all of these.

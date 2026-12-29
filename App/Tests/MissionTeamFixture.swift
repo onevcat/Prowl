@@ -78,7 +78,7 @@ final class MissionTeamFixture {
 
   /// Quits and starts the app: no pane survives.
   func restart() throws {
-    (router, missionGuard, messages, taskHandler, closer) = (nil, nil, nil, nil, nil)
+    (router, missionGuard, messages, taskHandler, closer, teamCommands) = (nil, nil, nil, nil, nil, nil)
     (agents, shells, waiting) = ([], [], [:])
     // The store is the owner of the folder, so the old one must go first.
     let empty = root.appending(path: "none")
@@ -344,8 +344,9 @@ final class MissionTeamFixture {
       guard let pane = UUID(uuidString: target), case .member = try? store.missionPane(at: pane) else { return "" }
       return MissionCard.reminder
     }
-    let resolveCaller: @MainActor (CLICommandContext) -> CallerPane? = { [unowned self] _ in
-      caller.map { CallerPane(worktreeID: worktrees[0].id, surfaceID: $0) }
+    let resolveCaller: @MainActor (CLICommandContext) -> CallerPane? = { [unowned self] context in
+      // A click in the app has no process.
+      context.origin == .app ? nil : caller.map { CallerPane(worktreeID: worktrees[0].id, surfaceID: $0) }
     }
     let missionGuard = makeGuard(resolveCaller)
     self.missionGuard = missionGuard
@@ -419,6 +420,7 @@ final class MissionTeamFixture {
           return dispatches.isSettlingLoss(agentID: $0)
         },
         closePane: { [unowned self] in close($0) }))
+    teamCommands = team
     router = CLICommandRouter(
       resolveDispatchCaller: resolveCaller, missionGuard: missionGuard, taskHandler: taskHandler,
       missionHandler: MissionCommandHandler(store: store, isEnabled: true, team: team, resolveCaller: resolveCaller),
@@ -427,6 +429,8 @@ final class MissionTeamFixture {
 
   private var messages: MessageCommandHandler?
   private(set) var taskHandler: TaskCommandHandler?
+  /// The buttons of the app use it without the router.
+  private(set) var teamCommands: MissionTeamCommands?
   private(set) var closer: MissionCloser?
   /// The reasons of the close confirmation for a pane.
   var protected: [UUID: [WorktreeProtectedPane.Reason]] = [:]

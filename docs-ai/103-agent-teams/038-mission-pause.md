@@ -51,8 +51,8 @@ child's report, even if the pause started after delivery. Check again if the wri
 the store. Conversely, a line on hold for one child does not stop the parent from getting a nudge
 for another child. This also applies when one recovery digest contains work from both children.
 
-A `member_gone` notice to the person still triggers a system notification during a pause. It
-cannot wake an agent, and the person cannot find this notice in Needs You later.
+The notification about a lead that is gone comes during a pause too. It cannot wake an agent, and the
+end of the pause does not bring the lead back: the Mission would stand still with nobody aware of it.
 
 For an agent, `member_gone` and `member_new_session` carry the Mission of the member. They wait
 until neither the source nor the recipient is paused. In contrast,
