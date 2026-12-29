@@ -120,12 +120,12 @@ struct PullRequestChecksPopoverView: View {
                     analyticsClient.capture("github_ci_check_opened", nil)
                     openURL(url)
                   } label: {
-                    LinkLabel(text: check.displayName)
+                    LinkLabel(text: check.displayName, codeHostName: pullRequest.codeHostName)
                       .lineLimit(1)
                   }
                   .buttonStyle(.plain)
                   .focusable(false)
-                  .help("Open check details on GitHub")
+                  .help("Open check details on \(pullRequest.codeHostName)")
                 } else {
                   Text(check.displayName)
                     .lineLimit(1)
@@ -191,14 +191,15 @@ struct PullRequestChecksPopoverView: View {
 
   private var openPullRequestHelpText: String {
     if let display = openPullRequestShortcut?.display {
-      return String(localized: "Open pull request on GitHub (\(display))")
+      return String(localized: "Open pull request on \(pullRequest.codeHostName) (\(display))")
     }
-    return String(localized: "Open pull request on GitHub")
+    return String(localized: "Open pull request on \(pullRequest.codeHostName)")
   }
 }
 
 private struct LinkLabel: View {
   let text: String
+  let codeHostName: String
   @State private var isHovering = false
 
   var body: some View {
@@ -209,6 +210,6 @@ private struct LinkLabel: View {
         isHovering = hovering
       }
       .pointerStyle(.link)
-      .accessibilityHint("Open on GitHub")
+      .accessibilityHint("Open on \(codeHostName)")
   }
 }

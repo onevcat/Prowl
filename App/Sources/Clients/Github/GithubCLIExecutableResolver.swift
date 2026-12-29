@@ -3,11 +3,13 @@ import Foundation
 actor GithubCLIExecutableResolver {
   nonisolated private static let logger = ProwlLogger("GithubCLI")
 
+  private let executableName: String
   private let fallbackExecutableURLs: [URL]
   private var cachedExecutableURL: URL?
   private var inFlightResolution: Task<URL, Error>?
 
-  init(fallbackExecutableURLs: [URL]) {
+  init(executableName: String = "gh", fallbackExecutableURLs: [URL]) {
+    self.executableName = executableName
     self.fallbackExecutableURLs = fallbackExecutableURLs
   }
 
@@ -55,20 +57,23 @@ actor GithubCLIExecutableResolver {
     if let executableURL = fallbackExecutableURLs.first(where: {
       FileManager.default.isExecutableFile(atPath: $0.path)
     }) {
-      // Shell PATH missed gh; note the fixed-path fallback so a mismatch with the user's terminal is traceable.
-      Self.logger.info("Resolved gh via fallback path \(executableURL.path); shell PATH resolution failed.")
+      // Shell PATH missed the CLI; note the fixed-path fallback so a mismatch with the user's terminal is traceable.
+      Self.logger.info(
+        "Resolved \(executableName) via fallback path \(executableURL.path); shell PATH resolution failed."
+      )
       return executableURL
     }
     throw GithubCLIError.unavailable
   }
 
   nonisolated static func defaultFallbackExecutableURLs(
+    executableName: String = "gh",
     environment: [String: String] = ProcessInfo.processInfo.environment
   ) -> [URL] {
     [
-      "/opt/homebrew/bin/gh",
-      "/usr/local/bin/gh",
-      environment["HOME"].map { "\($0)/.local/bin/gh" },
+      "/opt/homebrew/bin/\(executableName)",
+      "/usr/local/bin/\(executableName)",
+      environment["HOME"].map { "\($0)/.local/bin/\(executableName)" },
     ]
     .compactMap { $0 }
     .map { URL(fileURLWithPath: $0) }
@@ -84,12 +89,12 @@ actor GithubCLIExecutableResolver {
       if useLoginShell {
         output = try await shell.runLogin(
           whichURL,
-          ["gh"],
+          [executableName],
           nil,
           log: false
         ).stdout
       } else {
-        output = try await shell.run(whichURL, ["gh"], nil).stdout
+        output = try await shell.run(whichURL, [executableName], nil).stdout
       }
       let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !trimmed.isEmpty else {
