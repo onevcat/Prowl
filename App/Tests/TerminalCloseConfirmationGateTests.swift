@@ -161,6 +161,119 @@ struct TerminalCloseConfirmationGateTests {
     #expect(await close.value == false)
   }
 
+  // MARK: - Requests from a menu item, a palette command, or Ghostty
+
+  /// Each request returns before the answer: it can come from a main-actor job, and that job must end.
+  @Test(arguments: Request.allCases, [true, false])
+  func aRequestDoesNotWaitForTheAnswer(_ request: Request, confirmed: Bool) async throws {
+    let fixture = try makeStateWithProtectedTab()
+    let (state, tab) = (fixture.state, fixture.tab)
+    let other = try #require(state.createTab())
+    if request.closesTheOtherTab { state.tabManager.reorderTabs([other, tab]) } else { state.selectTab(tab) }
+    let sender = request.closesTheOtherTab ? other : tab
+    let view = try #require(state.focusedSurfaceId(in: sender).flatMap { state.surfaceView(for: $0) })
+    let prompt = PendingPrompt()
+    var title: String?
+    state.presentSuspendingCloseConfirmation = { content in
+      title = content.messageText
+      return await prompt.ask()
+    }
+
+    request.send(to: state, view: view)
+    await prompt.waitUntilShown()
+    #expect(title == request.title)
+    #expect(state.surfaces[fixture.pane] != nil)
+
+    prompt.answer(confirmed)
+    while TerminalCloseConfirmationGate.isPresenting { await Task.yield() }
+    await Task.yield()
+    #expect(state.tabManager.tabs.contains { $0.id == tab } != confirmed)
+    #expect(state.tabManager.tabs.contains { $0.id == other })
+  }
+
+  @Test func aRequestKeepsAllItsTabsWhenOneOfThemGetsAPaneDuringThePrompt() async throws {
+    let fixture = try makeStateWithProtectedTab()
+    let state = fixture.state
+    let second = try #require(state.createTab())
+    let sender = try #require(state.createTab())
+    let secondPane = try #require(state.focusedSurfaceId(in: second))
+    let view = try #require(state.focusedSurfaceId(in: sender).flatMap { state.surfaceView(for: $0) })
+    let prompt = PendingPrompt()
+    state.presentSuspendingCloseConfirmation = { _ in await prompt.ask() }
+
+    Request.ghosttyOtherTabs.send(to: state, view: view)
+    await prompt.waitUntilShown()
+    let added = try state.createSplit(of: secondPane, direction: .right, initialInput: nil).get()
+
+    prompt.answer(true)
+    while TerminalCloseConfirmationGate.isPresenting { await Task.yield() }
+    await Task.yield()
+    #expect(state.tabManager.tabs.map(\.id) == [fixture.tab, second, sender])
+    #expect(Set(state.splitTree(for: second).leaves().map(\.id)) == [secondPane, added])
+  }
+
+  /// An archive or a removal of the worktree clears its state, but the request still holds that state.
+  @Test(arguments: Request.allCases)
+  func aRequestDoesNothingWhenItsWorktreeWentAwayDuringThePrompt(_ request: Request) async throws {
+    let fixture = try makeStateWithProtectedTab()
+    let (state, tab) = (fixture.state, fixture.tab)
+    let other = try #require(state.createTab())
+    if request.closesTheOtherTab { state.tabManager.reorderTabs([other, tab]) } else { state.selectTab(tab) }
+    let sender = request.closesTheOtherTab ? other : tab
+    let view = try #require(state.focusedSurfaceId(in: sender).flatMap { state.surfaceView(for: $0) })
+    let prompt = PendingPrompt()
+    state.presentSuspendingCloseConfirmation = { _ in await prompt.ask() }
+
+    request.send(to: state, view: view)
+    await prompt.waitUntilShown()
+    state.closeAllSurfaces()
+    state.onTabClosed = { Issue.record("The tab went away before the answer") }
+    state.onCloseRecorded = { _ in Issue.record("Nothing is left to restore") }
+
+    prompt.answer(true)
+    while TerminalCloseConfirmationGate.isPresenting { await Task.yield() }
+    await Task.yield()
+    #expect(state.tabManager.tabs.isEmpty)
+    #expect(state.surfaces.isEmpty)
+  }
+
+  @Test func aRequestWithNoPromptClosesAtOnce() throws {
+    let fixture = try makeStateWithProtectedTab()
+    let state = fixture.state
+    state.presentSuspendingCloseConfirmation = { _ in
+      Issue.record("Nothing here is protected")
+      return false
+    }
+    let idle = try #require(state.createTab())
+    state.selectTab(idle)
+    #expect(state.closeFocusedTab())
+    #expect(state.tabManager.tabs.map(\.id) == [fixture.tab])
+  }
+
+  enum Request: CaseIterable {
+    case focusedTab, ghosttySurface, ghosttyTab, ghosttyOtherTabs, ghosttyTabsToRight
+
+    var closesTheOtherTab: Bool { self == .ghosttyOtherTabs || self == .ghosttyTabsToRight }
+
+    var title: String {
+      switch self {
+      case .ghosttySurface: "Close Terminal Pane?"
+      default: "Close Terminal Tab?"
+      }
+    }
+
+    @MainActor
+    func send(to state: WorktreeTerminalState, view: GhosttySurfaceView) {
+      switch self {
+      case .focusedTab: state.closeFocusedTab()
+      case .ghosttySurface: view.bridge.closeSurface(processAlive: true)
+      case .ghosttyTab: _ = view.bridge.onCloseTab?(GHOSTTY_ACTION_CLOSE_TAB_MODE_THIS)
+      case .ghosttyOtherTabs: _ = view.bridge.onCloseTab?(GHOSTTY_ACTION_CLOSE_TAB_MODE_OTHER)
+      case .ghosttyTabsToRight: _ = view.bridge.onCloseTab?(GHOSTTY_ACTION_CLOSE_TAB_MODE_RIGHT)
+      }
+    }
+  }
+
   /// A tab whose only pane has marked text, so closing the tab asks first.
   private func makeStateWithProtectedTab() throws -> ProtectedTab {
     let state = WorktreeTerminalState(

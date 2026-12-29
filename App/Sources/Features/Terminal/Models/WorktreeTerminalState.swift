@@ -1254,7 +1254,8 @@ final class WorktreeTerminalState {
   @discardableResult
   func closeFocusedTab() -> Bool {
     guard let tabId = tabManager.selectedTabId else { return false }
-    return closeTab(tabId)
+    requestClose(of: [tabId], as: .tab)
+    return true
   }
 
   @discardableResult
@@ -1347,30 +1348,63 @@ final class WorktreeTerminalState {
     _ tabId: TerminalTabID,
     confirmation: TerminalCloseConfirmationMode
   ) async -> Bool {
-    let surfaceIDs = trees[tabId]?.leaves().map(\.id) ?? []
-    if let content = closeConfirmationContent(surfaceIDs: surfaceIDs, mode: confirmation) {
-      guard await confirmCloseSuspending(content) else { return false }
-      // The answer covers the panes the tab had when the alert went up. If the
-      // tab has gone or its panes changed meanwhile (a split from the CLI, a
-      // pane that exited), close nothing: the caller can ask again.
-      guard tabManager.tabs.contains(where: { $0.id == tabId }),
-        Set(trees[tabId]?.leaves().map(\.id) ?? []) == Set(surfaceIDs)
-      else { return false }
-    }
+    guard await confirmCloseSuspending(tabIds: [tabId], mode: confirmation) else { return false }
     return closeTab(tabId, confirmation: .skip)
   }
 
+  private func confirmCloseSuspending(tabIds: [TerminalTabID], mode: TerminalCloseConfirmationMode) async -> Bool {
+    func panes() -> [Set<UUID>] {
+      tabIds.map { Set(trees[$0]?.leaves().map(\.id) ?? []) }
+    }
+    let asked = panes()
+    guard let content = closeConfirmationContent(surfaceIDs: asked.flatMap(\.self), mode: mode) else {
+      return true
+    }
+    guard await confirmCloseSuspending(content) else { return false }
+    // The answer covers the panes the tabs had when the alert went up. If a
+    // tab has gone or its panes changed meanwhile (a split from the CLI, a
+    // pane that exited), close nothing: the caller can ask again.
+    return panes() == asked
+  }
+
+  /// Closes tabs for a request that can come from a main-actor job: a menu item
+  /// or a palette command arrives in a TCA effect, also through Ghostty. A close
+  /// that needs no prompt is immediate. The prompt does not run in place there:
+  /// see `TerminalCloseConfirmationAlert.confirmOutsideMainQueue`.
+  func requestClose(of tabIds: [TerminalTabID], as target: TerminalCloseConfirmationTarget) {
+    func close() {
+      if case .tab = target, let tabId = tabIds.first {
+        closeTab(tabId, confirmation: .skip)
+      } else {
+        closeTabs(tabIds)
+      }
+    }
+    let surfaceIDs = tabIds.flatMap { trees[$0]?.leaves().map(\.id) ?? [] }
+    guard closeConfirmationContent(surfaceIDs: surfaceIDs, mode: .prompt(target)) != nil else { return close() }
+    Task {
+      if await confirmCloseSuspending(tabIds: tabIds, mode: .prompt(target)) { close() }
+    }
+  }
+
   func closeOtherTabs(keeping tabId: TerminalTabID) {
-    let ids = tabManager.tabs.map(\.id).filter { $0 != tabId }
+    let ids = otherTabs(than: tabId)
     guard confirmCloseIfNeeded(tabIds: ids, mode: .prompt(.tabs(count: ids.count))) else { return }
     closeTabs(ids)
   }
 
   func closeTabsToRight(of tabId: TerminalTabID) {
-    guard let index = tabManager.tabs.firstIndex(where: { $0.id == tabId }) else { return }
-    let ids = tabManager.tabs.dropFirst(index + 1).map(\.id)
+    let ids = tabsToRight(of: tabId)
     guard confirmCloseIfNeeded(tabIds: ids, mode: .prompt(.tabs(count: ids.count))) else { return }
     closeTabs(ids)
+  }
+
+  func otherTabs(than tabId: TerminalTabID) -> [TerminalTabID] {
+    tabManager.tabs.map(\.id).filter { $0 != tabId }
+  }
+
+  func tabsToRight(of tabId: TerminalTabID) -> [TerminalTabID] {
+    guard let index = tabManager.tabs.firstIndex(where: { $0.id == tabId }) else { return [] }
+    return tabManager.tabs.dropFirst(index + 1).map(\.id)
   }
 
   func closeAllTabs() {
