@@ -621,3 +621,9 @@ extension CommandResponse {
     return try #require(data).decode(as: type)
   }
 }
+
+extension CoordinationStore {
+  func missionPanesInUse() throws -> Int {
+    Int(try database.run("SELECT count(*) FROM mission_panes WHERE state != 'ended'")[0][0]) ?? 0
+  }
+}
