@@ -39,12 +39,14 @@ agent can name a Mission that it started, or one below that. A member that start
    back. At the end, a member whose pane closed is `failed` and not `resumed`. A late write about a failure or a new
    session does nothing after a close of the Mission, or when the member has a later start.
 6. **A close ends the command for that Mission, also when a reopen follows.** The command compares the event of the last
-   close with the one before the start. The panes of the reopen are not in its result.
+   close with the one before the start. Its result then has no members of that Mission: what the command knows about them
+   is from before the close.
 
 **The Mission that the caller named needs its lead.** When that lead has no pane at the end, or the Mission is closed,
 the command fails, and the error has the whole result. A failure in a different Mission of the tree is only in the
 result. When the pane of a lead opened and closed again during the command, its Mission is `interrupted` again, as after
-a reopen, and the log has `mission.resume_failed`.
+a reopen, and the log has `mission.resume_failed`. The summary then says that the lead left again, and not that Prowl
+quit.
 
 **A lead with a pane has started, also when Prowl did not confirm its session.** The usual cause is a prompt at the
 start, for example about an update. The members and the Missions below start all the same: they have their own tasks, the
@@ -53,10 +55,16 @@ for each level of the tree. When the command waits longer than five seconds, it 
 
 **A lead that starts by a different command holds its tree.** `mission assign lead --resume` can wait before its launch,
 and that launch can fail. The lead then has a place and no pane, so nothing else starts in its Mission or below it, also
-when the command names a Mission below. The command fails and says to try again.
+when the command names a Mission below. The command fails and says to try again, also when that lead is ready before the
+end.
+
+**Only one `mission resume` runs for a tree.** A second one that needs a Mission of the first one fails at once and
+changes nothing. Without this rule its exit code depended on the moment: it failed while the lead had no pane, and was
+successful a second later.
 
 A repeated command is safe. Prowl skips a live member, and joins a pane that still waits for its session. The result
-has one line for each member: resumed, new session, live, waiting, gone or failed, and why.
+has one line for each member: resumed, new session, live, waiting, gone or failed, and why. A member that a different
+command started meanwhile is live.
 
 ## A session that cannot continue
 
