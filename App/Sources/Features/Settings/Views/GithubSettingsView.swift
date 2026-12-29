@@ -6,6 +6,8 @@ final class GithubSettingsViewModel {
   enum State: Equatable {
     case loading
     case unavailable
+    /// The integration works with `glab` alone.
+    case notInstalled
     case outdated
     case notAuthenticated
     case authenticated(GithubAuthStatusSnapshot)
@@ -72,7 +74,7 @@ final class GithubSettingsViewModel {
       case .outdated:
         state = .outdated
       case .unavailable:
-        state = .unavailable
+        state = .notInstalled
       case .commandFailed(let message), .graphQLError(_, let message):
         state = .error(message)
       case .rateLimited(let retryAt):
@@ -125,6 +127,14 @@ struct GithubSettingsView: View {
               Label("GitHub integration unavailable", systemImage: "xmark.circle")
                 .foregroundStyle(.red)
               Text("Enable GitHub integration and install gh CLI to use pull request checks.")
+                .foregroundStyle(.secondary)
+                .font(.callout)
+            }
+
+          case .notInstalled:
+            VStack(alignment: .leading, spacing: 8) {
+              Label("GitHub CLI not installed", systemImage: "info.circle")
+              Text("Install gh CLI to see pull requests of GitHub repositories. GitLab repositories do not need it.")
                 .foregroundStyle(.secondary)
                 .font(.callout)
             }
@@ -209,7 +219,7 @@ struct GithubSettingsView: View {
       .formStyle(.grouped)
 
       switch viewModel.state {
-      case .unavailable:
+      case .unavailable, .notInstalled:
         HStack {
           Button("Get GitHub CLI") {
             NSWorkspace.shared.open(URL(string: "https://cli.github.com")!)

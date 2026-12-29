@@ -7,16 +7,21 @@ import Foundation
 nonisolated struct GitlabCLI: Sendable {
   private static let logger = ProwlLogger("GitlabCLI")
   private static let maxConcurrentQueries = 4
+  /// For all queries of one project, so that one slow project does not take the answers of the other ones with it.
+  static let projectLimit: Duration = .seconds(10)
 
   private let shell: ShellClient
+  private let clock: any Clock<Duration>
   private let resolver: GithubCLIExecutableResolver
   private let isMissing = LockIsolated(false)
 
   init(
     shell: ShellClient,
+    clock: any Clock<Duration> = ContinuousClock(),
     fallbackExecutableURLs: [URL] = GithubCLIExecutableResolver.defaultFallbackExecutableURLs(executableName: "glab")
   ) {
     self.shell = shell
+    self.clock = clock
     resolver = GithubCLIExecutableResolver(
       executableName: "glab", fallbackExecutableURLs: fallbackExecutableURLs)
   }
@@ -102,6 +107,12 @@ nonisolated struct GitlabCLI: Sendable {
   }
 
   func pullRequests(host: String, request: CrossRepoPullRequestRequest) async throws -> [String: GithubPullRequest] {
+    try await withLimit { try await allPullRequests(host: host, request: request) }
+  }
+
+  private func allPullRequests(
+    host: String, request: CrossRepoPullRequestRequest
+  ) async throws -> [String: GithubPullRequest] {
     var result: [String: GithubPullRequest] = [:]
     for start in stride(from: 0, to: request.branches.count, by: batchPullRequestsChunkSize) {
       let branches = Array(request.branches[start...].prefix(batchPullRequestsChunkSize))
@@ -244,6 +255,21 @@ nonisolated struct GitlabCLI: Sendable {
 
   private static func repoArgument(_ remote: GithubRemoteInfo) -> [String] {
     ["--repo", "https://\(remote.host)/\(remote.owner)/\(remote.repo)"]
+  }
+
+  private func withLimit<Value: Sendable>(
+    _ operation: @escaping @Sendable () async throws -> Value
+  ) async throws -> Value {
+    try await withThrowingTaskGroup(of: Value.self) { group in
+      defer { group.cancelAll() }
+      group.addTask { try await operation() }
+      group.addTask {
+        try await clock.sleep(for: Self.projectLimit)
+        throw GithubCLIError.commandFailed(String(localized: "GitLab did not answer in time."))
+      }
+      guard let value = try await group.next() else { throw CancellationError() }
+      return value
+    }
   }
 
   private func run(_ arguments: [String]) async throws -> String {

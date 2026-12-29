@@ -572,7 +572,7 @@ struct MergedWorktreeCleanupTests {
       id: worktree.id,
       name: worktree.name,
       path: worktree.location.displayPath,
-      pullRequestNumber: number,
+      pullRequestReference: number.map { "#\($0)" },
       pullRequestState: state,
       isMerged: isMerged,
       isPinned: isPinned,

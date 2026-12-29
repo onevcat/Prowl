@@ -616,7 +616,7 @@ struct BackgroundWorktreeArchiveTests {
 
   private func cleanupItem(_ worktree: Worktree) -> MergedWorktreeCleanup.Item {
     MergedWorktreeCleanup.Item(
-      id: worktree.id, name: worktree.name, path: worktree.id, pullRequestNumber: nil, pullRequestState: nil,
+      id: worktree.id, name: worktree.name, path: worktree.id, pullRequestReference: nil, pullRequestState: nil,
       isMerged: true, isPinned: false, lineChanges: nil, removalCheck: .finished([]), isSelected: true, outcome: nil)
   }
 
