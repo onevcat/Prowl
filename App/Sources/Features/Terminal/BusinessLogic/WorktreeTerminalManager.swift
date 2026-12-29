@@ -105,6 +105,7 @@ final class WorktreeTerminalManager {
     self.heldMessages.tasks = agentDispatchStore
     agentRecords.tasks = agentDispatchStore
     heldMessages.awaitingRecovery = { [weak agentRecords] in agentRecords?.awaitingRecovery(in: $0) == true }
+    heldMessages.isResuming = { [weak agentRecords] in agentRecords?.isResuming($0) == true }
     agentRecords.rosterAgent = { [weak agentObservationStore] in
       agentObservationStore?.snapshot(surfaceID: $0)?.agent?.agent
     }

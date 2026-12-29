@@ -126,18 +126,9 @@ extension CoordinationStore {
         json_extract(binding, '$.task.mission') = ? AND json_extract(binding, '$.agent_id') = ?
           AND json_extract(binding, '$.task.decision') IS NULL AND state IN ('pending', 'interrupted', 'gone')
         """, [mission.id, row[0]])
-    var givers: [String] = []
     // Without its lead a Mission stands still, also when the brief is submitted. A completed one has nothing to do.
-    if member.isLead, ![.completed, .closed].contains(mission.state) {
-      switch mission.parent {
-      case .agent(let parent): givers.append(parent)
-      case .person: givers.append(Self.personID)
-      }
-    }
-    for giver in tasks.compactMap({ $0.binding?.task?.giverID }) where !givers.contains(giver) {
-      givers.append(giver)
-    }
-    return givers.map { giver in
+    let needsLead = member.isLead && ![.completed, .closed].contains(mission.state)
+    return givers(of: tasks, startingWith: needsLead ? Self.receiverID(mission.parent) : nil).map { giver in
       let isPerson = giver == Self.personID
       var item = InboxItem(
         id: UUID().uuidString, kind: .memberGone, sender: "Prowl", senderAgentID: isPerson ? member.agentID : nil,
@@ -151,10 +142,22 @@ extension CoordinationStore {
     }
   }
 
+  /// The person can be one of them.
+  func givers(of tasks: [AgentDispatchSnapshot], startingWith first: String?) -> [String] {
+    tasks.compactMap { $0.binding?.task?.giverID }.reduce(into: first.map { [$0] } ?? []) { givers, giver in
+      if !givers.contains(giver) { givers.append(giver) }
+    }
+  }
+
   private static func memberGoneText(
     _ member: MissionMember, reason: AgentRecord.GoneReason, tasks: [AgentDispatchSnapshot]
   ) -> String {
-    let cause = reason == .paneClosed ? "Its pane closed." : "Its agent ended."
+    let cause =
+      switch reason {
+      case .paneClosed: "Its pane closed."
+      case .agentExit: "Its agent ended."
+      case .restart: "Prowl could not start it after the restart."
+      }
     var lines = [
       "Member \(member.name) of Mission \(member.missionID) is gone. \(cause)",
       "It keeps its open tasks. To continue its session: \(member.assignCommand) --resume",

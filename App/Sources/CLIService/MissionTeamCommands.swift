@@ -513,6 +513,11 @@ final class MissionTeamCommands {
     return .live
   }
 
+  /// The member starts now and continues its tasks. A member that failed is not one of these.
+  func isResuming(_ member: MissionMember) -> Bool {
+    member.state == .starting || member.state == .live && member.agentID.map(sessions.isResuming) == true
+  }
+
   func profile(_ reference: String) throws -> AgentProfile {
     switch LifecycleCommandHandler.resolveProfile(reference, in: environment.profiles()) {
     case .success(let profile): return profile
