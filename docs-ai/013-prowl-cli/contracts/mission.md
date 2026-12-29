@@ -4,6 +4,8 @@ Missions are behind the experiment switch `PROWL_MISSIONS=1`, which only Debug b
 off, each command fails with `MISSIONS_DISABLED` and names the variable. The rules are in
 [103.029](../../103-agent-teams/029-b1a-mission-core.md).
 
+Open Missions protect their worktrees even with the switch off. See [103.030](../../103-agent-teams/030-b13a-worktree-guard.md).
+
 ## `prowl mission status [<mission>]`
 
 Without an ID it shows each Mission that is not closed, the oldest first. With an ID it shows that Mission in
@@ -190,7 +192,7 @@ Prints the rules and commands of the calling member again. `data` has `mission`,
 | `MISSION_NOT_PERMITTED` | The seat of the caller does not permit it, or the caller is not the parent |
 | `MISSION_BOUNDARY` | A member of a Mission made the pane that runs `start` or `assign`, its member ended, an agent that is not the lead uses `report`, an agent that is not the parent uses `reply`, or Prowl did not confirm the resumed session there yet |
 | `MISSION_PARENT_NOT_DURABLE` | The calling agent has no record or no native session, so it cannot be a parent |
-| `MISSION_WORKTREE_IN_USE` | A Mission that is not closed uses this worktree. A completed Mission is not closed, and this version cannot close one |
+| `MISSION_WORKTREE_IN_USE` | An open Mission holds the worktree, even when completed. Use `--new-worktree`, or have the person choose **Close Missions** in the app when archiving or deleting the worktree. This releases the worktree without removing it |
 | `MISSION_LIMIT` | The depth, the live members of the Mission (six) or those of the app are at the limit. A member that is gone does not count, and needs a free place to come back |
 | `MISSION_SEAT_NOT_FOUND` | The Mission has no such seat or member |
 | `MISSION_MEMBER_UNAVAILABLE` | The member is starting or gone, works while `--new` would close its pane, or has a pane without its agent |

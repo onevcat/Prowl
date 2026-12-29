@@ -63,7 +63,22 @@ extension RepositoriesFeature {
       }
       return .none
 
-    case .archiveWorktreeConfirmed(let worktreeID, let repositoryID):
+    case .dismissMissionProtection:
+      state.missionProtection = nil
+      return .none
+
+    case .closeWorktreeMissions(let confirmed):
+      guard state.missionProtection == confirmed else { return .none }
+      do {
+        state.missionProtection = try missionGuard.close(confirmed)
+      } catch {
+        state.missionProtection = MissionProtection(
+          error: String(localized: "Could not close the Missions. Check their status and try again."))
+      }
+      return .none
+
+    case .archiveWorktreeConfirmed(let worktreeID, let repositoryID, let automatic):
+      guard !blocksCleanup(worktreeID, automatic: automatic, state: &state) else { return .none }
       return beginWorktreeArchive(worktreeID, repositoryID: repositoryID, isBackground: false, state: &state)
 
     case .archiveWorktreeInBackground(let requestID, let worktreeID, let repositoryID):
@@ -77,6 +92,10 @@ extension RepositoriesFeature {
           .archived(.init(alreadyArchived: true)), requestID: requestID)
         return .none
       case .ready:
+        if let failure = missionGuard.archiveFailure(for: worktreeID) {
+          state.recordBackgroundArchiveOutcome(.failed(failure, outputTail: []), requestID: requestID)
+          return .none
+        }
         state.backgroundWorktreeArchives[worktreeID] = BackgroundWorktreeArchive(requestID: requestID)
         return beginWorktreeArchive(worktreeID, repositoryID: repositoryID, isBackground: true, state: &state)
       }
@@ -99,7 +118,6 @@ extension RepositoriesFeature {
         state.endBackgroundArchive(of: worktreeID, with: .failed(.interrupted, outputTail: []))
         return .none
       }
-      state.archivingWorktreeIDs.remove(worktreeID)
       state.archiveScriptProgressByWorktreeID.removeValue(forKey: worktreeID)
       return .send(.worktreeLifecycle(.archiveWorktreeApply(worktreeID, repositoryID)))
 
@@ -124,6 +142,7 @@ extension RepositoriesFeature {
       return .none
 
     case .archiveWorktreeApply(let worktreeID, let repositoryID):
+      state.archivingWorktreeIDs.remove(worktreeID)
       // A background archive leaves the alert that the person sees as it is.
       let backgroundArchive = state.backgroundWorktreeArchives[worktreeID]
       guard let repository = state.repositories[id: repositoryID],
@@ -313,7 +332,8 @@ extension RepositoriesFeature {
         }
       )
 
-    case .deleteWorktreeConfirmed(let worktreeID, let repositoryID, let deleteBranch):
+    case .deleteWorktreeConfirmed(let worktreeID, let repositoryID, let deleteBranch, let automatic):
+      guard !blocksCleanup(worktreeID, automatic: automatic, state: &state) else { return .none }
       guard let repository = state.repositories[id: repositoryID],
         let worktree = repository.worktrees[id: worktreeID],
         !state.archivingWorktreeIDs.contains(worktreeID),
@@ -634,7 +654,9 @@ extension RepositoriesFeature {
       }
       return .none
     }
-    if state.isWorktreeArchived(worktreeID) || state.archivingWorktreeIDs.contains(worktreeID) {
+    if state.isWorktreeArchived(worktreeID) || state.archivingWorktreeIDs.contains(worktreeID)
+      || state.deletingWorktreeIDs.contains(worktreeID)
+    {
       // A background archive starts only when `worktreeArchiveReadiness` is ready, so it
       // does not come here. The owner of an archive that runs stays as it is.
       if !isBackground {
@@ -646,6 +668,7 @@ extension RepositoriesFeature {
     if !isBackground {
       state.alert = nil
     }
+    state.archivingWorktreeIDs.insert(worktreeID)
     @Shared(.repositorySettings(worktree.repositoryLocation)) var repositorySettings
     let script = repositorySettings.archiveScript
     let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -670,7 +693,6 @@ extension RepositoriesFeature {
     if trimmed.isEmpty {
       return .send(.worktreeLifecycle(.archiveWorktreeApply(worktreeID, repositoryID)))
     }
-    state.archivingWorktreeIDs.insert(worktreeID)
     state.archiveScriptProgressByWorktreeID[worktreeID] = ArchiveScriptProgress(
       titleText: String(localized: "Running archive script"),
       detailText: String(localized: "Preparing archive script"),
