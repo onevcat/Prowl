@@ -188,12 +188,21 @@ public struct WorktreeBusyDetails: Codable, Sendable, Equatable {
     case creating
     /// The repository of the worktree leaves Prowl.
     case repositoryRemoving = "repository_removing"
+    case mission
   }
 
   public let reason: Reason
 
-  public init(reason: Reason) {
+  public let missionIDs: [String]?
+
+  private enum CodingKeys: String, CodingKey {
+    case reason
+    case missionIDs = "mission_ids"
+  }
+
+  public init(reason: Reason, missionIDs: [String]? = nil) {
     self.reason = reason
+    self.missionIDs = missionIDs
   }
 }
 

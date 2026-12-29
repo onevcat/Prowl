@@ -350,7 +350,7 @@ extension RepositoriesFeature {
       case .archive:
         return .merge(
           mergedWorktreeIDs.map { worktreeID in
-            .send(.worktreeLifecycle(.archiveWorktreeConfirmed(worktreeID, repositoryID)))
+            .send(.worktreeLifecycle(.archiveWorktreeConfirmed(worktreeID, repositoryID, automatic: true)))
           }
         )
       case .delete:
@@ -365,7 +365,7 @@ extension RepositoriesFeature {
                 .deleteWorktreeConfirmed(
                   worktreeID,
                   repositoryID,
-                  deleteBranch: shouldDeleteBranch
+                  deleteBranch: shouldDeleteBranch, automatic: true
                 ))
             )
           }

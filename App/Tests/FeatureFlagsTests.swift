@@ -20,7 +20,11 @@ struct FeatureFlagsTests {
     for environment in [[:], ["PROWL_MISSIONS": ""], ["PROWL_MISSIONS": "0"], ["PROWL_MISSIONS": "true"]] {
       #expect(!FeatureFlags(environment: environment).missions)
     }
-    #expect(FeatureFlags(environment: ["PROWL_MISSIONS": "1"]).missions)
+    #if DEBUG
+      #expect(FeatureFlags(environment: ["PROWL_MISSIONS": "1"]).missions)
+    #else
+      #expect(!FeatureFlags(environment: ["PROWL_MISSIONS": "1"]).missions)
+    #endif
   }
 
   @Test func hiddenWorkflowSettingsCannotBeSelected() async {

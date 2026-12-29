@@ -161,7 +161,7 @@ extension RepositoriesFeature {
       return reduceWorktreeLifecycle(
         state: &state,
         action: .deleteWorktreeConfirmed(
-          target.worktreeID, target.repositoryID, deleteBranch: shouldDeleteBranch
+          target.worktreeID, target.repositoryID, deleteBranch: shouldDeleteBranch, automatic: true
         ))
 
     case .sidebarLayoutLoaded(let sidebarLayout):

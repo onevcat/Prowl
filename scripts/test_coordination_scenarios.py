@@ -69,6 +69,14 @@ class ScenarioTests(unittest.TestCase):
             self.assertEqual(len(scenario["events"]), writes)
             self.assertEqual(list(run.variants(scenario, every=True).values()), [None, *range(1, writes+1)])
 
+    def test_merge_runs_while_working_waiting_completed_and_interrupted(self):
+        case = run.load_scenario("merged-while-working")
+        self.assertEqual(case["mergeAfterRestart"], ["mission.started mission", "mission.completed mission"])
+        self.assertEqual(len(run.plan(["merged-while-working"])["merged-while-working"]), 8)
+        self.assertEqual(run.variants(case), {
+            None: None, "mission.started mission": 4, "task.read brief": 6, "completed brief": 7})
+        self.assertEqual(run.variants(case, every=True), run.variants(case) | {"mission.completed mission": 9})
+
     def test_question_stops_are_transactions_and_the_reply_names_an_open_question(self):
         case = run.load_scenario("questions")
         self.assertEqual(run.variants(case), {None: None})

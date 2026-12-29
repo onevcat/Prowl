@@ -310,14 +310,11 @@ struct ProwlApp: App {
       AppFeature()
         .logActions()
     } withDependencies: { values in
+      values[MissionWorktreeGuard.self] = Self.makeMissionGuard(terminalManager, storeBox: storeBox)
       values.terminalClient = Self.makeTerminalClient(terminalManager: terminalManager)
       values.worktreeInfoWatcher = WorktreeInfoWatcherClient(
-        send: { command in
-          worktreeInfoWatcher.handleCommand(command)
-        },
-        events: {
-          worktreeInfoWatcher.eventStream()
-        }
+        send: { worktreeInfoWatcher.handleCommand($0) },
+        events: { worktreeInfoWatcher.eventStream() }
       )
       values[BranchNameSuggestionClient.self] = Self.makeBranchNameSuggestionClient(
         terminalManager: terminalManager
@@ -362,6 +359,25 @@ struct ProwlApp: App {
     #if DEBUG
       DebugWindowManager.shared.configure(store: appStore)
     #endif
+  }
+
+  @MainActor
+  private static func makeMissionGuard(
+    _ terminalManager: WorktreeTerminalManager, storeBox: ProwlAppStoreBox
+  ) -> MissionWorktreeGuard {
+    let store = terminalManager.agentDispatchStore.coordination
+    store?.worktreeRefusal = { saved in
+      guard let appStore = storeBox.store else { return .worktreeMissing }
+      return appStore.state.repositories.missionWorktreeRefusal(saved)
+    }
+    return MissionWorktreeGuard(
+      dispatch: terminalManager.agentDispatchStore, missionsEnabled: FeatureFlags.liveValue.missions
+    ) { pane in
+      let owner = terminalManager.allWorktreeStates.first { $0.surfaceView(for: pane) != nil }
+      owner?.closeSurface(id: pane, confirmation: .skip, retainForUndo: false)
+      // Undo can keep a shell alive after the pane has left the layout.
+      terminalManager.closeUndoStack.discardSurface(id: pane)
+    }
   }
 
   /// Reads live store state so outgoing-changes resolvers pick up pull
@@ -1807,7 +1823,13 @@ struct ProwlApp: App {
       }
     )
     environment.archiveReadiness = { worktreeID, repositoryID in
-      appStore.state.repositories.worktreeArchiveReadiness(worktreeID: worktreeID, repositoryID: repositoryID)
+      let result = appStore.state.repositories.worktreeArchiveReadiness(
+        worktreeID: worktreeID, repositoryID: repositoryID)
+      let guardClient = MissionWorktreeGuard(
+        dispatch: terminalManager.agentDispatchStore, missionsEnabled: FeatureFlags.liveValue.missions,
+        closePane: { _ in })
+      if result == .ready, let failure = guardClient.archiveFailure(for: worktreeID) { return .refused(failure) }
+      return result
     }
     environment.archiveTerminalWork = { worktreeID in
       let check = terminalManager.stateIfExists(for: worktreeID)?.archiveCloseCheck() ?? TerminalArchiveCloseCheck()

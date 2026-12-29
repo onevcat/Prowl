@@ -167,6 +167,7 @@ struct ContentView: View {
           )
         }
       }
+      .modifier(MissionProtectionSheet(store: repositoriesStore, inCleanup: false))
       .sheet(isPresented: mergedWorktreeCleanupPresented) {
         if let cleanup = repositoriesStore.mergedWorktreeCleanup {
           MergedWorktreeCleanupView(
@@ -193,6 +194,7 @@ struct ContentView: View {
               repositoriesStore.send(.mergedWorktreeCleanup(.dismissed))
             }
           )
+          .modifier(MissionProtectionSheet(store: repositoriesStore, inCleanup: true))
         }
       }
       .sheet(isPresented: removeWorkspaceConfirmationPresented) {
