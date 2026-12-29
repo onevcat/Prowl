@@ -1163,9 +1163,11 @@ final class WorktreeTerminalManager {
   private func offerNotice(_ notice: TaskNotice) {
     guard notice.recipient == CoordinationStore.personID else { return heldMessages.offerNotice(notice) }
     do {
-      if let notice = try agentDispatchStore.coordination?.missionNotice(notice) { emit(.missionNotice(notice)) }
+      guard let store = agentDispatchStore.coordination, let shown = try store.missionNotice(notice) else { return }
+      emit(.missionNotice(shown))
+      try store.markInboxDelivered(id: notice.item.id, for: notice.recipient)
     } catch {
-      terminalLogger.warning("Could not read the Mission of a notice.", error: error)
+      terminalLogger.warning("Could not show a notice of a Mission to the person.", error: error)
     }
   }
 
