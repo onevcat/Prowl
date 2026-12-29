@@ -607,11 +607,12 @@ private final class MissionTracePlayer {
       let settled = [.completed, .closed].contains(state)
       #expect(try team.store.mission(id: mission)?.state == (settled ? state : .interrupted))
       #expect(try team.store.missionMembers(of: mission).map(\.state) == members)
-      #expect(try team.store.needsYou() == needsYou)
+      #expect(try team.store.needsYou() == needsYou.map(\.afterRestart))
       let expected: MissionSummaryState? =
         switch state {
         case .closed: nil
-        case _ where needsYou.contains { $0.missionID == mission }: .needsYou
+        // An automatic pause is a problem of the Mission.
+        case _ where needsYou.contains { $0.missionID == mission && $0.kind != .paused }: .needsYou
         case .completed: .completed
         default: .problem
         }
@@ -623,5 +624,15 @@ private final class MissionTracePlayer {
         #expect(new.submission == old.submission && new.decision == old.decision)
       }
     }
+  }
+}
+
+extension NeedsYouItem {
+  /// No pane survives, so a pause has no lead to open.
+  fileprivate var afterRestart: Self {
+    guard kind == .paused else { return self }
+    var item = Self(id: id, kind: kind, time: time, missionID: missionID, agentID: nil, task: task, text: text)
+    item.missionName = missionName
+    return item
   }
 }

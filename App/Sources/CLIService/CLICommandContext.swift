@@ -37,6 +37,8 @@ nonisolated struct CLICommandContext: Sendable, Equatable {
     /// The authenticated connection of a paired device, which speaks for the person. A socket
     /// caller with no readable process ID also has no caller, but it is not the person.
     case remoteMirror
+    /// A click of the person in Prowl.
+    case app
   }
 
   static let memberTokenVariable = "PROWL_MEMBER_TOKEN"
@@ -44,6 +46,12 @@ nonisolated struct CLICommandContext: Sendable, Equatable {
   static let remoteMirror: Self = {
     var context = Self()
     context.origin = .remoteMirror
+    return context
+  }()
+
+  static let app: Self = {
+    var context = Self()
+    context.origin = .app
     return context
   }()
 

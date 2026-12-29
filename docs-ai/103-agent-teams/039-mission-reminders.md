@@ -45,6 +45,15 @@ person takes part in it.
 - **The run of a workflow reports the prompt of its role too.** The first of the agent, the run
   and the Mission is the only one. When Prowl did not see the prompt yet, the report of the run holds back the others
   only for 5 seconds, because no end of the prompt is sure to come.
+- **A gate that stops for the prompt of its role** is an item in Needs You, and it reports the same prompt. The first of
+  the Mission and the gate is the only notification, and the Dock counts one. When the prompt ends but the gate still
+  waits for Retry, the item stays with no new notification.
+  The Dock counts the prompt at once, but the item comes when the workflow stops. When only the screen shows the
+  prompt, the workflow waits 30 seconds first.
+- **A pause holds the reminder about a prompt in a gate**, also when a pane of the member is the role. The Dock counts
+  the pane, and the item is in the list. When the last pause ends and the prompt is still there, the person gets the one
+  notification. The same applies when the person answered the prompt but the gate still waits for Retry: nothing else
+  tells the person about it. A pause does not hold the reminder about a prompt in a different pane of a member.
 - **A run that a member started ends with no notification**, also when it skipped a step or reached its limit. The member
   gets the result. But a run that stopped for a different reason still makes its notification, for example when the
   agent of a role is gone. Only the person can continue it, and nothing in the Mission reports it. The `notify` step of a
@@ -53,12 +62,13 @@ person takes part in it.
   different role, or else on the pane that started the run. Only when all of these closed, it is on the selected tab of
   the person, as before.
 - **The lead of a Mission that the person started is gone.** The person gets one system notification with the name of
-  the Mission, also when `prowl mission resume` could not start the lead. It makes no unread mark and no number, because
-  no answer settles it: the row of the Mission shows the problem and the next step. There is one until the lead has a
-  session again, so a resume that fails again sends nothing. When a reopen opens no pane for the lead, only the result
-  of the command says so. A member that gets a new session sends nothing to the person.
+  the Mission, also when a resume or a reopen could not start the lead. It is an item in Needs You
+  ([032](032-reports-and-needs-you.md)), so the number of the Dock has it. There is one notification until the lead has
+  a session again, so a resume that fails again sends nothing. With a result that waits for a decision there is none:
+  the result had its own. A member that gets a new session sends nothing to the person.
 - **The number of the Dock** is the number of worktrees with unread notifications, plus the open items, plus the panes
-  that show a prompt. The notification about a prompt does not count again. The setting of the Dock number applies to
+  that show a prompt. The notification about a prompt does not count again, and neither does a prompt in the pane of an
+  open item. The setting of the Dock number applies to
   all of these.
 
 ## Waiting

@@ -6,7 +6,7 @@
   final class ReminderRecorder {
     private struct Entry: Encodable {
       var pane: UUID?
-      /// The title, or the body of a notification with no title.
+      /// The title, or the body of a notification with no title. An item in Needs You has no pane here.
       var text: String?
       var unread: Int?
       var dock: Int?
@@ -28,6 +28,8 @@
       switch event {
       case .notificationReceived(_, let surfaceID, let title, let body, _):
         append(.init(pane: surfaceID, text: title.isEmpty ? body : title))
+      case .needsYouChanged(_, let new):
+        for item in new { append(.init(text: item.title)) }
       case .notificationIndicatorChanged(let count, let dockCount): append(.init(unread: count, dock: dockCount))
       default: break
       }

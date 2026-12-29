@@ -554,6 +554,9 @@ struct ProwlApp: App {
       agentPane: { agentID in
         terminalManager.pane(ofAgent: agentID)
       },
+      openPane: { surfaceID in
+        terminalManager.pane(at: surfaceID)
+      },
       markMissionSeen: { missionID in
         terminalManager.missionList.markSeen(missionID)
       },
@@ -1587,6 +1590,13 @@ struct ProwlApp: App {
       makeMissionTeam(
         store: coordination, appStore: appStore, terminalManager: terminalManager, tasks: taskHandler,
         dispatch: dispatchHandler, worktrees: worktreeHandler, missionGuard: missionGuard, resume: agentResumeHandler)
+    }
+    terminalManager.needsYou.recover = { [weak missionTeam] missionID, recovery in
+      // The restore of the layout closes a pane that opens earlier.
+      guard let missionTeam, await pollUntil({ appStore.state.isLaunchLayoutReady }, clock: ContinuousClock()) else {
+        return String(localized: "Prowl is not ready yet. Try again in a moment.")
+      }
+      return await missionTeam.recover(missionID, recovery)
     }
     let router = CLICommandRouter(
       resolveDispatchCaller: resolveAgentSignalCaller,

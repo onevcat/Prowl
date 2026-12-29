@@ -155,7 +155,8 @@ extension CoordinationStore {
 
   /// The oldest item is first.
   func needsYou() throws -> [NeedsYouItem] {
-    try (questionsForThePerson() + resultsForThePerson()).sorted { $0.time < $1.time }.map { item in
+    let stops = try lostLeadsForThePerson() + gatesForThePerson() + pausesForThePerson()
+    return try (questionsForThePerson() + resultsForThePerson() + stops).sorted { $0.time < $1.time }.map { item in
       var item = item
       item.missionName = try item.missionID.flatMap(mission(id:))?.name
       return item
@@ -166,17 +167,13 @@ extension CoordinationStore {
   func missionNotice(_ notice: TaskNotice) throws -> MissionNotice? {
     let task = try notice.item.task.flatMap { try dispatch(id: $0.id) }?.binding?.task
     guard let mission = try (notice.item.missionID ?? task?.mission).flatMap(mission(id:)) else { return nil }
-    let kind: MissionNotice.Kind
-    switch notice.item.kind {
-    case .memberGone:
-      kind = .leadGone(hasResult: try resultsForThePerson().contains { $0.missionID == mission.id })
-    case .noAction: kind = .noResult
-    default: return nil
-    }
-    return MissionNotice(kind: kind, missionName: mission.name, agentID: notice.item.senderAgentID)
+    // A lead that is gone is an item of the person.
+    guard notice.item.kind == .noAction else { return nil }
+    return MissionNotice(kind: .noResult, missionName: mission.name, agentID: notice.item.senderAgentID)
   }
 
-  /// Without the text of the questions. A file that cannot be read must not stop a command about a different Mission.
+  /// The items that wait for a decision. Without the text of the questions. A file that cannot be read must not stop a
+  /// command about a different Mission.
   func needsYouWithoutText(in mission: String) throws -> [NeedsYouItem] {
     try (questionsForThePerson(in: mission) + resultsForThePerson(in: mission)).sorted { $0.time < $1.time }
   }
@@ -226,6 +223,40 @@ extension CoordinationStore {
         id: id, kind: .result(outcome), time: time, missionID: task.mission, agentID: item.binding?.agentID,
         task: .init(id: id, assignment: task.assignment, submission: task.number), text: summary, outcome: outcome)
     }
+  }
+
+  /// The Missions of the person that stand still because nobody leads them. A result comes first: with a decision
+  /// about it, the Mission can end without its lead.
+  func lostLeadsForThePerson() throws -> [NeedsYouItem] {
+    try openMissions().compactMap { mission in
+      guard mission.parent == .person, [.running, .interrupted].contains(mission.state),
+        let lead = try missionMembers(of: mission.id).first(where: \.isLead), lead.state == .gone,
+        let agentID = lead.agentID, let loss = try loss(of: lead.id, agentID: agentID),
+        try resultsForThePerson(in: mission.id).isEmpty
+      else { return nil }
+      let facts = try missionFacts(of: mission, needsYou: [])
+      guard facts.isLeadGone else { return nil }
+      return NeedsYouItem(
+        id: mission.id, kind: .leadGone(event: loss.event, facts.recoveries), time: loss.time, missionID: mission.id,
+        agentID: agentID, task: nil,
+        text: String(
+          localized: "The Mission does not continue without its lead. A part of the work can be in the worktree."))
+    }
+  }
+
+  /// The first event after the last session of the member. A resume that fails again is not a new loss.
+  private func loss(of memberID: String, agentID: String) throws -> (event: Int, time: Date)? {
+    let row = try database.run(
+      """
+      SELECT sequence, time FROM events
+      WHERE record_id = ?1 AND kind IN ('member.gone', 'member.start_failed')
+        AND sequence > (SELECT coalesce(max(sequence), 0) FROM events
+          WHERE record_id = ?2 AND kind IN ('agent.started', 'agent.resumed', 'agent.restarted'))
+      ORDER BY sequence LIMIT 1
+      """, [memberID, agentID]
+    ).first
+    guard let row, let event = Int(row[0]), let time = Double(row[1]) else { return nil }
+    return (event, Date(timeIntervalSinceReferenceDate: time))
   }
 
   // MARK: - The return limit

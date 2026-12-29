@@ -271,20 +271,25 @@ final class MissionCommandHandler: CommandHandler {
       summary: MissionSummary(facts).map {
         .init(state: $0.state, reason: $0.text, seen: $0.isSeen)
       },
-      needsYou: needsYou.map { item in
-        .init(
-          kind: need(item.kind), id: item.id,
+      needsYou: needsYou.compactMap { item in
+        guard let kind = need(item.kind) else { return nil }
+        return .init(
+          kind: kind, id: item.id,
           member: members.first { $0.agentID != nil && $0.agentID == item.agentID }?.name, task: item.task?.id,
           time: CoordinationStore.eventTime(item.time))
       }, pause: facts.pause)
   }
 
-  private static func need(_ kind: NeedsYouItem.Kind) -> MissionStatusNeed.Kind {
+  private static func need(_ kind: NeedsYouItem.Kind) -> MissionStatusNeed.Kind? {
     switch kind {
     case .question(.judgment): .judgment
     case .question(.approval): .approval
     case .question(.returnLimit): .returnLimit
     case .result: .result
+    // The state of the lead and the summary say it.
+    case .leadGone: nil
+    // The status has its own fields for the gate and the pause.
+    case .gate, .paused: nil
     }
   }
 

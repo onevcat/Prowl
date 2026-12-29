@@ -136,10 +136,7 @@ final class WorktreeTerminalManager {
     agentRecords.stoppedAgentsChanged = { [weak self] in self?.emit(.stoppedAgentsChanged($0)) }
     agentDispatchStore.offerNotice = { [weak self] in self?.offerNotice($0) }
     agentDispatchStore.coordination?.offerQuestion = agentDispatchStore.offerNotice
-    needsYou.changed = { [weak self] in
-      self?.emit(.needsYouChanged($0, new: $1))
-      self?.emitNotificationIndicatorCountIfNeeded()
-    }
+    needsYou.changed = { [weak self] in self?.showNeedsYou($0, new: $1) }
     heldMessages.activityChanged = { [weak missionList] in missionList?.schedule() }
     missionList.timeToLaunchEnd = { [weak heldMessages] in heldMessages?.timeToLaunchEnd() }
     missionList.pane = { [weak self] in self?.pane(at: $0) }
@@ -1170,8 +1167,13 @@ final class WorktreeTerminalManager {
   private func offerNotice(_ notice: TaskNotice) {
     guard notice.recipient == CoordinationStore.personID else { return heldMessages.offerNotice(notice) }
     do {
-      guard let store = agentDispatchStore.coordination, let shown = try store.missionNotice(notice) else { return }
-      emit(.missionNotice(shown))
+      guard let store = agentDispatchStore.coordination else { return }
+      if let shown = try store.missionNotice(notice) {
+        emit(.missionNotice(shown))
+      } else if notice.item.kind != .memberGone {
+        return
+      }
+      // The Needs You list shows a lead that is gone, so its notice does not wait either.
       try store.markInboxDelivered(id: notice.item.id, for: notice.recipient)
     } catch {
       terminalLogger.warning("Could not show a notice of a Mission to the person.", error: error)
@@ -1185,7 +1187,7 @@ final class WorktreeTerminalManager {
     return pane.flatMap(self.pane(at:))
   }
 
-  private func pane(at surfaceID: UUID) -> AgentPane? {
+  func pane(at surfaceID: UUID) -> AgentPane? {
     states.values.lazy.compactMap { state in
       state.tabId(containing: surfaceID).map {
         AgentPane(worktreeID: state.worktreeID, tabID: $0, surfaceID: surfaceID)
@@ -1852,7 +1854,7 @@ final class WorktreeTerminalManager {
     let dockCount = Self.dockCount(
       unread: states.values.map(\.unreadNotificationIDs),
       promptNotices: Set(states.values.flatMap { state in prompts.compactMap { state.missionPrompts[$0]?.sent } }),
-      prompts: prompts.count, openItems: needsYou.items.count)
+      prompts: prompts, openItems: needsYou.items)
     if lastNotificationCounts.map({ $0 == (count, dockCount) }) != true {
       lastNotificationCounts = (count, dockCount)
       emit(.notificationIndicatorChanged(count: count, dockCount: dockCount))
@@ -1860,17 +1862,34 @@ final class WorktreeTerminalManager {
   }
 
   /// `unread` has the unread notifications of each worktree. A prompt counts until its answer, so the notification
-  /// about it does not count again.
+  /// about it does not count again. An item about the same pane also counts for its prompt.
   nonisolated static func dockCount(
-    unread: [[WorktreeTerminalNotification.ID]], promptNotices: Set<WorktreeTerminalNotification.ID>, prompts: Int,
-    openItems: Int
+    unread: [[WorktreeTerminalNotification.ID]], promptNotices: Set<WorktreeTerminalNotification.ID>,
+    prompts: Set<UUID>,
+    openItems: [NeedsYouItem]
   ) -> Int {
-    unread.count { !promptNotices.isSuperset(of: $0) } + prompts + openItems
+    unread.count { !promptNotices.isSuperset(of: $0) } + prompts.subtracting(openItems.compactMap(\.surfaceID)).count
+      + openItems.count
+  }
+
+  private func showNeedsYou(_ items: [NeedsYouItem], new: [NeedsYouItem]) {
+    let new = new.filter { item in
+      // The Mission also reports the prompt in the pane of a role, and the person gets one reminder about it.
+      guard case .gate(_, isPrompt: true) = item.kind, let surfaceID = item.surfaceID,
+        let state = state(ofSurface: surfaceID)
+      else { return true }
+      return state.takeGateReminder(surfaceID: surfaceID, stoppedAt: item.time)
+    }
+    emit(.needsYouChanged(items, new: new))
+    emitNotificationIndicatorCountIfNeeded()
+  }
+
+  private func state(ofSurface surfaceID: UUID) -> WorktreeTerminalState? {
+    states.values.first { $0.surfaceView(for: surfaceID) != nil }
   }
 
   private func remind(of prompt: MissionPrompt, in row: MissionRow) {
-    let state = states.values.first { $0.surfaceView(for: prompt.surfaceID) != nil }
-    state?.remindOfMissionPrompt(
+    state(ofSurface: prompt.surfaceID)?.remindOfMissionPrompt(
       title: String(localized: "\(row.name) needs you"),
       body: prompt.agent.map { String(localized: "\($0) shows a prompt in its pane and waits for your answer.") }
         ?? String(localized: "The agent that started it shows a prompt in its pane and waits for your answer."),

@@ -211,6 +211,8 @@ nonisolated struct MissionFacts: Equatable, Sendable {
   var stoppedRoles: [StoppedRole] = []
   /// Prowl quit while the Mission ran, but its lead was gone before that.
   var wasLeadGone = false
+  /// The lead did not start since the last quit, although somebody tried it.
+  var didLeadFail = false
   /// What stops the result of this Mission, and its accept.
   var openWork: [MissionOpenWork] = []
 }
