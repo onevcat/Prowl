@@ -31,6 +31,42 @@ struct MissionSessionTests {
 
   // MARK: - Members
 
+  @Test func anAssignmentWaitsForBothPausesAndGoesOutOnlyOnce() async throws {
+    let setup = try await makeTeam()
+    let (team, lead) = (setup.team, setup.lead)
+    _ = try await team.assignTask("dev", "One", from: lead)
+    let dev = try team.pane(of: "dev-1", in: setup.mission)
+    try team.store.setPaused(true, missionID: setup.mission)
+    let assignment = try await team.assign("dev-1", "Two", from: lead)
+    let task = try #require(assignment.task)
+    #expect(assignment.status == .queued)
+    try team.store.setPaused(true)
+    try team.store.setPaused(false, missionID: setup.mission)
+    await team.queue.flushAll()
+    #expect(!team.typed.contains { $0.pane == dev })
+    try team.store.setPaused(false)
+    await team.queue.flushAll()
+    await team.queue.flushAll()
+    #expect(team.typed.filter { $0.pane == dev && $0.line.contains(task) }.count == 1)
+  }
+
+  @Test func resumingAMemberDoesNotDeliverItsDigestWhilePaused() async throws {
+    let setup = try await makeTeam()
+    let (team, lead) = (setup.team, setup.lead)
+    let task = try await team.assignTask("dev", "One", from: lead)
+    team.close(try team.pane(of: "dev-1", in: setup.mission))
+    try team.store.setPaused(true, missionID: setup.mission)
+    let result = try await team.reopen("dev-1", .resume, from: lead)
+    #expect(result.continued == [task])
+    #expect(team.launches.last?.firstText == nil)
+    let pane = try team.pane(of: "dev-1", in: setup.mission)
+    #expect(!team.typed.contains { $0.pane == pane })
+    try team.store.setPaused(false, missionID: setup.mission)
+    await team.queue.flushAll()
+    await team.queue.flushAll()
+    #expect(team.typed.filter { $0.pane == pane && $0.line.contains(task) }.count == 1)
+  }
+
   @Test(arguments: [MissionAssignInput.Session.resume, .new], [true, false])
   func aGoneMemberComesBackWithItsWork(_ session: MissionAssignInput.Session, closes: Bool) async throws {
     let setup = try await makeTeam()

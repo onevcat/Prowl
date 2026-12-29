@@ -34,6 +34,11 @@ any state. Any caller can read.
 ```
 
 - `state` is `starting`, `running`, `interrupted`, `completed` or `closed`.
+- `pause` is present only while automatic delivery is on hold for an open Mission. It does not change `state`.
+  `all` is true when the person paused all Missions. `individual` is `person` when the person paused this
+  Mission separately, and absent otherwise. Both can apply. `waiting_reports` counts queued reports to the
+  parent agent, not reports that the person can already read and decide. `reason` tells the person how to
+  end the pause in Active Agents or the Command Palette. No agent command can end a pause.
 - `worktree.branch` is the branch at the start.
 - `parent.kind` is `person` or `agent`. Only an agent has `agent_id`.
 - A member is `starting`, `live` or `gone`. `agent_id` is absent before its first launch, and `pane_id` is
@@ -68,7 +73,8 @@ is from 1 to 5000 (default 1000). When `next` is present, pass it as `--after`.
 
 ## `prowl mission start --adhoc --seat <seat>=<profile>… [options]`
 
-Starts the lead. The other members start with their first task.
+Starts the lead. The other members start with their first task. If all Missions or the parent Mission are
+paused, the command fails with `MISSION_STATE_CONFLICT` before it creates a worktree.
 
 | Option | Meaning |
 | --- | --- |
@@ -93,6 +99,9 @@ in this worktree, with its seats. The team starts, and the person answers in the
   its one live member. With more than one, name the member.
 - The parent, or the person, gives the next brief: `prowl mission assign lead --mission <id> --prompt -`. It is
   refused while the last brief has no decision.
+- During a pause, a task for a live member stays queued. Do not send it again. A new member or `--new`
+  requires the person to end the pause first. `--resume` can restore a session but does not end a pause or
+  deliver the digest. A turn already in progress can finish.
 - `--resume` continues the native session of a member that is gone. `--new` gives a member a new session, and
   closes the pane of a live one first; it is refused while the member works. In both cases the member keeps its
   agent ID, so its open tasks, its questions and its inbox stay. Each open task has the next assignment number.

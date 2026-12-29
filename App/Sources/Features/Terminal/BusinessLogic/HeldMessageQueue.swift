@@ -252,7 +252,22 @@ final class HeldMessageQueue {
   }
 
   func holds(target: String) -> Bool {
-    !messages(for: target).isEmpty
+    !messages(for: target).isEmpty || paused(target)
+  }
+
+  /// This is a hold, not a stale pointer. `isCurrent` returning false would discard the line.
+  private func paused(_ target: String) -> Bool {
+    guard let store, !store.pauses.isEmpty, let pane = UUID(uuidString: target) else { return false }
+    do {
+      switch try store.missionPane(at: pane) {
+      case .member(let member): return store.pauses.holds(member.missionID)
+      case .other(let id, _): return store.pauses.holds(id)
+      case .coordinator, .none: return false
+      }
+    } catch {
+      // A transient read failure must not let a paste through. The normal retry checks again.
+      return true
+    }
   }
 
   func isCurrent(_ message: Message) -> Bool {
@@ -452,12 +467,38 @@ final class HeldMessageQueue {
     return await drain(target, reporting: firstID)
   }
 
+  /// Preserve order among eligible lines and among holds. Include overflow so a full queue from
+  /// one child cannot prevent delivery of another child's result. No pointer leaves the queue here.
+  private func deferPausedSources(_ target: String) throws -> Set<String> {
+    guard let store, !store.pauses.isEmpty, let queued = queues[target] else { return [] }
+    var ready: [Message] = []
+    var held: [Message] = []
+    for message in queued + (dueReminders[target] ?? []) {
+      let waits: Bool
+      if let recovery = message.recovery {
+        waits = try recovery.splitForDelivery(in: store).ready.eventCount == 0
+      } else if let owner = message.recipient {
+        waits = try store.holdsInbox(message.id, for: owner)
+      } else {
+        waits = try message.isTask && store.holdsTask(message.id)
+      }
+      if waits { held.append(message) } else { ready.append(message) }
+    }
+    guard !held.isEmpty else { return [] }
+    let sorted = ready + held
+    queues[target] = Array(sorted.prefix(queued.count))
+    if sorted.count > queued.count { dueReminders[target] = Array(sorted.dropFirst(queued.count)) }
+    return Set(held.map(\.id))
+  }
+
   private func drain(_ target: String, reporting firstID: String?) async -> Bool {
     var submitted = false
     while true {
       if let pane = UUID(uuidString: target), awaitingRecovery(pane) { break }
       admitReminders(target)
-      guard let message = queues[target]?.first else { break }
+      guard !paused(target), let held = try? deferPausedSources(target), let message = queues[target]?.first,
+        !held.contains(message.id)
+      else { break }
       if !isCurrent(message) {
         removeFirst(of: target)
         continue
@@ -467,7 +508,7 @@ final class HeldMessageQueue {
         continue
       }
       if let recipient = message.recipient {
-        guard let batch = pendingBatch(target, recipient: recipient) else { break }
+        guard let batch = pendingBatch(target, recipient: recipient, excluding: held) else { break }
         if batch.isEmpty { continue }
         guard let delivered = await submitBatch(batch) else { break }
         if let firstID, delivered.contains(firstID) { submitted = true }
@@ -509,18 +550,23 @@ final class HeldMessageQueue {
     guard let store else { return false }
     let target = message.target
     let current: AgentRecovery
+    let held: AgentRecovery?
     let isMember: Bool
     do {
-      current = try pending.pendingAssignments(in: tasks)
+      (current, held) = try pending.pendingAssignments(in: tasks)
         .current(store: store, hasBackgroundWork: background.contains(target))
+        .splitForDelivery(in: store)
       isMember = try store.openMissionMember(agentID: current.owner) != nil
     } catch {
       heldMessageLogger.warning("Could not recheck the agent's obligations.", error: error)
       return false
     }
+    func finishRecovery() {
+      if let held { queues[target]?[0].recovery = held } else { removeFirst(of: target) }
+    }
     let silent = silentNotices(for: target)
     guard let text = current.line(silent: silent, readsFirst: isMember) else {
-      removeFirst(of: target)
+      finishRecovery()
       return true
     }
     let line = Message(
@@ -539,12 +585,12 @@ final class HeldMessageQueue {
       drop(target, cause: cause)
       return false
     case .discard(let cause):
-      removeFirst(of: target)
+      finishRecovery()
       for task in current.tasks { remove(task, exit: .dropped(cause: cause)) }
       if current.eventCount > current.tasks.count { recordRedelivery(target, droppedBecause: cause) }
       finishSilent(silent, submitted: false)
     case .delivered:
-      removeFirst(of: target)
+      finishRecovery()
       // Ordinary unread reminders also need a fresh working → idle transition.
       working.remove(target)
       turns[target, default: .init()].recovered(at: .now)
@@ -608,7 +654,7 @@ final class HeldMessageQueue {
 
   /// Only adjacent pointers can share a line. A task or inline message is a FIFO boundary.
   /// Recheck reads at the last opportunity before insertion, including for reminders.
-  private func pendingBatch(_ target: String, recipient: String) -> [Message]? {
+  private func pendingBatch(_ target: String, recipient: String, excluding held: Set<String>) -> [Message]? {
     guard let store else { return nil }
     do {
       let unread = try store.unreadInbox(for: recipient, forDelivery: true)
@@ -618,7 +664,7 @@ final class HeldMessageQueue {
         queues[target] = nil
         return []
       }
-      return Array(messages.prefix { $0.recipient == recipient && $0.recovery == nil })
+      return Array(messages.prefix { $0.recipient == recipient && $0.recovery == nil && !held.contains($0.id) })
     } catch {
       heldMessageLogger.warning("Could not check unread items.", error: error)
       return nil
@@ -634,7 +680,9 @@ final class HeldMessageQueue {
     do {
       return try store.unreadInbox(for: recipient)
         .filter {
-          !$0.wake && $0.state == .queued && !pendingWrites.contains($0.id) && !unconfirmedSilent.contains($0.id)
+          guard !$0.wake && $0.state == .queued && !pendingWrites.contains($0.id) && !unconfirmedSilent.contains($0.id)
+          else { return false }
+          return try !store.holdsDelivery(of: $0)
         }
         .prefix(Self.capacityPerTarget)
         .map { InboxPointer.message($0, recipient: recipient, target: target) }

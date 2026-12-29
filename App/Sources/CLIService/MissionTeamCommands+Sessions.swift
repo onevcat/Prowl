@@ -91,6 +91,7 @@ extension MissionTeamCommands {
         request($0, .resume($1))
       }
     case .new:
+      try store.pauses.checkLaunch(in: mission.id)
       var next = request(try await free(member, agentID: agentID), .new(agentID: agentID))
       if let task { next.task = { (try task.make(), body: task.prompt) } }
       let launched = try await launcher.launch(next)

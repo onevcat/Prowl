@@ -158,6 +158,15 @@ final class MissionCommandHandler: CommandHandler {
     case .worktreeChanged:
       CommandFailure(
         CLIErrorCode.missionStateConflict, "The path of the Mission now has a different worktree than at its start.")
+    case .allPaused:
+      CommandFailure(
+        CLIErrorCode.missionStateConflict,
+        "All Missions are paused. Ask the person to choose Resume All Missions in Active Agents or the Command Palette."
+      )
+    case .paused(let id):
+      CommandFailure(
+        CLIErrorCode.missionStateConflict,
+        "Mission \(id) is paused. Ask the person to resume it in Active Agents or the Command Palette.")
     case .worktreeBusy(let reason): CommandFailure(CLIErrorCode.missionWorktreeInUse, reason)
     case .depthLimit:
       CommandFailure(CLIErrorCode.missionLimit, "Missions can have \(MissionLimits.depth) levels. This is one more.")
@@ -227,7 +236,7 @@ final class MissionCommandHandler: CommandHandler {
           runID: pane.runID.uuidString, role: pane.role,
           member: members.first { $0.agentID != nil && $0.agentID == pane.startedBy }?.name,
           state: surfaceID == nil ? .starting : .live, paneID: surfaceID?.uuidString)
-      })
+      }, pause: try store.pauseStatus(of: mission))
   }
 
   private func log(_ input: MissionLogInput, from store: CoordinationStore) throws -> MissionLogPayload {

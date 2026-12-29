@@ -215,6 +215,15 @@ final class MissionCommandTests: XCTestCase {
       XCTAssertNotEqual(wrong, status)
       XCTAssertFalse(try schema.validate(instance: wrong).isValid)
     }
+    let pause = MissionStatusPause(all: true, individual: .person, waitingReports: 2, reason: "Both pauses apply.")
+    let paused = try encoded("mission.status", MissionStatusPayload(missions: [mission(parent: "a9", pause: pause)]))
+    XCTAssertTrue(try schema.validate(instance: paused).isValid)
+    let invalid = paused.replacingOccurrences(of: #""waiting_reports":2"#, with: #""waiting_reports":-1"#)
+    XCTAssertNotEqual(invalid, paused)
+    XCTAssertFalse(try schema.validate(instance: invalid).isValid)
+    let response = try JSONDecoder().decode(CommandResponse.self, from: Data(paused.utf8))
+    let payload = try XCTUnwrap(response.data).decode(as: MissionStatusPayload.self)
+    XCTAssertTrue(OutputRenderer.missionStatusText(payload).contains("Both pauses apply."))
     let events = try encoded("mission.log", log)
     XCTAssertTrue(try schema.validate(instance: events).isValid)
     let body = events.replacingOccurrences(of: #""kind":"#, with: #""body":"text","kind":"#)
@@ -255,7 +264,7 @@ final class MissionCommandTests: XCTestCase {
     XCTAssertTrue(try schema.validate(instance: text).isValid)
   }
 
-  private func mission(parent: String?) -> MissionStatus {
+  private func mission(parent: String?, pause: MissionStatusPause? = nil) -> MissionStatus {
     MissionStatus(
       id: "m1", name: "Work\u{1b}", state: .running, created: "2026-12-28T00:00:00.000Z",
       worktree: .init(id: "/w", path: "/w", root: "/w", branch: "main"), parent: .init(agentID: parent),
@@ -272,7 +281,7 @@ final class MissionCommandTests: XCTestCase {
       workflowPanes: [
         .init(runID: "r1", role: "reviewer", member: "dev-1", state: .live, paneID: "p2"),
         .init(runID: "r2", role: "reviewer", member: nil, state: .starting, paneID: nil),
-      ])
+      ], pause: pause)
   }
 
   private let target = TabTarget(

@@ -91,6 +91,16 @@ final class MissionLauncher {
         throw CommandFailure(CLIErrorCode.timeout, "The command was cancelled before the member started.")
       }
 
+      // The person can pause while the profile is being prepared.
+      switch request.session {
+      case .first:
+        try store.pauses.checkLaunch(in: request.mission.id)
+        if request.mission.state == .starting {
+          try store.pauses.checkLaunch(in: request.mission.parentMissionID)
+        }
+      case .new: try store.pauses.checkLaunch(in: request.mission.id)
+      case .resume: break
+      }
       if let (mission, body) = try request.task?() { task = try tasks.issue(mission, body: body) }
       if hasFirstText {
         let pointer = task.map { AgentDispatchPrompt.pointer(id: $0.record.id, isBrief: request.member.isLead) }

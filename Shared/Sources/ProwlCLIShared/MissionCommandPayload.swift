@@ -162,6 +162,30 @@ public struct MissionStatusWorkflowPane: Codable, Sendable, Equatable {
   }
 }
 
+/// A pause is independent of the lifecycle. Both the global and individual holds can apply.
+public struct MissionStatusPause: Codable, Sendable, Equatable {
+  public enum Individual: String, Codable, Sendable {
+    case person
+  }
+
+  public let all: Bool
+  public let individual: Individual?
+  public let waitingReports: Int
+  public let reason: String
+
+  public init(all: Bool, individual: Individual?, waitingReports: Int, reason: String) {
+    self.all = all
+    self.individual = individual
+    self.waitingReports = waitingReports
+    self.reason = reason
+  }
+
+  enum CodingKeys: String, CodingKey {
+    case all, individual, reason
+    case waitingReports = "waiting_reports"
+  }
+}
+
 /// It contains no text of a task or a message, only the last progress report of the lead.
 public struct MissionStatus: Codable, Sendable, Equatable {
   public let id: String
@@ -176,13 +200,14 @@ public struct MissionStatus: Codable, Sendable, Equatable {
   public let tasks: [MissionStatusTask]
   public let progress: MissionStatusProgress?
   public let workflowPanes: [MissionStatusWorkflowPane]
+  public let pause: MissionStatusPause?
 
   public init(
     id: String, name: String, state: MissionState, created: String, worktree: MissionStatusWorktree,
     parent: MissionStatusParent,
     seats: [MissionStatusSeat], members: [MissionStatusMember],
     tasks: [MissionStatusTask] = [], progress: MissionStatusProgress? = nil,
-    workflowPanes: [MissionStatusWorkflowPane] = []
+    workflowPanes: [MissionStatusWorkflowPane] = [], pause: MissionStatusPause? = nil
   ) {
     self.id = id
     self.name = name
@@ -195,10 +220,12 @@ public struct MissionStatus: Codable, Sendable, Equatable {
     self.tasks = tasks
     self.progress = progress
     self.workflowPanes = workflowPanes
+    self.pause = pause
   }
 
   enum CodingKeys: String, CodingKey {
     case id, name, state, created, worktree, parent, seats, members, tasks, progress
+    case pause
     case workflowPanes = "workflow_panes"
   }
 }

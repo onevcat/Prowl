@@ -4552,6 +4552,21 @@
             }
           }
         },
+        "pause": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["all", "waiting_reports", "reason"],
+          "properties": {
+            "all": { "type": "boolean" },
+            "individual": { "const": "person" },
+            "waiting_reports": { "type": "integer", "minimum": 0 },
+            "reason": { "type": "string", "minLength": 1 }
+          },
+          "anyOf": [
+            { "properties": { "all": { "const": true } } },
+            { "required": ["individual"] }
+          ]
+        },
         "workflow_panes": {
           "type": "array",
           "items": {
