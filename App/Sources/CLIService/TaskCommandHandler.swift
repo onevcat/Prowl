@@ -135,7 +135,9 @@ final class TaskCommandHandler: CommandHandler {
     case .gateOpen:
       return CommandError(
         code: CLIErrorCode.taskInvalidDecision,
-        message: "Wait for the gate to finish. Only the task giver or the person can cancel the gate.")
+        message: "Wait for the gate to finish. The task giver or the person can cancel it with "
+          + "prowl task gate \(input.id) --assignment <n> --submission <s> --attempt <a> --cancel. "
+          + "Get the current numbers from prowl task read \(input.id).")
     case .failedAnswer:
       return CommandError(code: CLIErrorCode.taskInvalidDecision, message: "A failed answer cannot be accepted.")
     case .invalid:
