@@ -710,6 +710,8 @@ extension WorktreeTerminalState {
     view.bridge.onCloseTab = { [weak self] mode in
       guard let self else { return false }
       self.handleCloseTabRequest(mode, from: tabId)
+      // The request is handled, whatever the answer to a prompt is. With `false`,
+      // Ghostty sends the key of a `performable:` binding to the terminal.
       return true
     }
     view.bridge.onGotoTab = { [weak self] target in

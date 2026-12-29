@@ -212,6 +212,31 @@ struct TerminalCloseConfirmationGateTests {
     #expect(Set(state.splitTree(for: second).leaves().map(\.id)) == [secondPane, added])
   }
 
+  /// An archive or a removal of the worktree clears its state, but the request still holds that state.
+  @Test(arguments: Request.allCases)
+  func aRequestDoesNothingWhenItsWorktreeWentAwayDuringThePrompt(_ request: Request) async throws {
+    let fixture = try makeStateWithProtectedTab()
+    let (state, tab) = (fixture.state, fixture.tab)
+    let other = try #require(state.createTab())
+    if request.closesTheOtherTab { state.tabManager.reorderTabs([other, tab]) } else { state.selectTab(tab) }
+    let sender = request.closesTheOtherTab ? other : tab
+    let view = try #require(state.focusedSurfaceId(in: sender).flatMap { state.surfaceView(for: $0) })
+    let prompt = PendingPrompt()
+    state.presentSuspendingCloseConfirmation = { _ in await prompt.ask() }
+
+    request.send(to: state, view: view)
+    await prompt.waitUntilShown()
+    state.closeAllSurfaces()
+    state.onTabClosed = { Issue.record("The tab went away before the answer") }
+    state.onCloseRecorded = { _ in Issue.record("Nothing is left to restore") }
+
+    prompt.answer(true)
+    while TerminalCloseConfirmationGate.isPresenting { await Task.yield() }
+    await Task.yield()
+    #expect(state.tabManager.tabs.isEmpty)
+    #expect(state.surfaces.isEmpty)
+  }
+
   @Test func aRequestWithNoPromptClosesAtOnce() throws {
     let fixture = try makeStateWithProtectedTab()
     let state = fixture.state
