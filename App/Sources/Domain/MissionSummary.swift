@@ -222,11 +222,16 @@ nonisolated extension MissionFacts {
       return question.returned.map { .returnLimit($0, receiver: question.receiver) }
         ?? .answer(asker: party, receiver: question.receiver)
     }
-    let given = tasks.filter { !$0.isBrief && $0.giver == party }
+    // A pause also holds the result of a child Mission, so its giver has nothing to decide.
+    let (paused, given) = (
+      tasks.first { $0.isPausedChild && $0.giver == party },
+      tasks.filter { !$0.isBrief && !$0.isPausedChild && $0.giver == party }
+    )
     guard !given.contains(where: { $0.result == .acceptable || $0.result == .failed }) else { return nil }
     if let task = given.first(where: { $0.state == .open && !isGone($0.holder) }) {
       return .child(party, mission: task.holder)
     }
+    if let paused { return missing(paused) }
     if members.first(where: { $0.party == party })?.activity.hasBackgroundWork == true { return .background([party]) }
     guard let task = tasks.first(where: { $0.holder == party && $0.result != nil }) else { return nil }
     return task.result.map { task.isBrief ? resultDecision(of: parent, $0) : missing(task) }

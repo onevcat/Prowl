@@ -296,6 +296,11 @@ struct MissionSummaryTests {
     facts.questions = []
     facts.tasks = [.init(isBrief: true, holder: .lead), .init(holder: .mission("Child"))]
     #expect(facts.wait(of: .lead) == .child(.lead, mission: .mission("Child")))
+    // The lead does not get the result of a paused Mission.
+    facts.tasks[1].isPausedChild = true
+    #expect(facts.wait(of: .lead) == .pausedChild(.lead, mission: .mission("Child")))
+    facts.tasks[1].state = .submitted(.acceptable)
+    #expect(facts.wait(of: .lead) == .pausedChild(.lead, mission: .mission("Child")))
     facts.tasks = [.init(isBrief: true, holder: .lead, state: .submitted(.acceptable))]
     #expect(facts.wait(of: .lead) != nil)
   }
