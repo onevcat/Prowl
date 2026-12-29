@@ -27,6 +27,8 @@ from acceptance import merged_worktree, shards
 from prowl_instance import ProwlInstance
 
 FIXTURES = HERE.parents[1] / "App/Tests/Fixtures/Coordination"
+# A focused pane acknowledges its result at once, but only while the app is in front.
+FOCUSED_REST = ("idle", "done")
 
 
 def require(condition, detail):
@@ -920,6 +922,10 @@ steps:
         require(actions == [["state", self.states[role]]], actions)
         self.state(role, self.states[role])
 
+    def has_focus(self, role):
+        """The agent that started last. The others work behind it."""
+        return role == self.case["roles"][-1]
+
     def state(self, role, value):
         self.states[role] = value
         app, pane = self.app, self.panes[role]
@@ -927,8 +933,7 @@ steps:
             app.state(pane, "blocked", "blocked.permission", "needs-input")
             require("Allow access?" in app.screen(pane), "Missing permission prompt")
         elif value == "done" and role in (self.senders[key] for key in self.notified):
-            # The focused coordinator acknowledges done immediately. Check the hook for this turn.
-            app.state(pane, "idle", "done", "turn-ended")
+            app.state(pane, FOCUSED_REST, "done", "turn-ended")
         elif value in ("done", "background", "error"):
             app.state(pane, "done", "error" if value == "error" else "done", "turn-ended")
             if value == "background":
@@ -939,7 +944,7 @@ steps:
             elif role in self.jobs:
                 require(not alive(self.jobs.pop(role)), "The job did not stop")
         else:
-            app.state(pane, value, value)
+            app.state(pane, FOCUSED_REST if value == "idle" and self.has_focus(role) else value, value)
 
     def task_arrives(self, alias):
         role = self.owners[alias]
@@ -1406,7 +1411,7 @@ class QuestionReplay(InboxCommands):
             before = self.inspect()
             self.write_script(role, "finish", [["state", "done"]])
             self.app.send(self.panes[role], "finish")
-            self.app.state(self.panes[role], "idle", "done", "turn-ended")
+            self.app.state(self.panes[role], FOCUSED_REST, "done", "turn-ended")
             require(self.inspect() == before, "A turn counted for a reminder that it did not see")
         # A background shell keeps the pane working, but the turn of the agent ended.
         self.write_script(role, "finish", [["state", "shell" if op == "remind" else "done"]])
@@ -1684,8 +1689,7 @@ class NudgeReplay(QuestionReplay):
             self.app.state(pane, "working", "working", "turn-ended")
             require(alive(int((self.app.logs / pane / "job").read_text())), "The job must outlive the turn")
         else:
-            # The focused pane acknowledges its result at once.
-            shown = "idle" if role == self.case["roles"][-1] else "done"
+            shown = FOCUSED_REST if self.has_focus(role) else "done"
             self.app.state(pane, shown, state, "turn-ended")
             self.states[role] = state
 
@@ -2197,10 +2201,9 @@ class MissionReplay(InboxCommands):
         require(f"prowl task accept {self.ids[alias]} " in body, body)
 
     def state(self, role, value):
-        # The focused pane acknowledges its result at once, but only while the app is active.
         if role == self.parent and value == "done":
             self.states[role] = value
-            return self.app.state(self.panes[role], ("idle", "done"), "done", "turn-ended")
+            return self.app.state(self.panes[role], FOCUSED_REST, "done", "turn-ended")
         super().state(role, value)
 
     def line(self, role, kind):
