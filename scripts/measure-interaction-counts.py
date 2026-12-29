@@ -445,7 +445,8 @@ def main() -> int:
     if domain.startswith("com.onevcat.prowl.acceptance."):
       return measure(app, workdir, args)
     (workdir / "logs").mkdir()
-    with private_bundle(app, workdir) as copy:
+    # The measurement counts the work of an activation, so this copy must come to the front.
+    with private_bundle(app, workdir, background=False) as copy:
       return measure(copy, workdir, args)
   finally:
     if not args.keep_workdir:
