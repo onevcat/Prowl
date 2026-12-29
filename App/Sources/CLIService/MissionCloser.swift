@@ -105,6 +105,7 @@ struct MissionCloser {
     func openWork() throws -> [MissionOpenWorkItem] {
       guard let mission = try store.mission(id: id) else { throw MissionRefusal.notFound }
       guard closer == .person || closer == mission.parent else {
+        if case .agent(let agentID) = closer, let change = try store.parentChange(of: id, for: agentID) { throw change }
         throw CommandFailure(
           CLIErrorCode.missionNotPermitted, "Only the agent that started this Mission, or the person, closes it.")
       }

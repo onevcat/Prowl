@@ -199,6 +199,7 @@ final class MissionTeamCommands {
     // The person can do each action of a parent.
     let parent = try parent(caller, pane: pane)
     guard parent == .person || parent == mission.parent else {
+      if case .agent(let agentID) = parent, let change = try store.parentChange(of: id, for: agentID) { throw change }
       throw CommandFailure(CLIErrorCode.missionNotPermitted, "Only the parent of this Mission can give it a brief.")
     }
     guard input.target == MissionSeat.lead else {

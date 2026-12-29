@@ -319,6 +319,7 @@ final class MissionTeamFixture {
       memberWithID: { [unowned self] in try store.missionParty(agentID: $0) },
       missionTask: { [unowned self] in try store.missionTask(id: $0) },
       questionAsker: { [unowned self] in try store.missionQuestionAsker(id: $0) },
+      parentChange: { [unowned self] in try store.parentChange(of: $0, for: $1) },
       agentID: { [unowned self] in agentID($0) },
       hasAgent: { [unowned self] in agentID($0) != nil },
       maker: { [unowned self] in makers[$0] },

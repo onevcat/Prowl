@@ -53,7 +53,8 @@ for another child. This also applies when one recovery digest contains work from
 A `member_gone` notice to the person still triggers a system notification during a pause. It
 cannot wake an agent, and the person cannot find this notice in Needs You later.
 
-For an agent, `member_gone` and `member_new_session` carry the Mission of the member. They wait
+For an agent, `member_gone` and `member_new_session` carry the Mission of the member, and
+`mission_adopted` carries the Mission that has a new parent. They wait
 until neither the source nor the recipient is paused. In contrast,
 `mission_closed` reports a decision that already took effect. Only a hold on the recipient can delay it.
 Closing a Mission does not end its pause. A closed Mission has no active reminder. If reopened, it

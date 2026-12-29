@@ -730,6 +730,16 @@ final class AgentDispatchStore {
     closure.notices.forEach(offerNotice)
   }
 
+  /// The person gives a Mission whose parent is gone to a different agent.
+  func adoptMission(_ id: String, by agentID: String, actor: String) throws {
+    var adoption: MissionAdoption?
+    try persist { adoption = try $0.adoptMission(id, by: agentID, actor: actor) }
+    guard let adoption else { return }
+    // The tasks have no new state, so nobody waits for this change.
+    for task in adoption.tasks where entries[task.record.id] != nil { entries[task.record.id]?.snapshot = task }
+    offerNotice(adoption.notice)
+  }
+
   /// Shows a task change that the store saved.
   private func adopt(_ snapshot: AgentDispatchSnapshot, prompt: String? = nil) {
     let id = snapshot.record.id

@@ -58,6 +58,8 @@ public struct InboxItem: Codable, Sendable, Equatable {
     case progress
     /// To the parent agent: the person closed the Mission in the app.
     case missionClosed = "mission_closed"
+    /// To the new parent agent: the person gave it a Mission whose parent is gone.
+    case missionAdopted = "mission_adopted"
   }
 
   public enum State: String, Codable, Sendable {

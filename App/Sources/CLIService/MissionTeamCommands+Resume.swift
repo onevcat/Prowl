@@ -29,6 +29,7 @@ extension MissionTeamCommands {
     let (caller, pane) = try environment.caller(context)
     guard let mission = try store.mission(id: id) else { throw MissionRefusal.notFound }
     if case .agent(let agentID) = try parent(caller, pane: pane), try !store.isAbove(agentID, mission) {
+      if let change = try store.parentChange(of: id, for: agentID) { throw change }
       throw CommandFailure(
         CLIErrorCode.missionNotPermitted,
         "Only the agent that started this Mission or one above it, or the person, resumes it.")

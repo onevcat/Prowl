@@ -181,6 +181,10 @@ final class MessageCommandHandler: CommandHandler {
     else {
       return failure(code: CLIErrorCode.inboxContextRequired, message: action.paneAdvice)
     }
+    if let change = parentChange(action, by: agent) {
+      let error = MissionCommandHandler.failure(change).error
+      return failure(code: error.code, message: error.message)
+    }
     let sender = AgentMessageLine.sender(senderLabel(caller))
     do {
       let receipt: QuestionReceipt
@@ -215,6 +219,16 @@ final class MessageCommandHandler: CommandHandler {
       return failure(code: error.commandError.code, message: error.commandError.message)
     } catch {
       return failure(code: CLIErrorCode.messageFailed, message: "Could not store the question or its result.")
+    }
+  }
+
+  /// The question went to the new parent of the Mission. A late reply to a closed question would still reach the lead,
+  /// so this comes before the state of the question.
+  private func parentChange(_ action: MessageInput.Question, by agent: String) -> MissionRefusal? {
+    switch action {
+    case .ask: nil
+    case .reply(let id), .forward(let id), .withdraw(let id):
+      (try? queue.store?.parentChange(ofQuestion: id, for: agent)) ?? nil
     }
   }
 

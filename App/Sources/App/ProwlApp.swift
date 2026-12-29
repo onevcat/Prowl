@@ -1758,6 +1758,7 @@ struct ProwlApp: App {
       memberWithID: { try missions?.missionParty(agentID: $0) },
       missionTask: { try missions?.missionTask(id: $0) },
       questionAsker: { try missions?.missionQuestionAsker(id: $0) },
+      parentChange: { try missions?.parentChange(of: $0, for: $1) },
       agentID: { terminalManager.agentRecords.agentID(surfaceID: $0) },
       hasAgent: { pane in
         // An agent can run a command before Prowl detects it.

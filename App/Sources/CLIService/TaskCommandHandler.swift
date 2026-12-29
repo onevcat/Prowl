@@ -86,6 +86,10 @@ final class TaskCommandHandler: CommandHandler {
     } catch AgentDispatchStoreError.notFound {
       return failure(CLIErrorCode.dispatchNotFound, "No task with that ID.")
     } catch AgentDispatchStoreError.sourceMismatch {
+      if let change = try? store.coordination?.parentChange(ofTask: input.id, at: caller.surfaceID) {
+        let error = MissionCommandHandler.failure(change).error
+        return failure(error.code, error.message)
+      }
       if input.action == .done || input.action == .fail {
         return failure(
           CLIErrorCode.dispatchSourceMismatch,

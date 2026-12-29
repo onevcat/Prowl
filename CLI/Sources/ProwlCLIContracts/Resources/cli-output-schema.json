@@ -4041,7 +4041,8 @@
             "member_new_session",
             "result_void",
             "progress",
-            "mission_closed"
+            "mission_closed",
+            "mission_adopted"
           ]
         },
         "sender": {

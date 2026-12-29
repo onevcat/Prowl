@@ -99,6 +99,29 @@ replace a session that can continue.
 The results of a Mission wait in the inbox of its parent agent. `mission status` and the result of the resume say so
 when that agent is not there, and name the command that brings it back. The person can also decide on the result.
 
+## A new parent
+
+When the parent is gone, the person can make a different agent the parent. This is an action of the app and not a
+command, because an agent must not take a Mission.
+
+- **One transaction moves all that waits for the parent**: the brief with its undecided result, the open questions, and
+  the unread items about the Mission. When one write fails, nothing changes. The log and the old answers stay.
+- **The new parent is live, has a session, and is not in the tree of the Mission.** The whole tree stays inside the
+  depth limit. A coordinator is a level too.
+- **A parent that is back keeps its Mission.** Prowl checks this again at the write, and refuses while a resume of the
+  Mission runs. The list that the person looked at can be old.
+- **The new parent gets one item, `mission_adopted`.** It names the brief, the result and the questions. The items that
+  moved are not typed again. While the Mission or the new parent is paused, the item waits.
+- **The former parent has no authority over the Mission after that.** Each command that needs it says that the person
+  gave the Mission to a different agent, and in which pane that agent is. This includes a late reply to a closed
+  question, which Prowl otherwise sends to the lead as a message.
+- **Gates do not move.** The giver of the task of a member is the lead, so only the lead or the person cancels or
+  retries its gate.
+- The action can be done again. The former parent can get the Mission back in the same way when it is live and the
+  current parent is gone.
+
+The Mission keeps the IDs of its former parents in its body. This needs no new version of the database.
+
 ## For the next slices
 
 - **C3a, the recovery of gates.** The launch deletes the panes of the last process. Before that, the store keeps the

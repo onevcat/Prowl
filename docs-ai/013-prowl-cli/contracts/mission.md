@@ -268,6 +268,13 @@ and its workflow runs, withdraws its questions, and closes its child Missions to
 When the person closes the Mission of an agent, with this command or in the app, the agent gets one inbox item of the
 kind `mission_closed`, which wakes it.
 
+## A new parent
+
+When the parent agent of a Mission is gone, the person can make a different agent the parent in the app. There is no
+command for this. The new parent gets one inbox item of the kind `mission_adopted`, which wakes it and names the brief,
+the result and the questions that wait. The log of the Mission has the event `mission.adopted`. A command of the former
+parent then fails, and the message names the current parent.
+
 ## `prowl mission reopen <id>`
 
 Opens a closed Mission again. The caller is the agent that started the Mission, or the person. The lead continues its
