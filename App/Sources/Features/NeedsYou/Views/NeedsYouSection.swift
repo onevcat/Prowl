@@ -27,6 +27,7 @@ struct NeedsYouSection: View {
             }),
           failure: store.failures[item.version],
           isLost: store.state.isLost(item),
+          isRenewed: store.renewed.contains(item.version),
           isConfirming: store.confirming.contains(item.version),
           isPinned: isPinned,
           onEdit: onEdit,
@@ -50,6 +51,8 @@ private struct NeedsYouRow: View {
   @Binding var draft: String
   let failure: NeedsYouFailure?
   let isLost: Bool
+  /// The text of the person is about an older version of the item.
+  let isRenewed: Bool
   /// The person clicked "Cancel Task", and the row asks again.
   let isConfirming: Bool
   let isPinned: Bool
@@ -71,7 +74,7 @@ private struct NeedsYouRow: View {
         Text(item.time, format: .relative(presentation: .named))
           .font(.caption)
           .foregroundStyle(.secondary)
-        if item.agentID != nil {
+        if item.agentID != nil, !item.isInPane {
           Button("Open Pane", systemImage: "arrow.up.forward.square", action: onOpenPane)
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
@@ -98,6 +101,13 @@ private struct NeedsYouRow: View {
 
   @ViewBuilder
   private var answer: some View {
+    if isRenewed { warning(item.renewal) }
+    if item.takesText { textField }
+    if let failure { warning(failure.message) }
+    if isConfirming { CancelConfirmation(onCancel: onCancel) } else { answers }
+  }
+
+  private var textField: some View {
     TextField(prompt, text: $draft, axis: .vertical)
       .textFieldStyle(.roundedBorder)
       .lineLimit(1...6)
@@ -112,18 +122,22 @@ private struct NeedsYouRow: View {
         }
       }
       .accessibilityIdentifier("needs-you-text")
-    if let failure { warning(failure.message) }
-    if isConfirming { CancelConfirmation(onCancel: onCancel) } else { answers }
   }
 
   private var answers: some View {
     HStack {
       Spacer(minLength: 0)
+      if item.isInPane {
+        Button("Open Pane", action: onOpenPane)
+          .buttonStyle(.borderedProminent)
+          .help("Go to the pane that waits for you")
+          .accessibilityIdentifier("needs-you-open-pane")
+      }
       ForEach(item.answers, id: \.self) { answer in
         button(answer)
           .disabled(!canSend(answer))
           .help(answer.help)
-          .accessibilityIdentifier("needs-you-\(answer)")
+          .accessibilityIdentifier("needs-you-\(answer.identifier)")
       }
     }
   }
@@ -176,6 +190,7 @@ private struct NeedsYouRow: View {
       } else {
         "What must change (for Return)"
       }
+    case .leadGone, .gate, .paused: ""
     }
   }
 }
@@ -237,6 +252,8 @@ enum NeedsYouText {
 }
 
 extension NeedsYouAnswer {
+  fileprivate var identifier: String { if case .recover(let recovery) = self { "\(recovery)" } else { "\(self)" } }
+
   fileprivate var label: LocalizedStringKey {
     switch self {
     case .reply: "Reply"
@@ -245,6 +262,8 @@ extension NeedsYouAnswer {
     case .accept: "Accept"
     case .return: "Return"
     case .cancel: "Cancel Task"
+    case .recover(let recovery): "\(recovery.label)"
+    case .continueMission: "Continue Mission"
     }
   }
 
@@ -256,6 +275,8 @@ extension NeedsYouAnswer {
     case .accept: "Accept this result and end the task"
     case .return: "Send the task back with your text as the reason"
     case .cancel: "End the task without a result"
+    case .recover(let recovery): "\(recovery.help)"
+    case .continueMission: "End the pause, so Prowl wakes the agents again"
     }
   }
 }

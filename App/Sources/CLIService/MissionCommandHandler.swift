@@ -5,18 +5,18 @@ import ProwlCLIShared
 @MainActor
 final class MissionCommandHandler: CommandHandler {
   private let store: CoordinationStore?
-  private let isEnabled: Bool
+  private let flags: FeatureFlags
   private let team: MissionTeamCommands?
   private let resolveCaller: MessageCommandHandler.ResolveCaller
   private let senderLabel: MessageCommandHandler.SenderLabel
 
   init(
-    store: CoordinationStore?, isEnabled: Bool, team: MissionTeamCommands? = nil,
+    store: CoordinationStore?, flags: FeatureFlags, team: MissionTeamCommands? = nil,
     resolveCaller: @escaping MessageCommandHandler.ResolveCaller = { _ in nil },
     senderLabel: @escaping MessageCommandHandler.SenderLabel = { "pane:" + $0.surfaceID.uuidString }
   ) {
     self.store = store
-    self.isEnabled = isEnabled
+    self.flags = flags
     self.team = team
     self.resolveCaller = resolveCaller
     self.senderLabel = senderLabel
@@ -30,10 +30,8 @@ final class MissionCommandHandler: CommandHandler {
     let name = envelope.command.name
     let schema = "prowl.cli.\(name).v1"
     do {
-      guard isEnabled else {
-        throw CommandFailure(
-          CLIErrorCode.missionsDisabled,
-          "Missions are an experiment and are off. Start a Debug build of Prowl with \(MissionSwitch.name)=1.")
+      guard flags.missions else {
+        throw CommandFailure(CLIErrorCode.missionsDisabled, flags.missionsDisabledMessage)
       }
       guard case .mission(let input) = envelope.command else {
         throw CommandFailure(CLIErrorCode.invalidArgument, "Expected a mission command.")
@@ -273,20 +271,25 @@ final class MissionCommandHandler: CommandHandler {
       summary: MissionSummary(facts).map {
         .init(state: $0.state, reason: $0.text, seen: $0.isSeen)
       },
-      needsYou: needsYou.map { item in
-        .init(
-          kind: need(item.kind), id: item.id,
+      needsYou: needsYou.compactMap { item in
+        guard let kind = need(item.kind) else { return nil }
+        return .init(
+          kind: kind, id: item.id,
           member: members.first { $0.agentID != nil && $0.agentID == item.agentID }?.name, task: item.task?.id,
           time: CoordinationStore.eventTime(item.time))
       }, pause: facts.pause)
   }
 
-  private static func need(_ kind: NeedsYouItem.Kind) -> MissionStatusNeed.Kind {
+  private static func need(_ kind: NeedsYouItem.Kind) -> MissionStatusNeed.Kind? {
     switch kind {
     case .question(.judgment): .judgment
     case .question(.approval): .approval
     case .question(.returnLimit): .returnLimit
     case .result: .result
+    // The state of the lead and the summary say it.
+    case .leadGone: nil
+    // The status has its own fields for the gate and the pause.
+    case .gate, .paused: nil
     }
   }
 
@@ -308,5 +311,14 @@ extension MissionStatusParent {
     case .person: self.init(agentID: nil)
     case .agent(let id): self.init(agentID: id, isGone: try store.isAway(agentID: id))
     }
+  }
+}
+
+extension FeatureFlags {
+  var missionsDisabledMessage: String {
+    let override = missionsDisabledByEnvironment ? "Unset \(MissionSwitch.name) in the app environment. " : ""
+    return "Missions are off. \(override)Turn on Enable Missions in Settings > Advanced, then restart Prowl. "
+      + "Turning Missions off does not close them. If Prowl blocks an archive or deletion, "
+      + "the person can choose Close Missions in the app without removing the worktree."
   }
 }

@@ -554,6 +554,9 @@ struct ProwlApp: App {
       agentPane: { agentID in
         terminalManager.pane(ofAgent: agentID)
       },
+      openPane: { surfaceID in
+        terminalManager.pane(at: surfaceID)
+      },
       markMissionSeen: { missionID in
         terminalManager.missionList.markSeen(missionID)
       },
@@ -1332,7 +1335,7 @@ struct ProwlApp: App {
         }
         return await factReader.read(url)
       },
-      missionsEnabled: FeatureFlags.liveValue.missions,
+      flags: FeatureFlags.liveValue,
       isPerson: { (try? missionGuard.caller($0)) == .person })
     terminalManager.heldMessages.reminder = { [weak terminalManager] target in
       guard let pane = UUID(uuidString: target),
@@ -1588,6 +1591,13 @@ struct ProwlApp: App {
         store: coordination, appStore: appStore, terminalManager: terminalManager, tasks: taskHandler,
         dispatch: dispatchHandler, worktrees: worktreeHandler, missionGuard: missionGuard, resume: agentResumeHandler)
     }
+    terminalManager.needsYou.recover = { [weak missionTeam] missionID, recovery in
+      // The restore of the layout closes a pane that opens earlier.
+      guard let missionTeam, await pollUntil({ appStore.state.isLaunchLayoutReady }, clock: ContinuousClock()) else {
+        return String(localized: "Prowl is not ready yet. Try again in a moment.")
+      }
+      return await missionTeam.recover(missionID, recovery)
+    }
     let router = CLICommandRouter(
       resolveDispatchCaller: resolveAgentSignalCaller,
       missionGuard: missionGuard,
@@ -1608,7 +1618,7 @@ struct ProwlApp: App {
       inboxHandler: InboxCommandHandler(store: coordination, resolveCaller: resolveAgentSignalCaller),
       eventsHandler: eventsHandler,
       missionHandler: MissionCommandHandler(
-        store: coordination, isEnabled: FeatureFlags.liveValue.missions, team: missionTeam,
+        store: coordination, flags: FeatureFlags.liveValue, team: missionTeam,
         resolveCaller: resolveAgentSignalCaller, senderLabel: senderLabel),
       messageHandler: makeMessageHandler(
         senderLabel: senderLabel, terminalManager: terminalManager, resolveCaller: resolveAgentSignalCaller,

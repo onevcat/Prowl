@@ -70,6 +70,25 @@ struct NeedsYouFeatureTests {
       ])
   }
 
+  /// The lead came back and is gone again before the app got the answer about the first loss.
+  @Test func anAnswerAboutALossOfTheLeadDoesNotTouchTheNextLoss() async {
+    let (first, second) = (Self.item(.leadGone(event: 1, [.newSession])), Self.item(.leadGone(event: 2, [.newSession])))
+    let (store, answer) = makeSlowStore(first)
+    await store.send(.answerTapped(.recover(.newSession), version: first.version)) { $0.sending = [first.version] }
+    await store.send(.itemsChanged([second])) {
+      $0.items = [first, second]
+      $0.ended = [first.version]
+    }
+    answer.yield(nil)
+    await store.receive(.answerFinished(version: first.version, nil)) {
+      $0.items = [second]
+      $0.ended = []
+      $0.sending = []
+    }
+    // A click on the old button.
+    await store.send(.answerTapped(.recover(.newSession), version: first.version))
+  }
+
   @Test func aSecondTapWaitsForTheFirstAnswer() async {
     let sent = LockIsolated<[NeedsYouDecision]>([])
     let item = Self.item(.question(.approval))
@@ -110,6 +129,76 @@ struct NeedsYouFeatureTests {
       $0.items = []
       $0.ended = []
       $0.drafts = [:]
+    }
+  }
+
+  private static func attempt(_ number: Int) -> NeedsYouItem {
+    var item = item(.question(.returnLimit))
+    item.attempt = number
+    return item
+  }
+
+  /// The gate runs again while the person writes. Between the attempts the list has no such item.
+  @Test(arguments: [true, false])
+  func aNewAttemptTakesTheDraftOfTheOldOne(hasGap: Bool) async {
+    let sent = LockIsolated<[NeedsYouDecision]>([])
+    let (old, new) = (Self.attempt(1), Self.attempt(2))
+    let store = makeStore([old], sent: sent)
+    await store.send(.draftChanged(version: old.version, "Fix it")) { $0.drafts = [old.version: "Fix it"] }
+    await store.send(.answerTapped(.cancel, version: old.version)) { $0.confirming = [old.version] }
+    if hasGap {
+      await store.send(.itemsChanged([])) {
+        $0.ended = [old.version]
+        $0.confirming = []
+      }
+    }
+    await store.send(.itemsChanged([new])) {
+      $0.items = [new]
+      $0.ended = []
+      $0.confirming = []
+      $0.drafts = [new.version: "Fix it"]
+      $0.renewed = [new.version]
+    }
+    #expect(sent.value.isEmpty && new.renewal.contains("attempt 2"))
+    await store.send(.answerTapped(.return, version: old.version))
+    await store.send(.answerTapped(.return, version: new.version)) { $0.sending = [new.version] }
+    await store.receive(.answerFinished(version: new.version, nil)) {
+      $0.sending = []
+      $0.items = []
+      $0.drafts = [:]
+      $0.renewed = []
+    }
+    #expect(
+      sent.value == [
+        .task(
+          .return, .init(id: "q", assignment: 1, submission: 1), attempt: 2, .question("q"), reason: "Fix it")
+      ])
+  }
+
+  @Test func aNewVersionWithNoDraftIsOnlyANewItem() async {
+    let (old, new) = (Self.item(.result(.succeeded)), Self.item(.result(.succeeded), submission: 2))
+    let store = makeStore([old])
+    await store.send(.itemsChanged([new])) { $0.items = [new] }
+    #expect(new.renewal.contains("result 2"))
+  }
+
+  /// The answer about the old attempt is on its way when the new one comes. Two rows are only there until it ends.
+  @Test(arguments: [true, false])
+  func aNewAttemptWaitsForTheAnswerAboutTheOldOne(isRefused: Bool) async {
+    let (old, new) = (Self.attempt(1), Self.attempt(2))
+    let (store, answer) = makeSlowStore(old, draft: "Fix it")
+    await store.send(.answerTapped(.return, version: old.version)) { $0.sending = [old.version] }
+    await store.send(.itemsChanged([new])) {
+      $0.items = [old, new]
+      $0.ended = [old.version]
+    }
+    answer.yield(isRefused ? .changed : nil)
+    await store.receive(.answerFinished(version: old.version, isRefused ? .changed : nil)) {
+      $0.sending = []
+      $0.items = [new]
+      $0.ended = []
+      $0.drafts = isRefused ? [new.version: "Fix it"] : [:]
+      $0.renewed = isRefused ? [new.version] : []
     }
   }
 

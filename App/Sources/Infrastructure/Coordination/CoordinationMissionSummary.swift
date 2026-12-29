@@ -66,14 +66,7 @@ extension CoordinationStore {
         return .init(
           asker: try party(row[0]), receiver: try party(row[1]), returned: isReturnLimit ? try returned(row[3]) : nil)
       },
-      items: try needsYou.map { item in
-        switch item.kind {
-        case .question(.judgment): .question(item.id, from: try party(item.agentID))
-        case .question(.approval): .approval(item.id, from: try party(item.agentID))
-        case .question(.returnLimit): .returnLimit(try returned(item.task?.id ?? ""))
-        case .result: .result
-        }
-      },
+      items: try needsYou.compactMap { try fact(of: $0, party: party, returned: returned) },
       gateAttention: try gates.first { gate in
         guard let run = gate.run else { return false }
         return try workflowRun(id: run)?.state == "needs_attention"
@@ -85,6 +78,7 @@ extension CoordinationStore {
         .init(name: $0.name, startedBy: try party($0.startedBy))
       },
       wasLeadGone: try mission.state == .interrupted && wasGoneBeforeQuit(members.first(where: \.isLead)),
+      didLeadFail: try mission.state == .interrupted && didFailSinceQuit(members.first(where: \.isLead)),
       openWork: try openWork(of: mission.id))
   }
 
@@ -107,6 +101,16 @@ extension CoordinationStore {
     return reason != .restart
   }
 
+  private func didFailSinceQuit(_ member: MissionMember?) throws -> Bool {
+    guard let member else { return false }
+    return try !database.run(
+      """
+      SELECT 1 FROM events WHERE record_id = ?1 AND kind = 'member.start_failed' AND sequence >
+        (SELECT coalesce(max(sequence), 0) FROM events WHERE record_id = ?2 AND kind = 'mission.interrupted') LIMIT 1
+      """, [member.id, member.missionID]
+    ).isEmpty
+  }
+
   /// The last event that made the Mission `interrupted`.
   private func interruption(of missionID: String) throws -> MissionFacts.Interruption {
     let kind = try database.run(
@@ -120,6 +124,20 @@ extension CoordinationStore {
     case "mission.reopened": .reopen
     case "mission.resume_failed": .resume
     default: .quit
+    }
+  }
+
+  private func fact(
+    of item: NeedsYouItem, party: (String?) throws -> MissionSummary.Party,
+    returned: (String) throws -> MissionFacts.ReturnedTask
+  ) throws -> MissionFacts.Item? {
+    switch item.kind {
+    case .question(.judgment): .question(item.id, from: try party(item.agentID))
+    case .question(.approval): .approval(item.id, from: try party(item.agentID))
+    case .question(.returnLimit): .returnLimit(try returned(item.task?.id ?? ""))
+    case .result: .result
+    // The facts have the state of the lead, the gate and the pause.
+    case .leadGone, .gate, .paused: nil
     }
   }
 

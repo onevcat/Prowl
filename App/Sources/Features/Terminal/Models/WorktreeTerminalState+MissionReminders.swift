@@ -13,10 +13,15 @@ struct MissionPromptReminder {
   var ownNotice: Notice?
   /// The one reminder of the open prompt, from the agent, its workflow run, or the Mission.
   var sent: WorktreeTerminalNotification.ID?
+  /// The end of the last prompt that Prowl saw.
+  var endedAt: Date?
+
+  /// The first report of a prompt can come this long before Prowl sees it.
+  static let reportLead: TimeInterval = 5
 
   /// An agent can report its prompt itself, some time before or after Prowl sees the prompt.
   func recentNotice(at date: Date) -> Notice? {
-    ownNotice.flatMap { date.timeIntervalSince($0.date) < 5 ? $0 : nil }
+    ownNotice.flatMap { date.timeIntervalSince($0.date) < Self.reportLead ? $0 : nil }
   }
 }
 
@@ -88,17 +93,34 @@ extension WorktreeTerminalState {
   private func remindOfPrompt(
     title: String, body: String, surfaceID: UUID, at date: Date, workflowRunID: UUID? = nil
   ) {
+    let id = UUID()
+    guard takePromptReminder(id, surfaceID: surfaceID, at: date) else { return }
+    appendNotification(title: title, body: body, surfaceId: surfaceID, workflowRunID: workflowRunID, id: id)
+  }
+
+  /// Returns true for the first reminder of a prompt. The caller then tells the person.
+  func takePromptReminder(
+    _ id: WorktreeTerminalNotification.ID = UUID(), surfaceID: UUID, at date: Date = .now
+  ) -> Bool {
     let known = missionPrompts[surfaceID]
-    guard known?.sent == nil else { return }
+    guard known?.sent == nil else { return false }
     let own = known?.recentNotice(at: date)
-    let id = own?.id ?? UUID()
+    let id = own?.id ?? id
     // Known before the notification changes the number of the Dock. A run can report the prompt before Prowl sees it,
     // and then no end of the prompt is sure to come.
     missionPrompts[surfaceID] =
       surfaceAgentStates[surfaceID]?.state == .blocked
       ? .init(sent: id) : .init(ownNotice: .init(id: id, date: own?.date ?? date, isPrompt: true))
-    guard own == nil else { return }
-    appendNotification(title: title, body: body, surfaceId: surfaceID, workflowRunID: workflowRunID, id: id)
+    return own == nil
+  }
+
+  /// For a gate that stopped for a prompt. After a pause the prompt can have its answer while the gate still waits for
+  /// Retry. That reminder is not about a prompt, so it must not hold back the one of the next prompt.
+  func takeGateReminder(surfaceID: UUID, stoppedAt stop: Date, at date: Date = .now) -> Bool {
+    let isBlocked = surfaceAgentStates[surfaceID]?.state == .blocked
+    let isAnswered = missionPrompts[surfaceID]?.endedAt.map { $0 > stop } ?? false
+    if !isBlocked, isAnswered || date.timeIntervalSince(stop) >= MissionPromptReminder.reportLead { return true }
+    return takePromptReminder(surfaceID: surfaceID, at: date)
   }
 
   /// Presses a key for an answer from a phone. The end of the prompt reads its reminder, and a move of the selection
@@ -118,7 +140,7 @@ extension WorktreeTerminalState {
 
   /// The prompt has its answer, for example from a phone. Then its reminder is old.
   func endMissionPrompt(surfaceID: UUID) {
-    guard let id = missionPrompts.removeValue(forKey: surfaceID)?.sent else { return }
+    guard let id = missionPrompts.updateValue(.init(endedAt: .now), forKey: surfaceID)?.sent else { return }
     markNotificationRead(id: id)
   }
 }
