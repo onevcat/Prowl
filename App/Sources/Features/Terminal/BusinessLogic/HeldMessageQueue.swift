@@ -256,8 +256,9 @@ final class HeldMessageQueue {
     return held ? reason : nil
   }
 
-  func holds(target: String) -> Bool {
-    !messages(for: target).isEmpty || paused(target)
+  func holds(target: String, task: AgentDispatchBinding.Assignment? = nil) -> Bool {
+    if let task, store?.pauses.holds(task) == true { return true }
+    return !messages(for: target).isEmpty || paused(target)
   }
 
   /// This is a hold, not a stale pointer. `isCurrent` returning false would discard the line.

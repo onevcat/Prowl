@@ -124,9 +124,9 @@ final class MissionTeamCommands {
     let mission = reservation.mission
     var request = MissionLauncher.Request(
       place: place, mission: mission, member: .init(name: MissionSeat.lead, seat: MissionSeat.lead), profile: profile,
-      worktree: target)
+      worktree: target, sourceMissionID: mission.parentMissionID)
     if let brief = input.brief {
-      request.task = { [unowned self] in (try self.brief(of: mission), body: brief) }
+      request.task = { [unowned self] in (try self.brief(of: mission, source: mission.parentMissionID), body: brief) }
     }
     // Before the launch, because the runtime can write its settings when it starts.
     var warnings = trustWarnings(seats, in: mission.worktree)
@@ -221,12 +221,12 @@ final class MissionTeamCommands {
     guard let lead = try store.missionMembers(of: mission.id).first(where: \.isLead) else {
       throw MissionRefusal.notFound
     }
-    let brief = { [unowned self] in try self.brief(of: mission) }
+    let brief = { [unowned self] in try self.brief(of: mission, source: isPerson ? nil : mission.parentMissionID) }
     if let session = input.session {
       // The answer must come before a pane closes or opens.
       if input.prompt != nil { _ = try brief() }
       return try await reopen(
-        lead, session, of: mission, task: input.prompt.map { .init(prompt: $0, make: brief) }, canWait: isPerson,
+        lead, session, of: mission, task: input.prompt.map { .init(prompt: $0, make: brief) }, isPerson: isPerson,
         context: context)
     }
     guard let target = livePane(of: lead) else { throw unavailable(lead) }
@@ -319,7 +319,7 @@ final class MissionTeamCommands {
   // MARK: - Briefs
 
   /// A brief from the parent. One brief is open at a time.
-  private func brief(of mission: MissionRecord) throws -> MissionTask {
+  private func brief(of mission: MissionRecord, source: String? = nil) throws -> MissionTask {
     if let open = try store.currentBrief(of: mission.id) {
       let lead = try store.missionMembers(of: mission.id).first(where: \.isLead)
       let change =
@@ -345,7 +345,8 @@ final class MissionTeamCommands {
       (giver, giverID) = (.pane(last), id)
     }
     return MissionTask(
-      missionID: mission.id, isBrief: true, giver: giver, giverAgentID: giverID, serves: try servedTask(by: giver))
+      missionID: mission.id, isBrief: true, giver: giver, giverAgentID: giverID, serves: try servedTask(by: giver),
+      sourceMissionID: source)
   }
 
   /// The task that the parent agent does with this Mission, when only one is possible.

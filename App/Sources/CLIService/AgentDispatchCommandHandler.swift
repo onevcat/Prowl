@@ -241,7 +241,8 @@ final class AgentDispatchCommandHandler: CommandHandler {
     var replaced: AgentReplacedDraftPayload?
     var status = MessageDeliveryStatus.queued
     let destination = TabTarget(from: target)
-    if readiness == .ready, !queue.holds(target: target.paneID), queue.reason(for: destination) == nil,
+    if readiness == .ready, !queue.holds(target: target.paneID, task: issued.binding?.task),
+      queue.reason(for: destination) == nil,
       inputProtection(target, line, policy) == nil
     {
       switch await deliverPrompt(target, line, policy, .automated) {

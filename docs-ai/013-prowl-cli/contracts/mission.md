@@ -115,6 +115,9 @@ in this worktree, with its seats. The team starts, and the person answers in the
 - During a pause, a task for a live member stays queued. Do not send it again. A new member or `--new`
   requires the person to end the pause first. `--resume` can restore a session but does not end a pause or
   deliver the digest. A turn already in progress can finish.
+- If the parent Mission is paused, a brief that its agent gives or returns to a child waits in the queue.
+  The agent cannot replace the lead with `--new`. The person can still give the child a brief directly.
+  A pause on the child still applies. The parent receives the result in either case.
 - `--resume` continues the native session of a member that is gone. `--new` gives a member a new session, and
   closes the pane of a live one first; it is refused while the member works. In both cases the member keeps its
   agent ID, so its open tasks, its questions and its inbox stay. Each open task has the next assignment number.

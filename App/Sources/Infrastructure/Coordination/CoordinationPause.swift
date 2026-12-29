@@ -22,6 +22,10 @@ nonisolated struct MissionPauses: Equatable {
     all || individual.contains(id)
   }
 
+  func holds(_ task: AgentDispatchBinding.Assignment) -> Bool {
+    task.mission.map(holds) == true || task.sourceMissionID.map(holds) == true
+  }
+
   func checkLaunch(in id: String? = nil) throws {
     if all { throw MissionRefusal.allPaused }
     if let id, individual.contains(id) { throw MissionRefusal.paused(id) }
@@ -80,8 +84,8 @@ extension CoordinationStore {
   }
 
   func holdsTask(_ id: String) throws -> Bool {
-    guard !pauses.isEmpty, let mission = try dispatch(id: id)?.binding?.task?.mission else { return false }
-    return pauses.holds(mission)
+    guard !pauses.isEmpty, let task = try dispatch(id: id)?.binding?.task else { return false }
+    return pauses.holds(task)
   }
 
   func holdsObligation(_ item: Obligation, for agent: String) throws -> Bool {

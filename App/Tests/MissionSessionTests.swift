@@ -31,6 +31,36 @@ struct MissionSessionTests {
 
   // MARK: - Members
 
+  @Test(arguments: [false, true])
+  func aRecoveredBriefRemembersWhoGaveTheAssignment(person: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let parent = try await team.start(from: team.person).mission.id
+    let giver = try team.pane(of: "lead", in: parent)
+    let child = try await team.start(from: giver, place: .new(.init(repository: "repo")))
+    let lead = try team.pane(of: "lead", in: child.mission.id)
+    let first = try await team.report("Ready", from: lead)
+    try await team.decide(.accept, first.task, assignment: 1, submission: 1, from: giver)
+    try team.store.setPaused(true, missionID: child.mission.id)
+    let input = MissionAssignInput(target: "lead", mission: child.mission.id, prompt: "Next")
+    let next = try await team.run(.assign(input), from: person ? team.person : giver).get(MissionAssignPayload.self)
+    let task = try #require(next.task)
+    #expect(next.status == .queued)
+    team.close(lead)
+    try team.store.setPaused(true, missionID: parent)
+    let resumed = try await team.reopen("lead", .resume, mission: child.mission.id, from: giver)
+    #expect(resumed.continued == [task])
+    let pane = try team.pane(of: "lead", in: child.mission.id)
+    func lines() -> Int { team.typed.count { $0.pane == pane && $0.line.contains(task) } }
+    #expect(lines() == 0)
+    try team.store.setPaused(false, missionID: child.mission.id)
+    await team.queue.flushAll()
+    #expect(lines() == (person ? 1 : 0))
+    try team.store.setPaused(false, missionID: parent)
+    await team.queue.flushAll()
+    await team.queue.flushAll()
+    #expect(lines() == 1)
+  }
+
   @Test func anAssignmentWaitsForBothPausesAndGoesOutOnlyOnce() async throws {
     let setup = try await makeTeam()
     let (team, lead) = (setup.team, setup.lead)

@@ -607,6 +607,110 @@ struct MissionTeamTests {
     #expect(try team.tasks(mission.id) == before && team.launches.count == 1)
   }
 
+  @Test(arguments: [false, true], [false, true])
+  func aGoneLeadDoesNotWakeTheParentDuringAPause(global: Bool, recover: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let root = try team.openAgent("root")
+    let mission = try await team.start(from: root).mission
+    let lead = try team.pane(of: "lead", in: mission.id)
+    try team.store.setPaused(true, missionID: global ? nil : mission.id)
+    if recover { team.queue.delivering.insert(root.uuidString) }
+    team.close(lead)
+    let notice = try #require(try team.store.unreadInbox(for: "root").first { $0.kind == .memberGone })
+    #expect(notice.missionID == mission.id)
+    if recover {
+      try team.queue.restoreInbox("root", at: root, moved: [])
+      team.queue.delivering.remove(root.uuidString)
+    }
+    func lines() -> [String] { team.typed.filter { $0.pane == root }.map(\.line) }
+    await team.queue.flushAll()
+    #expect(lines().isEmpty)
+    #expect(try team.store.inboxEntry(id: notice.id, for: "root")?.0.state == .queued)
+    try team.store.setPaused(false, missionID: global ? nil : mission.id)
+    await team.queue.flushAll()
+    await team.queue.flushAll()
+    #expect(lines().count == 1 && lines().first?.contains(notice.id) == true)
+    #expect(try team.store.inboxEntry(id: notice.id, for: "root")?.0.state == .delivered)
+  }
+
+  @Test(arguments: [false, true], [false, true])
+  func aBriefUsesTheCallerForDeliveryButKeepsItsParent(person: Bool, returned: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let parent = try await team.start(from: team.person).mission.id
+    let giver = try team.pane(of: "lead", in: parent)
+    let child = try await team.start(from: giver, place: .new(.init(repository: "repo")))
+    let lead = try team.pane(of: "lead", in: child.mission.id)
+    let first = try await team.report("Ready", from: lead)
+    try team.store.setPaused(true, missionID: parent)
+    let caller = person ? team.person : giver
+    let task: String
+    if returned {
+      try await team.decide(.return, first.task, assignment: 1, submission: 1, from: caller)
+      task = first.task
+    } else {
+      try await team.decide(.accept, first.task, assignment: 1, submission: 1, from: giver)
+      let input = MissionAssignInput(target: "lead", mission: child.mission.id, prompt: "More")
+      let next = try await team.run(.assign(input), from: caller).get(MissionAssignPayload.self)
+      #expect(next.status == (person ? .delivered : .queued))
+      task = try #require(next.task)
+    }
+    func lines() -> Int { team.typed.count { $0.pane == lead && $0.line.contains(task) } }
+    await team.queue.flushAll()
+    #expect(lines() == (person ? 1 : 0))
+    #expect(try team.store.dispatch(id: task)?.binding?.task?.giverAgentID == child.mission.parent.agentID)
+    _ = try await team.assign("dev", "Local", from: lead)
+    let more = try await team.assign("dev-1", "Still local", from: lead)
+    #expect(more.status == .delivered)
+    try team.store.setPaused(false, missionID: parent)
+    await team.queue.flushAll()
+    await team.queue.flushAll()
+    #expect(lines() == 1)
+  }
+
+  @Test(arguments: [false, true])
+  func aPausedParentCannotReplaceTheChildLead(duringPreparation: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let parent = try await team.start(from: team.person).mission.id
+    let giver = try team.pane(of: "lead", in: parent)
+    let child = try await team.start(from: giver, place: .new(.init(repository: "repo")))
+    let lead = try team.pane(of: "lead", in: child.mission.id)
+    let first = try await team.report("Ready", from: lead)
+    try await team.decide(.accept, first.task, assignment: 1, submission: 1, from: giver)
+    let input = MissionAssignInput(target: "lead", mission: child.mission.id, prompt: "Next", session: .new)
+    let count = team.launches.count
+    let reply: CommandResponse
+    if duringPreparation {
+      team.holdsPreparations = true
+      let work = await team.runToPreparation(.assign(input), from: giver)
+      try team.store.setPaused(true, missionID: parent)
+      team.finishPreparation(succeeds: true)
+      reply = await work.value
+    } else {
+      try team.store.setPaused(true, missionID: parent)
+      reply = await team.run(.assign(input), from: giver)
+      #expect(team.openPanes.contains(lead))
+    }
+    #expect(reply.error?.code == CLIErrorCode.missionStateConflict)
+    #expect(team.launches.count == count)
+    #expect(try team.tasks(child.mission.id).count == 1)
+
+    // Only the child's own pause stops the person. A later return comes from its actual caller.
+    team.holdsPreparations = false
+    try team.store.setPaused(true, missionID: child.mission.id)
+    #expect(await team.run(.assign(input), from: team.person).error?.code == CLIErrorCode.missionStateConflict)
+    try team.store.setPaused(false, missionID: child.mission.id)
+    let next = try await team.run(.assign(input), from: team.person).get(MissionAssignPayload.self)
+    #expect(next.session == .new && next.status == .delivered)
+    let replacement = try team.pane(of: "lead", in: child.mission.id)
+    let result = try await team.report("Next result", from: replacement)
+    try await team.decide(.return, result.task, assignment: 1, submission: 1, from: giver)
+    func returns() -> Int { team.typed.count { $0.pane == replacement && $0.line.contains(result.task) } }
+    #expect(returns() == 0)
+    try team.store.setPaused(false, missionID: parent)
+    await team.queue.flushAll()
+    #expect(returns() == 1)
+  }
+
   @Test(arguments: [true, false])
   func theGiverGetsOneNoticeForAGoneMember(closes: Bool) async throws {
     let team = try MissionTeamFixture()

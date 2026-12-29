@@ -52,6 +52,7 @@ final class MissionLauncher {
     let profile: AgentProfile
     let worktree: TabResolvedTarget
     var session = Session.first
+    var sourceMissionID: String?
     /// Evaluated after the preparation, because the open brief can change meanwhile.
     var task: (() throws -> (AgentDispatchStore.MissionTask, body: String))?
   }
@@ -127,9 +128,7 @@ final class MissionLauncher {
     switch request.session {
     case .first, .new:
       try store.pauses.checkLaunch(in: request.mission.id)
-      if request.mission.state == .starting {
-        try store.pauses.checkLaunch(in: request.mission.parentMissionID)
-      }
+      if let source = request.sourceMissionID { try store.pauses.checkLaunch(in: source) }
     case .resume: break
     }
   }

@@ -68,13 +68,13 @@ extension MissionTeamCommands {
     return .member(matches[0])
   }
 
-  /// Starts a session of a member that exists. `canWait` is true when the person can type its work.
+  /// Starts a session of a member that exists. The person can type its work later.
   func reopen(
     _ member: MissionMember, _ session: MissionAssignInput.Session, of mission: MissionRecord, task: NewTask?,
-    canWait: Bool = false, context: CLICommandContext
+    isPerson: Bool = false, context: CLICommandContext
   ) async throws -> MissionAssignPayload {
     guard let agentID = member.agentID, member.state != .starting else { throw unavailable(member) }
-    guard try canWait || task != nil || store.hasOpenWork(agentID: agentID) || awaitsDecision(member) else {
+    guard try isPerson || task != nil || store.hasOpenWork(agentID: agentID) || awaitsDecision(member) else {
       throw CommandFailure(
         CLIErrorCode.missionStateConflict, "The member \(member.name) has no open task. Give it one with --prompt.")
     }
@@ -86,8 +86,11 @@ extension MissionTeamCommands {
       }
       return try await resume(member, of: mission, launch: launch, task: task, context: context)
     case .new:
+      let source = member.isLead && !isPerson ? mission.parentMissionID : nil
       try store.pauses.checkLaunch(in: mission.id)
+      if let source { try store.pauses.checkLaunch(in: source) }
       var next = request(try await free(member, agentID: agentID), .new(agentID: agentID))
+      next.sourceMissionID = source
       if let task { next.task = { (try task.make(), body: task.prompt) } }
       let launched = try await launcher.launch(next)
       return MissionAssignPayload(

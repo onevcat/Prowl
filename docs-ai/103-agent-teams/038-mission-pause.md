@@ -31,12 +31,25 @@ number of reports on hold. The parent summary identifies a paused child it is wa
 idle member that failed to submit. A person can still read and decide results and questions in
 Needs You. Do not send a system notification for these items during the pause.
 
+When a paused parent assigns or returns a brief, queue it for the child. A person who gives the
+child a brief does not act as the parent for delivery. Only a pause on the child can hold that
+brief. Neither rule changes who gets the result or stops unrelated work inside the child. Keep the
+source of this assignment in the optional `sourceMissionID` of the existing task binding. A return
+uses the caller of the return, not the caller who gave the first brief. Session recovery keeps this
+source. The result still goes to the original giver.
+
+Check both Missions before `--new` closes a live pane and again before starting the replacement.
+For workflow roles, check after preparation as well as at reservation. If a pause now applies,
+discard the prepared launch and release the place without opening a pane.
+
 A turn of the parent counts only for work it can act on. Do not nudge the parent for a paused
 child's report, even if the pause started after delivery. Check again if the write had to wait for
 the store. Conversely, a line on hold for one child does not stop the parent from getting a nudge
 for another child. This also applies when one recovery digest contains work from both children.
 
-`mission_closed` comes from Prowl, not from the child. Only a hold on the recipient can delay it.
+A `member_gone` notice asks the recipient to recover a member. It carries the Mission of the
+missing member and waits until neither the source nor the recipient is paused. In contrast,
+`mission_closed` reports a decision that already took effect. Only a hold on the recipient can delay it.
 Closing a Mission does not end its pause. A closed Mission has no active reminder. If reopened, it
 keeps its own pause and obeys the current global switch. Reopening can restore members but cannot
 make them start work. Only the person can release the hold.

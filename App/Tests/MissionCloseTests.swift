@@ -297,6 +297,22 @@ struct MissionCloseTests {
     #expect(team.openPanes.isEmpty && team.launches.isEmpty)
   }
 
+  @Test(arguments: [false, true])
+  func aWorkflowRoleRechecksThePauseAfterPreparation(global: Bool) async throws {
+    let team = try await Team()
+    let store = team.fixture.store
+    let role = MissionWorkflowPane(runID: UUID(), role: "reviewer")
+    let maker = PaneMaker(surfaceID: team.dev, agentID: "dev")
+    let launch = try #require(try store.reserve(role, startedBy: maker))
+    let place = MissionWorkflowPlace(store: store, launch: launch)
+    #expect(place.launchFailure() == nil)
+    try store.setPaused(true, missionID: global ? nil : team.mission)
+    #expect(place.launchFailure() != nil)
+    place.release(pendingWrites: team.fixture.dispatches.pendingWrites)
+    try store.setPaused(false, missionID: global ? nil : team.mission)
+    #expect(place.launchFailure() != nil)
+  }
+
   @Test func aWorkflowRoleDoesNotStartAfterAForcedClose() async throws {
     let team = try await Team()
     let role = MissionWorkflowPane(runID: UUID(), role: "reviewer")
