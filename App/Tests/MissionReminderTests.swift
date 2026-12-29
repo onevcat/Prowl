@@ -430,19 +430,20 @@ struct MissionReminderTests {
   }
 
   /// The person answered the prompt in a pause, and the gate still waits for Retry. The next prompt is a new reminder.
-  @Test(arguments: [true, false])
-  func theReminderAboutRetryDoesNotHideTheNextPrompt(hasReminder: Bool) throws {
+  @Test(arguments: [true, false], [1.0, 60])
+  func theReminderAboutRetryDoesNotHideTheNextPrompt(hasReminder: Bool, seconds: Double) throws {
     let pane = Pane()
     let now = Date.now
+    let stop = now - seconds
     try pane.show(.blocked)
-    if hasReminder { pane.report(.mission, at: now - 60) }
+    if hasReminder { pane.report(.mission, at: stop) }
     try pane.show(.working)
-    #expect(pane.state.takeGateReminder(surfaceID: pane.view.id, stoppedAt: now - 60, at: now))
+    #expect(pane.state.takeGateReminder(surfaceID: pane.view.id, stoppedAt: stop, at: now))
     try pane.show(.blocked)
     pane.report(.mission, at: now + 1)
     #expect(pane.received.count == (hasReminder ? 2 : 1))
     // While the prompt is there, an old stop is about the same prompt.
-    #expect(!pane.state.takeGateReminder(surfaceID: pane.view.id, stoppedAt: now - 60, at: now + 2))
+    #expect(!pane.state.takeGateReminder(surfaceID: pane.view.id, stoppedAt: stop, at: now + 2))
   }
 
   /// The item stays in the list, but only the first of two reminders reaches the person.

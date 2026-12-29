@@ -553,7 +553,8 @@ extension GateAttemptTests {
   }
 
   /// The person answered the prompt during the pause, but the gate still waits for Retry and gave no reminder yet.
-  @Test func aGateThatStillNeedsRetryHasItsReminderAfterThePause() async throws {
+  @Test(arguments: [true, false])
+  func onlyAGateThatStillWaitsHasItsReminderAfterThePause(isRetried: Bool) async throws {
     let store = team.store
     #expect(await answer(first) == nil)
     let id = UUID()
@@ -567,9 +568,10 @@ extension GateAttemptTests {
     try store.saveWorkflowRun(run(id, stop: "injection_failed:role_blocked"))
     needsYou.refresh()
     #expect(reminders.isEmpty && needsYou.items.count == 1)
+    if isRetried { try store.saveWorkflowRun(run(id, stop: nil)) }
     try store.setPaused(false)
     for _ in 1...2 { needsYou.refresh() }
-    #expect(reminders == [reviewer])
+    #expect(reminders == (isRetried ? [] : [reviewer]))
   }
 
   @Test func refusalIncludesTheReasonAndRequiresAnExplanationToAccept() async throws {
