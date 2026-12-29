@@ -235,17 +235,25 @@ class TestInstance(unittest.TestCase):
         with patch.object(run.subprocess, "run", return_value=answer) as cli:
             self.app.run("list")
             with (self.app.logs / "app.log").open("a") as log:
-                log.write("applicationDidBecomeActive hasVisibleMainWindow=true\n")
+                log.write(run.ACTIVATION + "true\n")
             with self.assertRaisesRegex(AssertionError, "came to the front"):
                 self.app.run("send", text="next line")
             self.assertEqual(cli.call_count, 1)
-            self.app.background = False
-            self.app.run("list")
+
+    def test_a_copy_that_may_come_to_the_front_keeps_running(self):
+        (self.app.logs / "app.log").write_text(run.ACTIVATION + "true\n")
+        (self.app.logs / "foreground").touch()
+        self.app.require_background()
+
+    def test_the_app_still_writes_the_line_that_shows_an_activation(self):
+        source = (Path(__file__).parents[1] / "App/Sources/App/ProwlApp.swift").read_text()
+        body = source.split("func applicationDidBecomeActive(", 1)[1].split("\n  }\n", 1)[0]
+        self.assertIn(f'"{run.ACTIVATION}', body)
 
     def test_an_activation_is_visible_while_the_app_runs(self):
         # The app logs with `print`, which keeps the lines in a buffer when stdout is a file.
         source = self.app.root / "child.swift"
-        source.write_text('import Foundation\nprint("applicationDidBecomeActive")\n'
+        source.write_text('import Foundation\nprint("' + run.ACTIVATION + '")\n'
                           'FileHandle.standardError.write(Data([10]))\n_ = readLine()\n')
         child = self.app.root / "child"
         subprocess.run(["xcrun", "swiftc", source, "-o", child], check=True)
@@ -263,7 +271,8 @@ class TestInstance(unittest.TestCase):
         self.app.inline_panes.add("pane")
         for background, status, valid in ((True, "done", True), (True, "idle", True),
                                           (False, "idle", True), (False, "done", False)):
-            self.app.background = background
+            if not background:
+                (self.app.logs / "foreground").touch()
             with self.subTest(background=background, status=status), patch.object(run, "wait_for", observe_twice), \
                  patch.object(self.app, "run", return_value=roster(status)), \
                  nullcontext() if valid else self.assertRaises(TimeoutError):
@@ -274,11 +283,12 @@ class TestInstance(unittest.TestCase):
         process.poll.side_effect = [None, 0]
         process.wait.return_value = 0
         self.app.process = process
-        (self.app.logs / "app.log").write_text("applicationDidBecomeActive hasVisibleMainWindow=true\n")
+        (self.app.logs / "app.log").write_text(run.ACTIVATION + "true\n")
         with patch.object(run, "descendants", return_value=set()), patch.object(run.subprocess, "run"), \
              self.assertRaisesRegex(AssertionError, "came to the front"):
             self.app.stop()
         self.assertIsNone(self.app.process)
+        self.app.require_background()  # One report is sufficient.
 
     def test_command_results_skip_other_output(self):
         log = self.app.root / "commands.jsonl"
@@ -357,6 +367,7 @@ class TestPrivateBundle(unittest.TestCase):
                 commands = self.run_bundle(Path(tmp), Path.mkdir, **options)
                 edits = [c.args[0] for c in commands.call_args_list if "LSBackgroundOnly" in c.args[0]]
                 self.assertEqual(bool(edits), background)
+                self.assertEqual((Path(tmp) / "logs/foreground").exists(), not background)
 
     def bundle_paths(self, root):
         cache = root / "cache"

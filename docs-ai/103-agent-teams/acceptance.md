@@ -4,14 +4,18 @@ Run `make acceptance` in a macOS window session. The target builds Prowl Debug a
 the full trace of each scenario, and the restarts that the scenario files list.
 Add `ACCEPTANCE_ARGS=--all` to quit at every distinct recovery point. Do this when you change what the app does at a quit or at a restart.
 It needs no model, account, Accessibility permission or installed CLI.
-The app copy opens a window, but it stays in the background: macOS never gives it the focus, so you can
-use the Mac during a run. If the copy comes to the front anyway, the run ends with a failure, because
+The app copy stays in the background: macOS never gives it the focus, so you can use the Mac during a run.
+Its window is visible on the current desktop, directly behind the window in front. Copies that run at the
+same time use the same position. If a copy comes to the front anyway, the run ends with a failure, because
 your typing can be in one of its panes. `make acceptance-live` obeys the same rule.
 
-Some product states depend on the focus. For example, a result in the selected pane counts as seen, and
-its agent goes from **Done** to **Idle**, only while Prowl is in front. CI therefore runs the pack with
+The window of a background copy is never the key window, so a run in the background cannot test what Prowl
+does while a person looks at a pane. For example, a result in the selected pane counts as seen, its agent
+goes from **Done** to **Idle**, and its notification is muted, only while Prowl is in front. CI therefore runs the pack with
 `--foreground`, the way a person uses Prowl, and accepts only **Idle** there. A run in the background accepts
-both states. For a local run in front, use `ACCEPTANCE_ARGS=--foreground` on a Mac that nobody uses.
+both states, because a short turn can keep the seen state that it had before. Thus a pass in the background
+does not prove these paths: the result of CI does. For a local run in front, use `ACCEPTANCE_ARGS=--foreground` on a Mac that nobody uses. A script
+that clicks in the app uses `private_bundle(..., background=False)`; `Instance` then permits the activation.
 
 In CI, `scripts/ci_test_scope.py` selects changes that need acceptance. The pack includes each
 full trace and its listed restarts. The job **build (0)** packs the Debug app that it tested. When both

@@ -30,6 +30,10 @@ FIXTURES = HERE.parents[1] / "App/Tests/Fixtures/Coordination"
 # A focused pane acknowledges its result at once, but only while the app is in front. There, `Instance.state`
 # accepts only "idle". In the background, "done" also needs a turn that Prowl saw working, so both can be right.
 FOCUSED_REST = ("idle", "done")
+# The app writes this line to its log each time it comes to the front.
+ACTIVATION = "applicationDidBecomeActive hasVisibleMainWindow="
+FOREGROUND_HELP = ("Let the app take the focus, as it does for a person. CI uses this. Do not use it on a Mac that a "
+                   "person uses: it interrupts them, and their input can go into a pane")
 
 
 def require(condition, detail):
@@ -132,6 +136,8 @@ def private_bundle(source, root, background=True):
             # and not when Prowl activates itself, as `prowl open` does.
             subprocess.run(["plutil", "-replace", "LSBackgroundOnly", "-bool", "YES", app / "Contents/Info.plist"],
                            check=True)
+        else:
+            (root / "logs/foreground").touch()  # `Instance` then expects the app in front.
         # A plain ad hoc signature drops the entitlements and the flags of the Debug build.
         subprocess.run(["codesign", "--force", "--sign", "-", "--preserve-metadata=entitlements,flags", app],
                        check=True)
@@ -146,10 +152,10 @@ def compile_stub(path):
 
 
 class Instance(ProwlInstance):
-    def __init__(self, app: Path, root: Path, stub=None, label="scenario", background=True):
+    def __init__(self, app: Path, root: Path, stub=None, label="scenario"):
         self.root = root
         self.label = label
-        self.background = background
+        self.reported_front = False
         self.logs = root / "logs"
         home = root / "home"
         self.stub = root / "prowl-stub"
@@ -202,12 +208,21 @@ class Instance(ProwlInstance):
             require(image.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"), image)
         return listing["items"]
 
+    @property
+    def background(self):
+        return not (self.logs / "foreground").exists()
+
+    def came_to_front(self):
+        log = self.logs / "app.log"
+        return log.exists() and ACTIVATION.encode() in log.read_bytes()
+
     def require_background(self):
         """Input that a person types elsewhere goes into a pane when the app comes to the front. The result is then
         about that input and not about Prowl, so end the run. Do not clear or send anything again."""
-        log = self.logs / "app.log"
-        require(not self.background or not log.exists() or b"applicationDidBecomeActive" not in log.read_bytes(),
-                f"The app came to the front, so input of a person can be in a pane. This run is not valid: {log}")
+        if self.background and not self.reported_front and self.came_to_front():
+            self.reported_front = True  # The quit after this failure must not report it again.
+            raise AssertionError("The app came to the front, so input of a person can be in a pane. "
+                                 f"This run is not valid: {self.logs / 'app.log'}")
 
     def log_name(self, *parts):
         return re.sub(r"[^A-Za-z0-9.-]+", "-", "-".join(map(str, parts)) + ".txt")
@@ -3297,7 +3312,7 @@ def run_scenario(bundle, output, stub, case, label, prefix, export, tag="", back
     (root / "logs").mkdir()
     (root / "logs/scenario").write_text(label)
     with private_bundle(bundle, root, background) as copy:
-        instance = Instance(copy, root, stub, label, background)
+        instance = Instance(copy, root, stub, label)
         if export:
             (root / "windows").mkdir(mode=0o700)
             instance.env["PROWL_ACCEPTANCE_WINDOW"] = "1"
@@ -3310,6 +3325,7 @@ def run_scenario(bundle, output, stub, case, label, prefix, export, tag="", back
                 runner = RecoveryReplay
             replay = runner(instance, case)
             replay.play(prefix)
+            require(background or instance.came_to_front(), "The app log shows no activation of the app in front")
         finally:
             instance.stop()
     print(f"{tag}PASS {label} ({time.monotonic() - started:.1f}s)", flush=True)
@@ -3345,9 +3361,7 @@ if __name__ == "__main__":
     parser.add_argument("--all", action="store_true",
                         help="Run all distinct restart points and continue after a failed run")
     parser.add_argument("--export-window", choices=names, help="Local main-window evidence for a full scenario")
-    parser.add_argument("--foreground", action="store_true",
-                        help="Let the app take the focus, as it does for a person. CI uses this. Do not use it on a Mac "
-                             "that a person uses: it interrupts them, and their input can go into a pane")
+    parser.add_argument("--foreground", action="store_true", help=FOREGROUND_HELP)
     args = parser.parse_args()
     if args.scenario and args.export_window and args.scenario != args.export_window:
         parser.error("The export must name a selected scenario")

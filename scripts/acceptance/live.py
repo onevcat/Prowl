@@ -2,7 +2,7 @@
 """Run two-workers one time with real agents on their cheapest models, and record the run.
 
 Start it by hand. It uses the sign-in of the person and costs model use. The app copy, its data, socket and
-preferences are private, and it stays in the background. See docs-ai/103-agent-teams/018-t3-recorder.md.
+preferences are private, and it stays in the background without `--foreground`. See docs-ai/103-agent-teams/018-t3-recorder.md.
 """
 
 from __future__ import annotations
@@ -296,7 +296,7 @@ def play(app, repo, deadline):
     return panes
 
 
-def main(bundle, output):
+def main(bundle, output, background=True):
     refuse_ci(os.environ)
     refuse_other_skills(Path.home())
     output.mkdir(parents=True, exist_ok=True)
@@ -311,7 +311,7 @@ def main(bundle, output):
     print(f"Live run: {root}", flush=True)
     app = None
     try:
-        with run.private_bundle(bundle, root) as copy, workspace(copy) as repo:
+        with run.private_bundle(bundle, root, background) as copy, workspace(copy) as repo:
             app = LiveInstance(copy, root)
             panes = {}
             try:
@@ -350,7 +350,8 @@ if __name__ == "__main__":
     parser.add_argument("app", type=Path)
     parser.add_argument("--output", type=Path, default=Path("build/acceptance-live") / time.strftime("%Y%m%d-%H%M%S"),
                         help="Raw data with prompts and paths. Do not commit it.")
+    parser.add_argument("--foreground", action="store_true", help=run.FOREGROUND_HELP)
     args = parser.parse_args()
     bundle = args.app.resolve()
     require(bundle.name == "Prowl Debug.app" and bundle.parent.name == "Debug", "Expected a Debug product")
-    main(bundle, args.output.resolve())
+    main(bundle, args.output.resolve(), background=not args.foreground)
