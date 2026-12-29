@@ -152,6 +152,8 @@ in this worktree, with its seats. The team starts, and the person answers in the
   start the lead with nothing to do.
 - The parent and the person use the same options for `lead`. An `interrupted` Mission is `running` again when its
   lead has a pane.
+- When the person gives the Mission to a new parent while the lead starts, a brief is refused with
+  `MISSION_STATE_CONFLICT`. With `--new` the lead does not start. With `--resume` it can run already, without the brief.
 - `--resume` fails with the codes of [`agents resume`](agents.md) and waits for 30 seconds. The pane can wait at a
   prompt after that: the same command waits again, and `--new` replaces the pane. No new task is given then.
 
@@ -303,8 +305,8 @@ The Mission is `running` with no open task: the parent gives a new brief with `p
 Missions stay closed.
 
 The rules are those of a start. The worktree must exist, must be the same one, and no other Mission can use it. All
-members that start need a free place, or none starts. When the parent is in a Mission, that Mission must be open. An
-agent of a member that runs or resumes outside of the Mission since the close must end first. A Mission whose lead never
+members that start need a free place, or none starts. When the parent is in a Mission, that Mission must be open, and
+the tree must stay inside the depth limit: that Mission can have a new parent since the close. An agent of a member that runs or resumes outside of the Mission since the close must end first. A Mission whose lead never
 started cannot open again. Each of these refusals leaves the Mission closed. When the person closes the Mission while
 its members start, the command fails with `MISSION_STATE_CONFLICT`, and the Mission is closed.
 

@@ -130,7 +130,11 @@ command, because an agent must not take a Mission.
 - **One transaction moves all that waits for the parent**: the brief with its undecided result, the open questions, and
   the unread items about the Mission. When one write fails, nothing changes. The log and the old answers stay.
 - **The new parent is live, has a session, and is not in the tree of the Mission.** The whole tree stays inside the
-  depth limit. A coordinator is a level too.
+  depth limit. A coordinator is a level too. A closed Mission does not count here: its reopen checks the depth
+  ([035](035-close-and-reopen.md)).
+- **A brief that waits for the start of the lead is for the parent at that time.** When the Mission gets a new parent
+  before Prowl gives the brief, the command fails, also for the person, and no task has the former parent as its giver.
+  With `--new` the lead does not start. With `--resume` it runs, without the brief.
 - **A parent that is back keeps its Mission.** Prowl checks this again at the write, and refuses while a resume of the
   Mission runs. The list that the person looked at can be old.
 - **The new parent gets one item, `mission_adopted`.** It names the brief, the result and the questions. The items that

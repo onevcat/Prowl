@@ -264,6 +264,65 @@ struct MissionAdoptTests {
     try await expectRefusal(.wrongState(.closed), by: "next")
   }
 
+  @Test func aClosedMissionDoesNotOpenBelowTheDepth() async throws {
+    let child = try await team.start(from: lead, place: .new(.init(repository: "repo"))).mission.id
+    try #require(team.closer).forceClose([#require(try team.store.mission(id: child))])
+    team.close(root)
+    let top = try await team.start(from: team.openAgent("top"), place: .new(.init(repository: "repo"))).mission.id
+    let topLead = try team.pane(of: "lead", in: top)
+    // The coordinator, its Mission and this one are three levels. The closed child does not count.
+    try await adopt(by: try #require(team.agentID(topLead)))
+    let before = try records()
+    let error = try #require(await team.run(.reopen(id: child), from: team.person).error)
+    #expect(error.code == CLIErrorCode.missionLimit && error.message.contains("parent Mission \(mission) got"))
+    #expect(try records() == before)
+
+    team.close(topLead)
+    _ = try team.openAgent("next")
+    try await adopt(by: "next")
+    #expect(await team.run(.reopen(id: child), from: team.person).error == nil)
+    #expect(try team.store.mission(id: child)?.state == .running)
+  }
+
+  // MARK: - A brief that waits for the start of the lead
+
+  @Test(arguments: [MissionAssignInput.Session.new, .resume], [true, false])
+  func aBriefDoesNotGoToTheFormerParent(session: MissionAssignInput.Session, adopts: Bool) async throws {
+    _ = try await team.report("Done", from: lead)
+    #expect(await accept(from: root) == nil)
+    team.close(try lead)
+    team.close(root)
+    _ = try team.openAgent("next")
+    let places = try team.store.missionPanesInUse()
+    let tasks = try team.tasks(mission).count
+    // The result that it accepted already.
+    let old = try team.store.unreadInbox(for: "root")
+    #expect(old.allSatisfy { $0.task?.id == brief })
+    team.holdsPreparations = true
+    let input = MissionAssignInput(target: "lead", mission: mission, prompt: "Next", session: session)
+    let work = await team.runToPreparation(.assign(input), from: team.person)
+    if adopts { try await adopt(by: "next") }
+    team.finishPreparation(succeeds: true)
+    let reply = await work.value
+    team.holdsPreparations = false
+    guard adopts else {
+      #expect(reply.error == nil)
+      return
+    }
+    #expect(reply.error?.code == CLIErrorCode.missionStateConflict)
+    #expect(reply.error?.message.contains("got a new parent") == true)
+    #expect(try team.tasks(mission).count == tasks)
+    #expect(try team.store.unreadInbox(for: "root") == old)
+    // A new session starts with its brief. A resumed one runs already, and only the brief is refused.
+    #expect(try team.store.missionPanesInUse() == places + (session == .resume ? 1 : 0))
+
+    let again = MissionAssignInput(
+      target: "lead", mission: mission, prompt: "Next", session: session == .new ? .new : nil)
+    #expect(await team.run(.assign(again), from: team.person).error == nil)
+    let result = try await team.report("Second", from: lead)
+    #expect(try team.store.unreadInbox(for: "next").contains { $0.task?.id == result.task })
+  }
+
   // MARK: - Restart, faults and pauses
 
   @Test func afterAQuitTheNewAgentDecidesOnTheOldResult() async throws {

@@ -183,6 +183,12 @@ final class MissionCommandHandler: CommandHandler {
     case .worktreeBusy(let reason): CommandFailure(CLIErrorCode.missionWorktreeInUse, reason)
     case .depthLimit:
       CommandFailure(CLIErrorCode.missionLimit, "Missions can have \(MissionLimits.depth) levels. This is one more.")
+    case .reopenDepthLimit(let parent):
+      CommandFailure(
+        CLIErrorCode.missionLimit,
+        "Missions can have \(MissionLimits.depth) levels. This is one more, because its parent Mission \(parent) got a "
+          + "new parent. When that parent is gone, the person can move \(parent) higher with Choose a New Parent… in "
+          + "Prowl. Then try again. While that parent is there, keep this Mission closed.")
     case .memberLimit:
       CommandFailure(CLIErrorCode.missionLimit, "The Mission has \(MissionLimits.members) live members, the maximum.")
     case .liveLimit:

@@ -73,6 +73,9 @@ has no row before B5.
   the close stopped, and the lead can start them with `mission assign`.
 - **All places or none.** One transaction opens the Mission and reserves the places. When a member does not fit, the
   Mission stays closed. The start needs no read of the store after that, so each place has an owner that gives it back.
+- **The depth limit counts again.** The open Mission above this one can get a new parent while this one is closed, and
+  then be lower in the tree ([037](037-resume-tree.md)). When the reopen would make one level too many, it is refused and
+  names the parent Mission. Only a Mission whose parent is gone can move, so with a live parent this one stays closed.
 - **A lead that never started** has no session. The person can close a Mission while its lead starts, and such a Mission
   stays closed.
 - **The lead is first.** The others start together when the lead has its pane, because nobody else gives them work.

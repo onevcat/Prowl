@@ -66,6 +66,8 @@ nonisolated enum MissionRefusal: Error, Equatable {
   case allPaused
   case paused(String)
   case depthLimit
+  /// The Mission above this one, which is not closed, moved down while this one was closed.
+  case reopenDepthLimit(parent: String)
   case memberLimit
   case liveLimit
   /// Prowl has no live record or no native session of the agent, so a restart would lose the parent.
