@@ -56,6 +56,8 @@ the rows of the sidebar, Active Agents, and the Agent Island.
 
 - Prowl does not keep the author over a quit. The turn after a restart belongs to nobody until the person types.
 - Text in a running turn can make one extra Done, for the turn after it.
+- When Prowl does not see the prompt of an agent, a quiet turn gives no reminder of it: the notification of the agent
+  itself does not say if it is about a prompt or an end.
 - The tab label of the Shelf shows no Waiting.
 
 ## Tests
