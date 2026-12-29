@@ -355,7 +355,10 @@ struct MissionResumeTests {
     let input = MissionAssignInput(target: "lead", mission: tree.mission, session: .resume)
     let first = await team.runToPreparation(.assign(input), from: team.person)
     let launches = team.launches.count
-    let payload = try await tree.failedResume(namesTheChild ? tree.child : nil)
+    let id = namesTheChild ? tree.child : tree.mission
+    let refusal = await team.run(.resume(id: id), from: team.person).error
+    #expect(refusal?.message == "A different command starts the Mission \(id) now. Try again in a moment.")
+    let payload = try await tree.failedResume(id)
     #expect(results(payload.missions.first) == ["lead": .waiting, "dev-1": .gone, "dev-2": .gone])
     #expect(payload.missions[0].problem != nil && payload.missions[1].problem != nil)
     #expect(team.launches.count == launches)
@@ -410,6 +413,25 @@ struct MissionResumeTests {
     #expect(second.missions.first?.members.first?.result == .resumed && team.launches.count == launches)
     #expect(
       second.missions.first?.members.first?.target?.pane.id == first.missions.first?.members.first?.target?.pane.id)
+  }
+
+  /// The other command got the session, so this one finds nothing to resume in the pane.
+  @Test func aStartOfAnotherCommandIsLive() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission.id
+    let lead = try #require(try team.store.missionMembers(of: mission).first?.agentID)
+    try team.restart()
+    team.holdsResumes = [lead]
+    let first = Task { await team.run(.resume(id: mission), from: team.person) }
+    for _ in 0..<1_000 where team.heldResumes.isEmpty { await Task.yield() }
+    let second = Task { await team.run(.resume(id: mission), from: team.person) }
+    for _ in 0..<1_000 where team.heldResumes.count < 2 { await Task.yield() }
+    try #require(team.heldResumes.count == 2)
+    team.heldResumes[0].resume()
+    #expect(try await first.value.get(MissionResumePayload.self).missions[0].members[0].result == .resumed)
+    team.heldResumes[1].resume()
+    let member = try await second.value.get(MissionResumePayload.self).missions[0].members[0]
+    #expect(member.result == .live && member.problem == nil && member.target != nil)
   }
 
   @Test func aMissingWorktreeStopsOnlyItsPartOfTheTree() async throws {

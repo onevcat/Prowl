@@ -53,7 +53,7 @@ for each level of the tree. When the command waits longer than five seconds, it 
 
 **A lead that starts by a different command holds its tree.** `mission assign lead --resume` can wait before its launch,
 and that launch can fail. The lead then has a place and no pane, so nothing else starts in its Mission or below it, also
-when the command names a Mission below. The command says to try again.
+when the command names a Mission below. The command fails and says to try again.
 
 A repeated command is safe. Prowl skips a live member, and joins a pane that still waits for its session. The result
 has one line for each member: resumed, new session, live, waiting, gone or failed, and why.

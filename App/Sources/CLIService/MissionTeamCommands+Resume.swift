@@ -75,16 +75,24 @@ extension MissionTeamCommands {
     let isExpected = mission.state != .completed || result?.members.contains { $0.name == MissionSeat.lead } == true
     let lead = try store.missionMembers(of: mission.id).first(where: \.isLead)
     guard wasClosed || isExpected && lead?.state != .live else { return }
+    let message =
+      if wasClosed {
+        "The Mission \(mission.id) was closed during this command."
+      } else if payload.missions.contains(where: { $0.problem == Self.leadStartsElsewhere }) {
+        "A different command starts the Mission \(mission.id) now. Try again in a moment."
+      } else {
+        "The Mission \(mission.id) has no lead, so its work does not continue."
+      }
     throw CommandFailure(
       CommandError(
-        code: wasClosed ? CLIErrorCode.missionStateConflict : CLIErrorCode.missionMemberUnavailable,
-        message: wasClosed
-          ? "The Mission \(mission.id) was closed during this command."
-          : "The Mission \(mission.id) has no lead, so its work does not continue.",
+        code: wasClosed ? CLIErrorCode.missionStateConflict : CLIErrorCode.missionMemberUnavailable, message: message,
         details: try RawJSON(encoding: payload)))
   }
 
   // MARK: - Plan
+
+  private static let leadStartsElsewhere =
+    "The lead starts now because of a different command. Try again when it has a pane."
 
   private func plan(_ mission: MissionRecord, blockedBy reason: String?) throws -> Branch {
     var branch = Branch(mission: mission, lastClose: try store.lastClose(of: mission.id))
@@ -138,7 +146,7 @@ extension MissionTeamCommands {
   /// No place is reserved for a team that cannot start.
   private func checkStart(of branch: inout Branch) throws {
     if try isLeadStarting(in: branch) {
-      stop(&branch, "The lead starts now because of a different command. Try again when it has a pane.")
+      stop(&branch, Self.leadStartsElsewhere)
     } else if branch.mission.state != .completed, branch.others[MissionSeat.lead]?.result == .gone {
       stop(&branch, "The lead does not start, so no other member starts.")
     } else if !branch.seats.isEmpty {
@@ -315,9 +323,14 @@ extension MissionTeamCommands {
       return .init(
         name: member.name, result: .failed, problem: failure.error.message + (canRetry ? advice : ""))
     }
+    let isLive = shownState(of: member) == .live
+    // The command only waited for the start of a different one, which was successful.
+    if isLive, result.seats.first(where: { $0.member.id == member.id })?.place == nil {
+      return .init(name: member.name, result: .live, target: target)
+    }
     // The agent can run although a later step failed.
     return .init(
-      name: member.name, result: shownState(of: member) == .live ? started : .waiting, target: target,
+      name: member.name, result: isLive ? started : .waiting, target: target,
       problem: failure.error.message)
   }
 }
