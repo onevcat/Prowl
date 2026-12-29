@@ -125,6 +125,42 @@ struct MissionCloseTests {
     #expect(try team.fixture.store.readInbox(id: item.id, for: "root")?.body == "")
   }
 
+  @Test(arguments: [false, true])
+  func aCloseNoticeWaitsOnlyForTheParentPause(recover: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let parent = try await team.start(from: team.person).mission.id
+    let lead = try team.pane(of: "lead", in: parent)
+    let child = try await team.start(from: lead, place: .new(.init(repository: "repo")))
+    let id = child.mission.id
+    let sender = try team.pane(of: "lead", in: id)
+    let recipient = try #require(child.mission.parent.agentID)
+    _ = try await team.report("Done", from: sender)
+    try await team.decide(.accept, #require(child.brief), assignment: 1, submission: 1, from: lead)
+    try team.store.setPaused(true, missionID: id)
+    try team.store.setPaused(true, missionID: parent)
+    var visible: [String] = []
+    team.store.missionListChanged = { [weak store = team.store] in
+      visible = MissionPauseCommand.commands(in: store).map(\.id)
+    }
+    _ = try await team.run(.close(id: id), from: team.person).get(MissionClosePayload.self)
+    #expect(visible == ["mission.pause.all", "mission.continue.one." + parent])
+    let closed = try #require(try team.store.mission(id: id))
+    #expect(try team.store.pauseStatus(of: closed) == nil)
+    let notice = try #require(try team.store.unreadInbox(for: recipient).first { $0.kind == .missionClosed })
+    if recover { try team.queue.restoreInbox(recipient, at: lead, moved: []) }
+    func lines() -> [String] { team.typed.filter { $0.pane == lead && $0.line.contains(notice.id) }.map(\.line) }
+    await team.queue.flushAll()
+    #expect(lines().isEmpty)
+    #expect(try team.store.inboxEntry(id: notice.id, for: recipient)?.0.state == .queued)
+    try team.store.setPaused(false, missionID: parent)
+    await team.queue.flushAll()
+    await team.queue.flushAll()
+    #expect(lines().count == 1)
+    #expect(try team.store.inboxEntry(id: notice.id, for: recipient)?.0.state == .delivered)
+    try team.restart()
+    #expect(team.store.pauses.individual == [id])
+  }
+
   @Test func aRefusedCloseListsAllOpenWorkAndChangesNothing() async throws {
     let team = try await Team()
     let fixture = team.fixture

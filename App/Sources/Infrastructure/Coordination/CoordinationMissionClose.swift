@@ -86,6 +86,7 @@ extension CoordinationStore {
     } else {
       try database.transaction(commit)
     }
+    missionListChanged()
     return closure
   }
 

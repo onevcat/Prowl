@@ -63,6 +63,9 @@ extension CoordinationStore {
   /// A result points to its brief, whereas a question or progress report names the Mission directly.
   func holdsDelivery(of item: InboxItem) throws -> Bool {
     guard !pauses.isEmpty else { return false }
+    // Prowl sends a close notice. The closed Mission is its subject, not its sender.
+    // The queue still checks the receiving pane before delivery.
+    if item.kind == .missionClosed { return false }
     if let id = item.missionID, pauses.holds(id) { return true }
     if let task = item.task, try holdsTask(task.id) { return true }
     if let sender = item.senderAgentID, let member = try openMissionMember(agentID: sender) {
