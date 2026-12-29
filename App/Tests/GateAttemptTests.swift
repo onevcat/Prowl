@@ -82,9 +82,11 @@ extension GateAttemptTests {
 
   @Test func aDisabledMissionCannotChangeAnAttempt() async throws {
     #expect(await answer(first) == nil)
-    let handler = TaskCommandHandler(store: team.dispatches, resolveCaller: { _ in nil }, missionsEnabled: false)
+    let handler = TaskCommandHandler(store: team.dispatches, resolveCaller: { _ in nil })
     let response = await handler.handle(envelope: .init(output: .json, command: .task(control(first, .cancel))))
     #expect(response.error?.code == CLIErrorCode.missionsDisabled)
+    #expect(response.error?.message.contains("Settings > Advanced") == true)
+    #expect(response.error?.message.contains("PROWL_MISSIONS") == false)
     #expect(try team.store.latestGate(first)?.isOpen == true)
   }
 
@@ -401,6 +403,177 @@ extension GateAttemptTests {
     #expect(body.contains("prowl task gate \(first) --assignment 1 --submission 1 --attempt 1 --retry"))
     #expect(body.contains("Prowl stopped"))
     #expect(try store.pauseStatus(of: record)?.waitingInbox == nil)
+  }
+
+  private func run(
+    _ id: UUID, stop reason: String?, role: String = "reviewer", participants: [String: [UUID]] = [:]
+  ) -> WorkflowHistoryIndex {
+    let attention = reason.map { reason in
+      WorkflowRunRecord.Attention(
+        reason: reason, message: "\(role) (Codex) stopped.",
+        actions: reason == "needs_input" ? [.focusPane] : [.focusPane, .retry],
+        step: "review", role: role, ordinal: 1, issues: nil)
+    }
+    return WorkflowHistoryIndex(
+      id: id, name: "Review", worktreeID: "tree", root: "/project",
+      status: .init(
+        state: reason == nil ? "running" : "needs_attention", step: "review", dependent: nil, attention: attention),
+      startedAt: Date(), updatedAt: Date(), finishedAt: nil, directory: "missing", sourcePaneID: dev,
+      participants: participants, sessions: [:])
+  }
+
+  private func startReviewer(_ run: UUID) throws -> UUID {
+    let launch = try #require(
+      try team.store.reserve(
+        MissionWorkflowPane(runID: run, role: "reviewer"),
+        startedBy: PaneMaker(surfaceID: dev, agentID: team.agentID(dev))))
+    let pane = UUID()
+    try team.store.bind(launch, to: pane, agentID: nil)
+    return pane
+  }
+
+  /// Only the person can answer the prompt or choose Retry, so each stop of the workflow is one item.
+  @Test(arguments: ["needs_input", "turn_failed"])
+  func eachStopOfAGateIsOneItemForThePerson(reason: String) async throws {
+    let store = team.store
+    #expect(await answer(first) == nil)
+    let gate = try #require(try store.latestGate(first))
+    let id = UUID()
+    let isPrompt = reason == "needs_input"
+    func save(isStopped: Bool, gate: GateAttempt? = nil) throws {
+      try store.saveWorkflowRun(run(id, stop: isStopped ? reason : nil), gate: gate)
+    }
+    try save(isStopped: false, gate: gate)
+    let reviewer = try startReviewer(id)
+    let list = NeedsYouList(store: store)
+    var new: [String] = []
+    list.changed = { new += $1.map(\.id) }
+    list.refresh()
+    #expect(list.items.isEmpty)
+    // The person paused all Missions, so the reminder waits for the end of the pause.
+    try store.setPaused(true)
+    try save(isStopped: true)
+    list.refresh()
+    let item = try #require(list.items.first)
+    #expect(list.items.count == 1 && new.isEmpty)
+    #expect(item.kind == .gate(gate.workflow, isPrompt: isPrompt) && item.answers.isEmpty)
+    #expect(item.surfaceID == reviewer && item.agentID == team.agentID(dev) && item.missionID == mission)
+    #expect(item.text.contains("reviewer (Codex) stopped.") && item.text.contains("Retry") != isPrompt)
+    try store.setPaused(false)
+    // A Retry that changes nothing saves the same state again.
+    for _ in 1...2 {
+      try save(isStopped: true)
+      list.refresh()
+    }
+    #expect(new == [item.id])
+    #expect(try store.needsYouWithoutText(in: mission).isEmpty)
+    try save(isStopped: false)
+    list.refresh()
+    #expect(list.items.isEmpty)
+    try save(isStopped: true)
+    list.refresh()
+    #expect(new.count == 2 && list.items.map(\.id) == [new[1]] && new[1] != item.id)
+    try store.finishGate(#require(try store.latestGate(first)), outcome: .interrupted)
+    list.refresh()
+    #expect(list.items.isEmpty && new.count == 2)
+  }
+
+  /// A Retry can leave the old pane of the role open, and Open Pane must not go there.
+  @Test func theItemOfAGateHasTheNewestPaneOfTheRole() async throws {
+    let store = team.store
+    #expect(await answer(first) == nil)
+    let id = UUID()
+    try store.saveWorkflowRun(run(id, stop: nil), gate: #require(try store.latestGate(first)))
+    let old = try startReviewer(id)
+    let new = try startReviewer(id)
+    let panes = ["reviewer": [old, new]]
+    try store.saveWorkflowRun(run(id, stop: "turn_failed", participants: panes))
+    #expect(try store.needsYou().map(\.surfaceID) == [new])
+    // With a closed pane, Open Pane goes to the member.
+    store.endMissionLaunch(at: new, reason: .paneClosed, pendingWrites: team.dispatches.pendingWrites)
+    let item = try #require(try store.needsYou().first)
+    #expect(item.surfaceID == new && item.agentID == team.agentID(dev))
+  }
+
+  /// The member can be a role of its own gate. Prowl did not start that role.
+  @Test func theItemOfAGateHasThePaneOfTheMember() async throws {
+    let store = team.store
+    #expect(await answer(first) == nil)
+    let id = UUID()
+    let panes = ["main": [dev]]
+    try store.saveWorkflowRun(
+      run(id, stop: nil, participants: panes), gate: #require(try store.latestGate(first)))
+    try store.saveWorkflowRun(run(id, stop: "needs_input", role: "main", participants: panes))
+    #expect(try store.needsYou().map(\.surfaceID) == [dev])
+  }
+
+  /// The Mission and the gate report the same prompt, so both reminders wait for the end of the last pause.
+  @Test(arguments: ["reviewer", "main"], [true, false])
+  func aPromptOfAGateDuringAPauseHasItsReminderAfterIt(role: String, isGateFirst: Bool) async throws {
+    let store = team.store
+    #expect(await answer(first) == nil)
+    let id = UUID()
+    let panes = ["main": [dev]]
+    try store.saveWorkflowRun(run(id, stop: nil, participants: panes), gate: #require(try store.latestGate(first)))
+    let reviewer = try startReviewer(id)
+    let pane = role == "main" ? dev : reviewer
+    var blocked: Set<UUID> = []
+    store.memberActivity = { MemberActivity(isWorking: true, isBlocked: blocked.contains($0)) }
+    let missions = MissionList(store: store)
+    missions.pane = { AgentPane(worktreeID: "/w", tabID: TerminalTabID(rawValue: $0), surfaceID: $0) }
+    let needsYou = NeedsYouList(store: store)
+    var reminders: [UUID?] = []
+    missions.prompted = { reminders.append($1.surfaceID) }
+    needsYou.changed = { reminders += $1.map(\.surfaceID) }
+    missions.start()
+    needsYou.refresh()
+    try store.setPaused(true)
+    try store.setPaused(true, missionID: mission)
+    func stop() throws {
+      try store.saveWorkflowRun(run(id, stop: "needs_input", role: role, participants: panes))
+      needsYou.refresh()
+    }
+    if isGateFirst { try stop() }
+    blocked = [pane]
+    missions.refresh()
+    if !isGateFirst { try stop() }
+    try store.setPaused(false)
+    missions.refresh()
+    needsYou.refresh()
+    #expect(reminders.isEmpty && missions.prompts == [pane] && needsYou.items.map(\.surfaceID) == [pane])
+    // The prompt of a pane outside of the gate does not wait.
+    blocked = [pane, lead]
+    missions.refresh()
+    #expect(reminders == [lead])
+    blocked = [pane]
+    reminders = []
+    try store.setPaused(false, missionID: mission)
+    missions.refresh()
+    needsYou.refresh()
+    // The pane of the prompt drops the second one.
+    #expect(reminders == [pane, pane])
+  }
+
+  /// The person answered the prompt during the pause, but the gate still waits for Retry and gave no reminder yet.
+  @Test(arguments: [true, false])
+  func onlyAGateThatStillWaitsHasItsReminderAfterThePause(isRetried: Bool) async throws {
+    let store = team.store
+    #expect(await answer(first) == nil)
+    let id = UUID()
+    try store.saveWorkflowRun(run(id, stop: nil), gate: #require(try store.latestGate(first)))
+    let reviewer = try startReviewer(id)
+    let needsYou = NeedsYouList(store: store)
+    var reminders: [UUID?] = []
+    needsYou.changed = { reminders += $1.map(\.surfaceID) }
+    needsYou.refresh()
+    try store.setPaused(true)
+    try store.saveWorkflowRun(run(id, stop: "injection_failed:role_blocked"))
+    needsYou.refresh()
+    #expect(reminders.isEmpty && needsYou.items.count == 1)
+    if isRetried { try store.saveWorkflowRun(run(id, stop: nil)) }
+    try store.setPaused(false)
+    for _ in 1...2 { needsYou.refresh() }
+    #expect(reminders == (isRetried ? [] : [reviewer]))
   }
 
   @Test func refusalIncludesTheReasonAndRequiresAnExplanationToAccept() async throws {

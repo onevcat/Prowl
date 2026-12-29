@@ -664,13 +664,27 @@ struct MissionStoreTests {
     #expect(rest.next == nil)
   }
 
+  @Test func aDebugOverrideExplainsWhyTheSettingDoesNotWork() async throws {
+    let flags = FeatureFlags(environment: ["PROWL_MISSIONS": "0"], missionsEnabled: true)
+    let handler = MissionCommandHandler(store: nil, flags: flags)
+    let result = await handler.handle(envelope: CommandEnvelope(output: .json, command: .mission(.status(id: nil))))
+    #if DEBUG
+      #expect(result.error?.code == CLIErrorCode.missionsDisabled)
+      #expect(result.error?.message.contains("Unset PROWL_MISSIONS") == true)
+    #else
+      #expect(result.error?.code == CLIErrorCode.missionFailed)
+    #endif
+  }
+
   @Test func commandsFailWithTheSwitchOffOrAnUnknownMission() async throws {
     defer { cleanUp() }
     let store = try CoordinationStore(baseDirectory: root)
     for input in [MissionInput.status(id: "x"), .log(.init(id: "x"))] {
       let off = await run(input, store, isEnabled: false).error
       #expect(off?.code == CLIErrorCode.missionsDisabled)
-      #expect(off?.message.contains("PROWL_MISSIONS=1") == true)
+      #expect(off?.message.contains("Settings > Advanced") == true)
+      #expect(off?.message.contains("Close Missions") == true)
+      #expect(off?.message.contains("PROWL_MISSIONS") == false)
       #expect(await run(input, store).error?.code == CLIErrorCode.missionNotFound)
       #expect(await run(input, nil).error?.code == CLIErrorCode.missionFailed)
     }
@@ -705,7 +719,8 @@ struct MissionStoreTests {
   private func run(
     _ input: MissionInput, _ store: CoordinationStore?, isEnabled: Bool = true
   ) async -> CommandResponse {
-    let router = CLICommandRouter(missionHandler: MissionCommandHandler(store: store, isEnabled: isEnabled))
+    let flags = FeatureFlags(environment: [:], missionsEnabled: isEnabled)
+    let router = CLICommandRouter(missionHandler: MissionCommandHandler(store: store, flags: flags))
     return await router.route(CommandEnvelope(output: .json, command: .mission(input)))
   }
 

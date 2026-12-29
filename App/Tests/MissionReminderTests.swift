@@ -396,11 +396,86 @@ struct MissionReminderTests {
     #expect(reports == 3)
   }
 
+  private static func gateItem(_ surfaceID: UUID?) -> NeedsYouItem {
+    var item = NeedsYouItem(
+      id: UUID().uuidString, kind: .gate("review", isPrompt: true), time: .now, missionID: "m", agentID: "dev",
+      task: nil, text: "It waits.")
+    item.surfaceID = surfaceID
+    return item
+  }
+
+  /// The Mission and the gate of the role report the same prompt.
+  @Test(arguments: [true, false], [true, false])
+  func theGateAndTheMissionGiveOneReminder(isGateFirst: Bool, isSeenFirst: Bool) throws {
+    let pane = Pane()
+    let now = Date.now
+    try pane.show(.working)
+    if isSeenFirst || !isGateFirst { try pane.show(.blocked) }
+    if isGateFirst {
+      #expect(pane.state.takeGateReminder(surfaceID: pane.view.id, stoppedAt: now, at: now))
+      try pane.show(.blocked)
+      pane.report(.mission, at: now + 1)
+      #expect(pane.received.isEmpty)
+    } else {
+      pane.report(.mission, at: now)
+      #expect(!pane.state.takeGateReminder(surfaceID: pane.view.id, stoppedAt: now, at: now + 1))
+      #expect(pane.received == ["Mission"])
+    }
+    // The next prompt is a new reminder.
+    try pane.show(.working)
+    #expect(pane.unread == 0)
+    try pane.show(.blocked)
+    pane.report(.mission, at: now + 60)
+    #expect(pane.received.count == (isGateFirst ? 1 : 2))
+  }
+
+  /// The person answered the prompt in a pause, and the gate still waits for Retry. The next prompt is a new reminder.
+  @Test(arguments: [true, false], [1.0, 60])
+  func theReminderAboutRetryDoesNotHideTheNextPrompt(hasReminder: Bool, seconds: Double) throws {
+    let pane = Pane()
+    let now = Date.now
+    let stop = now - seconds
+    try pane.show(.blocked)
+    if hasReminder { pane.report(.mission, at: stop) }
+    try pane.show(.working)
+    #expect(pane.state.takeGateReminder(surfaceID: pane.view.id, stoppedAt: stop, at: now))
+    try pane.show(.blocked)
+    pane.report(.mission, at: now + 1)
+    #expect(pane.received.count == (hasReminder ? 2 : 1))
+    // While the prompt is there, an old stop is about the same prompt.
+    #expect(!pane.state.takeGateReminder(surfaceID: pane.view.id, stoppedAt: stop, at: now + 2))
+  }
+
+  /// The item stays in the list, but only the first of two reminders reaches the person.
+  @Test(arguments: [true, false])
+  func theItemOfAGateSkipsAReminderThatThePersonGot(isPrompt: Bool) async throws {
+    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime(), skipsSurfaceCreationForTesting: true)
+    let worktree = Worktree(
+      id: "/tmp/repo/wt", name: "wt", detail: "", workingDirectory: URL(filePath: "/tmp/repo/wt"),
+      repositoryRootURL: URL(filePath: "/tmp/repo"))
+    let state = manager.state(for: worktree)
+    let tabID = try #require(state.createTab())
+    let surfaceID = try #require(state.focusedSurfaceId(in: tabID))
+    state.surfaceAgentStates[surfaceID] = PaneAgentState(detectedAgent: .claude, state: .blocked)
+    state.remindOfMissionPrompt(title: "Mission", body: "Prompt", surfaceID: surfaceID)
+    var item = NeedsYouItem(
+      id: "gate", kind: .gate("review", isPrompt: isPrompt), time: .now, missionID: "m", agentID: "dev", task: nil,
+      text: "It waits.")
+    item.surfaceID = surfaceID
+    var events = manager.eventStream().makeAsyncIterator()
+    manager.needsYou.changed([item], [item])
+    while let event = await events.next() {
+      guard case .needsYouChanged(let items, let new) = event else { continue }
+      #expect(items == [item] && new == (isPrompt ? [] : [item]))
+      break
+    }
+  }
+
   @Test func theDockCountsEachReminderOneTime() {
     let (first, second, other) = (UUID(), UUID(), UUID())
-    func count(_ unread: [[UUID]], prompts: Set<UUID> = [], items: Int = 0) -> Int {
+    func count(_ unread: [[UUID]], prompts: Set<UUID> = [], items: [UUID?] = []) -> Int {
       WorktreeTerminalManager.dockCount(
-        unread: unread, promptNotices: prompts, prompts: prompts.count, openItems: items)
+        unread: unread, promptNotices: prompts, prompts: prompts, openItems: items.map(Self.gateItem))
     }
     #expect(count([[], [other, second], [first]]) == 2)
     // An older notification of the same pane is a different reminder.
@@ -408,7 +483,10 @@ struct MissionReminderTests {
     // The notification about the prompt is read or not: the prompt is one reminder.
     #expect(count([[first]], prompts: [first]) == 1 && count([[]], prompts: [first]) == 1)
     #expect(count([[first, second]], prompts: [first, second]) == 2)
-    #expect(count([[first, other], [second]], prompts: [first], items: 3) == 6)
+    #expect(count([[first, other], [second]], prompts: [first], items: [nil, nil, nil]) == 6)
+    // The gate waits for the prompt in the same pane.
+    #expect(count([[first]], prompts: [first, second], items: [first]) == 2)
+    #expect(count([[]], items: [first]) == 1)
   }
 
   @Test func theStateOfAWaitingAgentIsWaiting() {

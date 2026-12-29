@@ -24,6 +24,8 @@ Inside a [Mission](cli.md), an agent works mostly without you, so its turns are 
 - A turn makes a reminder only when you submitted text in that pane, at rest or at any time in the turn.
 - Other turns end as **Idle**, with no notification, bell, Dock number, or move of the worktree.
 - You always get a reminder for a new item in Needs You, and for a prompt in the pane of an agent (one for each prompt).
+- Needs You also shows a gate that waits for you, with **Open Pane**, and a Mission that Prowl paused because its agents
+  woke each other without progress, with **Continue Mission**. Each one gives you one reminder.
 - An agent that waits for a different agent or for you shows **Waiting** and not Done. Its tooltip has the reason.
 
 ## When a notification fires
