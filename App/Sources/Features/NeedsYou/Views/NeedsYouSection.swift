@@ -27,6 +27,7 @@ struct NeedsYouSection: View {
             }),
           failure: store.failures[item.version],
           isLost: store.state.isLost(item),
+          isConfirming: store.confirming.contains(item.version),
           isPinned: isPinned,
           onEdit: onEdit,
           canSend: { store.state.canSend($0, to: item) },
@@ -34,6 +35,7 @@ struct NeedsYouSection: View {
             onEdit()
             store.send(.answerTapped(answer, version: item.version))
           },
+          onCancel: { store.send($0 ? .cancelConfirmed(version: item.version) : .cancelKept(version: item.version)) },
           onOpenPane: { store.send(.openPaneTapped(version: item.version)) },
           onDismiss: { store.send(.dismissTapped(version: item.version)) }
         )
@@ -48,10 +50,13 @@ private struct NeedsYouRow: View {
   @Binding var draft: String
   let failure: NeedsYouFailure?
   let isLost: Bool
+  /// The person clicked "Cancel Task", and the row asks again.
+  let isConfirming: Bool
   let isPinned: Bool
   let onEdit: () -> Void
   let canSend: (NeedsYouAnswer) -> Bool
   let onAnswer: (NeedsYouAnswer) -> Void
+  let onCancel: (_ isConfirmed: Bool) -> Void
   let onOpenPane: () -> Void
   let onDismiss: () -> Void
   @State private var isExpanded = false
@@ -108,6 +113,10 @@ private struct NeedsYouRow: View {
       }
       .accessibilityIdentifier("needs-you-text")
     if let failure { warning(failure.message) }
+    if isConfirming { cancelConfirmation } else { answers }
+  }
+
+  private var answers: some View {
     HStack {
       Spacer(minLength: 0)
       ForEach(item.answers, id: \.self) { answer in
@@ -116,6 +125,22 @@ private struct NeedsYouRow: View {
           .help(answer.help)
           .accessibilityIdentifier("needs-you-\(answer)")
       }
+    }
+  }
+
+  /// In the row, because a click in a dialog can close the popover.
+  @ViewBuilder
+  private var cancelConfirmation: some View {
+    warning(String(localized: "Cancel this task? It ends without a result, and you cannot undo this."))
+    HStack {
+      Spacer(minLength: 0)
+      // At the place of the first "Cancel Task", so a double click cancels nothing.
+      Button("Keep Task") { onCancel(false) }
+        .help("Go back and change nothing")
+        .accessibilityIdentifier("needs-you-cancel-keep")
+      Button("Cancel Task", role: .destructive) { onCancel(true) }
+        .help("End the task without a result")
+        .accessibilityIdentifier("needs-you-cancel-confirm")
     }
   }
 
