@@ -1184,11 +1184,13 @@ extension WorktreeTerminalState {
 
   /// Ghostty asked to close this tab, the other tabs, or the tabs to the right.
   private func handleCloseTabRequest(_ mode: ghostty_action_close_tab_mode_e, from tabId: TerminalTabID) {
+    let ids: [TerminalTabID]
     switch mode {
-    case GHOSTTY_ACTION_CLOSE_TAB_MODE_OTHER: closeOtherTabs(keeping: tabId)
-    case GHOSTTY_ACTION_CLOSE_TAB_MODE_RIGHT: closeTabsToRight(of: tabId)
-    default: closeTab(tabId)
+    case GHOSTTY_ACTION_CLOSE_TAB_MODE_OTHER: ids = otherTabs(than: tabId)
+    case GHOSTTY_ACTION_CLOSE_TAB_MODE_RIGHT: ids = tabsToRight(of: tabId)
+    default: return requestClose(of: [tabId], as: .tab)
     }
+    requestClose(of: ids, as: .tabs(count: ids.count))
   }
 
   /// Ghostty asked to close the surface. `processAlive` is Ghostty's
@@ -1196,15 +1198,21 @@ extension WorktreeTerminalState {
   /// an exited child, so it only decides whether to confirm. Whether the close
   /// is undoable follows the child's real state, which Ghostty reports through
   /// `show_child_exited` before its close request.
+  ///
+  /// The request can come from a main-actor job (a menu item, a palette command),
+  /// so a prompt suspends in a task of its own. This then returns `false`.
   @discardableResult
   func handleCloseRequest(
     for view: GhosttySurfaceView,
     processAlive: Bool,
     retainForUndo: Bool? = nil
   ) -> Bool {
-    let confirmation: TerminalCloseConfirmationMode = processAlive ? .prompt(.pane) : .skip
+    if processAlive, closeConfirmationContent(surfaceIDs: [view.id], mode: .prompt(.pane)) != nil {
+      Task { await closeSurfaceSuspendingForConfirmation(id: view.id) }
+      return false
+    }
     return closeSurface(
-      view, confirmation: confirmation, retainForUndo: retainForUndo ?? !view.childProcessHasExited)
+      view, confirmation: .skip, retainForUndo: retainForUndo ?? !view.childProcessHasExited)
   }
 
   @discardableResult
