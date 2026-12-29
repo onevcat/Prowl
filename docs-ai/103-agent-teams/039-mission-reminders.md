@@ -49,6 +49,8 @@ person takes part in it.
   gets the result. But a run that stopped for a different reason still makes its notification, for example when the
   agent of a role is gone. Only the person can continue it, and nothing in the Mission reports it. The `notify` step of a
   workflow is a message to the person, so it also stays.
+- **A notification of a run belongs to a pane of the run.** When the pane of the role closed, it is on the pane that
+  started the run, and not on the selected tab of the person.
 - **The lead of a Mission that the person started is gone.** The person gets one system notification with the name of
   the Mission, also when `prowl mission resume` could not start the lead. It makes no unread mark and no number, because
   no answer settles it: the row of the Mission shows the problem and the next step. There is one until the lead has a

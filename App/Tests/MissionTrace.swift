@@ -348,12 +348,14 @@ private final class MissionTracePlayer {
       #expect(try team.refusal(.source(member), from: member) == nil)
       let role = MissionWorkflowPane(runID: UUID(), role: "reviewer")
       let maker = PaneMaker(surfaceID: member, agentID: nil)
-      guard step[2] == "completed" else {
+      guard step[2] != "stopped" else {
         #expect(throws: MissionRefusal.liveLimit) { try team.store.reserve(role, startedBy: maker) }
         return
       }
       let place = try #require(try team.store.reserve(role, startedBy: maker))
-      try team.store.bind(place, to: UUID(), agentID: nil)
+      let rolePane = UUID()
+      try team.store.bind(place, to: rolePane, agentID: nil)
+      if step[2] == "closed" { team.close(rolePane) }
     case "fill":
       while (try? team.store.reserve([.pane(detail: "")], in: mission)) != nil {}
     default: Issue.record("Unexpected step \(step)")

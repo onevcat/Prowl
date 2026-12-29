@@ -1778,6 +1778,7 @@ steps:
 """
 # A workflow cannot launch the stub, so its role is a `claude` that delivers and stays open.
 REVIEWER = """#!/bin/sh
+while [ -e {hold} ]; do sleep 0.2; done
 until {cli} workflow deliver --file {brief} --json; do sleep 0.2; done
 exec cat
 """
@@ -1983,7 +1984,8 @@ class MissionReplay(InboxCommands):
         (folder / "workflow.yaml").write_text(PAIR_WORKFLOW)
         (app.root / "brief.md").write_text("Brief verified.")
         (app.root / "claude").write_text(REVIEWER.format(
-            cli=shlex.quote(str(app.cli)), brief=shlex.quote(str(app.root / "brief.md"))))
+            cli=shlex.quote(str(app.cli)), brief=shlex.quote(str(app.root / "brief.md")),
+            hold=shlex.quote(str(app.root / "hold"))))
         (app.root / "claude").chmod(0o755)
         subprocess.run(["git", "-C", self.repo, "add", "."], check=True, env=app.env)
         subprocess.run(["git", "-C", self.repo, "-c", "user.name=Stub", "-c", "user.email=test@example.invalid",
@@ -2049,9 +2051,17 @@ class MissionReplay(InboxCommands):
             self.line(target, "message")  # An unread message is open work.
         return result
 
+    def open_panes(self):
+        return {item["pane"]["id"] for item in self.app.run("list")["items"]}
+
     def run_workflow(self, member, outcome):
         app = self.app
-        panes, before = len(app.run("list")["items"]), len(self.reminders())
+        panes, before = self.open_panes(), len(self.reminders())
+        # The process of a closed pane runs until its undo ends, so the role must not get further.
+        if outcome == "closed":
+            (app.root / "hold").touch()
+        else:
+            (app.root / "hold").unlink(missing_ok=True)
         run = self.ask(member, "", "workflow", "run", "pair", "--role", "reviewer=Reviewer")
         token = run["self_initiated"]["completion"][0].split("=", 1)[1].split()[0]
         self.ask(member, "", "workflow", "deliver", "--token", token, "--file", str(app.root / "brief.md"))
@@ -2060,17 +2070,24 @@ class MissionReplay(InboxCommands):
             return app.run("workflow", "status", run["id"])["status"]
         if outcome == "completed":
             wait_for("The run did not complete", lambda: status()["state"] == "completed")
+        elif outcome == "closed":
+            role, = wait_for("The role has no pane", lambda: self.open_panes() - panes)
+            app.run_as_person("close", role, "--force", text="")
+            attention = wait_for("The run did not stop", lambda: status().get("attention"))
+            require(attention["reason"].startswith("agent_gone"), attention)
         else:
             attention = wait_for("The run did not stop", lambda: status().get("attention"))
             require(attention["reason"].startswith("launch_failed")
                     and f"{MISSION_LIVE_LIMIT} live panes" in json.dumps(attention), attention)
-        opened = len(app.run("list")["items"]) - panes
+        opened = len(self.open_panes() - panes)
         require(opened == (outcome == "completed"), f"The workflow opened {opened} panes")
         # The member gets the result. A run that stopped waits for the person.
         time.sleep(1)
         ends = [(entry["text"], entry.get("pane")) for entry in self.reminders()[before:]
                 if entry.get("text", "").startswith("Pair ")]
         require(ends == ([] if outcome == "completed" else [("Pair needs attention", self.panes[member])]), ends)
+        if outcome == "closed":
+            app.run_as_person("workflow", "cancel", run["id"], text="")
 
     def fill(self):
         """Records of live panes up to the limit. Real panes would add only time."""

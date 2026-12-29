@@ -1184,6 +1184,24 @@ struct WorkflowRunsFeatureTests {
 
   // MARK: - Presentation notices
 
+  /// The role is first, then the other panes of the run, then the pane that started it.
+  @Test(arguments: [true, false]) func aNoticeAboutAClosedPaneStaysWithItsRun(hasAuthor: Bool) throws {
+    let fixture = try Fixture()
+    defer { fixture.cleanUp() }
+    var (session, _) = try fixture.session()
+    let (author, role, maker) = (Self.authorPane.surfaceID, WorkflowRunMachineTests.reviewerPane, UUID())
+    session.run.bindings["reviewer"] = .launch(Self.reviewerProfile, pane: role)
+    if !hasAuthor { session.run.bindings["author"] = nil }
+    session.maker = PaneMaker(surfaceID: maker, agentID: nil)
+    func surface(open: Set<UUID>) -> UUID? {
+      WorkflowRunNotice.openSurfaceID(for: role.surfaceID, in: session, isOpen: open.contains)
+    }
+    #expect(surface(open: [author, role.surfaceID, maker]) == role.surfaceID)
+    #expect(surface(open: [author, maker]) == (hasAuthor ? author : maker))
+    #expect(surface(open: [maker]) == maker)
+    #expect(surface(open: [UUID()]) == nil)
+  }
+
   @Test(.dependencies) func statusEdgesEmitOneTypedNotice() async throws {
     let fixture = try Fixture()
     defer { fixture.cleanUp() }

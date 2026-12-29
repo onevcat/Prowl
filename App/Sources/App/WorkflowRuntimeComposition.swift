@@ -244,16 +244,16 @@ extension ProwlApp {
       },
       notify: { worktree, notification in
         workflowLogger.notice("[\(worktree.name)] \(notification.title): \(notification.body)")
+        let session = notification.workflowRunID.flatMap { storeBox.store?.state.workflowRuns.sessions[$0] }
         // The member that started the run gets its result, and the Mission reports what it needs.
-        if notification.subject == .end,
-          let maker = notification.workflowRunID.flatMap({ storeBox.store?.state.workflowRuns.sessions[$0]?.maker }),
+        if notification.subject == .end, let maker = session?.maker,
           terminalManager.missionList.hasMember(maker)
         {
           return
         }
         let state = terminalManager.stateIfExists(for: worktree.id)
-        let requestedSurface = notification.targetSurfaceID.flatMap { surfaceID in
-          terminalManager.isSurfaceLive(surfaceID) ? surfaceID : nil
+        let requestedSurface = WorkflowRunNotice.openSurfaceID(for: notification.targetSurfaceID, in: session) {
+          state?.surfaceView(for: $0) != nil
         }
         let fallbackSurface = state?.tabManager.selectedTabId.flatMap { state?.activeSurfaceID(for: $0) }
         if let surfaceID = requestedSurface ?? fallbackSurface, let state {
