@@ -158,7 +158,9 @@ struct NeedsYouListTests {
   }
 
   /// A task whose last result the lead does not accept after the limit, so the person got a question.
-  private func reachReturnLimit(_ team: Team, hasGate: Bool = false) async throws -> (task: String, dev: UUID) {
+  private func reachReturnLimit(
+    _ team: Team, hasGate: Bool = false, beforeTheQuestion: () throws -> Void = {}
+  ) async throws -> (task: String, dev: UUID) {
     let store = team.fixture.store
     if hasGate {
       try store.database.run(
@@ -175,6 +177,7 @@ struct NeedsYouListTests {
       let gate = try store.latestGate(task, submission: number)
       #expect((gate != nil) == hasGate)
       if let gate { try store.finishGate(gate, outcome: .completed) }
+      if number == 3 { try beforeTheQuestion() }
       try await team.fixture.decide(
         .return, task, assignment: number, submission: number, attempt: gate?.attempt, from: team.lead)
     }
@@ -256,6 +259,70 @@ struct NeedsYouListTests {
     _ = try await reachReturnLimit(team, hasGate: true)
     #expect(try await answer(decision, "Stop", team) == nil)
     #expect(try team.fixture.store.needsYou().isEmpty)
+  }
+
+  // MARK: - A pause
+
+  private enum Pause: CaseIterable { case none, all, mission, both }
+
+  /// The person sees the item during the pause, and gets one reminder after it.
+  @Test(arguments: Pause.allCases, [true, false])
+  private func aPauseHoldsOnlyTheReminder(pause: Pause, isResult: Bool) async throws {
+    let team = try await makeTeam()
+    let store = team.fixture.store
+    team.list.refresh()
+    var new: [String] = []
+    team.list.changed = { new += $1.map(\.version) }
+    if pause == .all || pause == .both { try store.setPaused(true) }
+    if pause == .mission || pause == .both { try store.setPaused(true, missionID: team.mission) }
+    if isResult {
+      _ = try await team.fixture.report("Shipped", from: team.lead)
+    } else {
+      try ask(.judgment, team, id: "q")
+    }
+    team.list.refresh()
+    let item = try #require(team.list.items.first)
+    #expect(new == (pause == .none ? [item.version] : []))
+
+    try store.setPaused(false)
+    team.list.refresh()
+    #expect(new.isEmpty == (pause == .mission || pause == .both))
+    try store.setPaused(false, missionID: team.mission)
+    for _ in 1...2 { team.list.refresh() }
+    #expect(new == [item.version])
+  }
+
+  @Test func anItemThatThePersonSettledDuringThePauseMakesNoReminder() async throws {
+    let team = try await makeTeam()
+    team.list.refresh()
+    var new: [String] = []
+    team.list.changed = { new += $1.map(\.version) }
+    try team.fixture.store.setPaused(true)
+    _ = try await team.fixture.report("Shipped", from: team.lead)
+    team.list.refresh()
+    #expect(try await answer(.accept, "", team) == nil)
+    try team.fixture.store.setPaused(false)
+    team.list.refresh()
+    #expect(new.isEmpty && team.list.items.isEmpty)
+  }
+
+  @Test func onlyTheLastGateAttemptMakesAReminderAfterThePause() async throws {
+    let team = try await makeTeam()
+    let store = team.fixture.store
+    team.list.refresh()
+    var new: [String] = []
+    team.list.changed = { new += $1.map(\.version) }
+    let (task, _) = try await reachReturnLimit(team, hasGate: true) {
+      try store.setPaused(true, missionID: team.mission)
+    }
+    let old = try #require(team.list.items.first)
+    let retry = TaskInput(action: .gate, id: task, assignment: 3, submission: 3, gate: .retry, attempt: 1)
+    #expect(await team.fixture.run(retry, from: team.lead).ok)
+    try store.finishGate(try #require(try store.latestGate(task)), outcome: .completed)
+    try store.setPaused(false, missionID: team.mission)
+    for _ in 1...2 { team.list.refresh() }
+    let item = try #require(team.list.items.first)
+    #expect(item.version != old.version && new == [item.version])
   }
 
   // MARK: - A Mission that stopped

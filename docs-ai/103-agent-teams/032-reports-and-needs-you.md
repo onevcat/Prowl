@@ -105,6 +105,8 @@ the task, from its own pane, and for the person. Outside Missions it stays as it
 
 - Each new item gives one system notification with the title and the start of the text. A click opens the pane of the
   agent. The items of the last launch give none: the bell shows them.
+- An item of a paused Mission is in the list, but its notification waits for the end of the pause
+  ([038](038-mission-pause.md)). An item that the person settles during the pause gives none.
 - Two events are notices and not items, because no answer settles them: the lead is gone, and the lead stopped again
   after its reminder with no result.
 - The notice about a lead that is gone comes also with no brief, and with a result that waits for a decision. Without
