@@ -4038,9 +4038,11 @@
             "accepted",
             "moved",
             "member_gone",
+            "member_blocked",
             "member_new_session",
             "result_void",
             "progress",
+            "mission_paused",
             "mission_closed"
           ]
         },
@@ -4989,8 +4991,9 @@
       "required": ["all", "waiting_reports", "reason"],
       "properties": {
         "all": { "type": "boolean" },
-        "individual": { "const": "person" },
+        "individual": { "enum": ["person", "automatic"] },
         "waiting_reports": { "type": "integer", "minimum": 0 },
+        "waiting_inbox": { "type": "integer", "minimum": 1 },
         "reason": { "type": "string", "minLength": 1 }
       },
       "anyOf": [

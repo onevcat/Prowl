@@ -6,6 +6,13 @@
   /// supply an ID or choose an action. The private copy only accepts the next cue in this script.
   @MainActor
   enum MissionPausePlayback {
+    nonisolated static let isMessageLoop: Bool = {
+      guard let root = PrivateAcceptanceCopy.root,
+        let scenario = try? String(contentsOf: root.appending(path: "logs/scenario"), encoding: .utf8)
+      else { return false }
+      return scenario == "message-loop" || scenario.hasPrefix("message-loop quit after ")
+    }()
+
     static func start(in store: CoordinationStore?) {
       guard ProcessInfo.processInfo.environment["PROWL_ACCEPTANCE_PAUSE"] == "1",
         let root = PrivateAcceptanceCopy.root, let store
@@ -25,6 +32,13 @@
         }
       }
 
+      if isMessageLoop {
+        try await wait("continue-team")
+        let teams = try store.openMissions()
+        guard teams.count == 1, let team = teams.first, store.pauses.automatic.contains(team.id) else { return }
+        try store.setPaused(false, missionID: team.id)
+        return
+      }
       try await wait("pause-team")
       let teams = try store.openMissions()
       guard teams.count == 1, let team = teams.first, team.state == .running else { return }

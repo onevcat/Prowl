@@ -132,8 +132,7 @@ extension CoordinationStore {
     return givers.map { giver in
       let isPerson = giver == Self.personID
       var item = InboxItem(
-        id: UUID().uuidString, kind: .memberGone, sender: "Prowl", senderAgentID: isPerson ? member.agentID : nil,
-        wake: true)
+        id: UUID().uuidString, kind: .memberGone, sender: "Prowl", senderAgentID: row[0], wake: true)
       item.missionID = mission.id
       return TaskNotice(
         recipient: giver, item: item,
