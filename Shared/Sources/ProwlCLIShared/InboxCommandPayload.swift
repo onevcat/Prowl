@@ -60,6 +60,8 @@ public struct InboxItem: Codable, Sendable, Equatable {
     case progress
     /// To the parent agent: the person closed the Mission in the app.
     case missionClosed = "mission_closed"
+    /// Prowl paused a child Mission. Only the person can resume it.
+    case missionPaused = "mission_paused"
   }
 
   public enum State: String, Codable, Sendable {

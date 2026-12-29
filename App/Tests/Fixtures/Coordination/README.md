@@ -211,8 +211,8 @@ only the wait instruction as a launch argument. Neither pane receives automatic 
 | --- | --- |
 | `["exchange", sender, receiver]` | Alternate messages and reads until Prowl pauses the team. The next message waits. |
 | `["release-loop"]` | The person ends the automatic pause. The held message arrives once. |
-| `["permission", member]` | The member asks for permission twice without clearing its prompt. The lead gets one notice. |
-| `["prompt-again", member]` | Dismiss the prompt and request permission again. The lead gets one more notice. |
+| `["permission", member]` | The member asks for permission twice without clearing its prompt. The lead gets one silent notice. |
+| `["prompt-again", member]` | Dismiss the prompt and request permission again. The lead gets one more silent notice. |
 | `["turn-error", member, task]` | Dismiss the prompt, then fail a turn. Only the failure shows a problem. The member tries again. |
 
 `merged-while-working` uses the same steps as `adhoc-mission` and `manual-start`. It runs each variant

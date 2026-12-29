@@ -41,6 +41,7 @@ struct MissionWakeTests {
     let pause = try #require(try team.store.pauseStatus(of: current))
     #expect(pause.reason.contains(current.name) && pause.reason.contains("20") && pause.reason.contains("60"))
     #expect(pause.reason.contains("Active Agents"))
+    #expect(pause.reason.contains("One inbox item is waiting"))
     try team.store.setPaused(false, missionID: mission)
     await team.queue.flushAll()
     #expect(!team.store.pauses.holds(mission))
@@ -170,5 +171,35 @@ struct MissionWakeTests {
     try #require(rows.count == 1)
     let time = try #require(Double(rows[0][0]))
     #expect((before.timeIntervalSinceReferenceDate...after.timeIntervalSinceReferenceDate).contains(time))
+  }
+
+  @Test(arguments: [false, true])
+  func aTripNotifiesTheParentOnceUnlessThePersonAlreadyResumed(held: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let parent = try await team.start(from: team.person).mission
+    let lead = try team.pane(of: "lead", in: parent.id)
+    let owner = try #require(team.agentID(lead))
+    let child = try await team.start(from: lead, place: .new(.init(repository: "repo"))).mission
+    if held { try team.store.setPaused(true, missionID: parent.id) }
+    for _ in 1...21 { try team.store.recordWake(in: child.id, obligations: ["msg"], at: .now) }
+    await team.queue.flushAll()
+    let notices = try team.store.unreadInbox(for: owner).filter { $0.kind.rawValue == "mission_paused" }
+    try #require(notices.count == 1)
+    let item = notices[0]
+    #expect(item.wake && item.missionID == child.id && item.state == (held ? .queued : .delivered))
+    let command = try #require(MissionPauseCommand.commands(in: team.store).first { $0.missionID == child.id })
+    #expect(command.title.contains("Automatic Pause") && command.title.contains(child.name))
+    team.queue.targetChanged(lead.uuidString, state: .working)
+    team.queue.targetChanged(lead.uuidString, state: .done)
+    await team.queue.flushAll()
+    if !held {
+      let body = try #require(try team.store.readInbox(id: item.id, for: owner)?.body)
+      #expect(body.contains(child.name) && body.contains("Only the person"))
+    }
+    try team.store.setPaused(false, missionID: child.id)
+    if held { try team.store.setPaused(false, missionID: parent.id) }
+    await team.queue.flushAll()
+    #expect(try team.store.unreadInbox(for: owner).allSatisfy { $0.id != item.id })
+    #expect(team.typed.count { $0.line.contains(item.id) } == (held ? 0 : 1))
   }
 }

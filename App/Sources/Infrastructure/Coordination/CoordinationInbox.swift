@@ -42,6 +42,15 @@ extension CoordinationStore {
       """, [agentID])
   }
 
+  func retirePauseNotice(of mission: String) throws {
+    try database.run(
+      """
+      UPDATE inbox_items SET header = json_set(header, '$.historical', json('true'))
+      WHERE json_extract(header, '$.kind') = 'mission_paused' AND json_extract(header, '$.mission') = ?
+        AND json_extract(header, '$.historical') IS NULL
+      """, [mission])
+  }
+
   func endPermissionNotice(id: String, pendingWrites: CoordinationPendingWrites) {
     retiringPermissionNotices.insert(id)
     pendingWrites.save(id: "end:" + id, onFailure: "Could not retire a permission request.", retry: .afterAnyFailure) {
@@ -73,7 +82,7 @@ extension CoordinationStore {
     default: return
     }
     guard let lead = try missionMembers(of: mission).first(where: \.isLead)?.agentID else { return }
-    var item = InboxItem(id: id, kind: .memberBlocked, sender: "Prowl", senderAgentID: sender, wake: true)
+    var item = InboxItem(id: id, kind: .memberBlocked, sender: "Prowl", senderAgentID: sender, wake: false)
     item.missionID = mission
     let text = "\(name) needs permission. Only the person can answer in that pane. Other work can continue."
     try send([TaskNotice(recipient: lead, item: item, body: text)], actor: "app")
@@ -139,9 +148,13 @@ extension CoordinationStore {
   func readInbox(id: String, for agentID: String) throws -> InboxReadPayload? {
     guard let (item, name) = try inboxEntry(id: id, for: agentID) else { return nil }
     // A missing file must leave the item unread.
-    var body = [.withdrawal, .noAnswer, .resultVoid, .missionClosed].contains(item.kind) ? "" : try readBody(name)
+    var body =
+      [.withdrawal, .noAnswer, .resultVoid, .missionClosed, .missionPaused].contains(item.kind)
+      ? "" : try readBody(name)
     if item.historical == true {
       body = try historicalBody(item)
+    } else if item.kind == .missionPaused, let id = item.missionID, let mission = try mission(id: id) {
+      body = "Prowl automatically paused “\(mission.name)” (\(id)). Only the person can resume it in the app."
     }
     if item.kind == .submission, item.historical != true, let version = item.task,
       let gate = try latestGate(version.id, submission: version.submission)
@@ -169,6 +182,7 @@ extension CoordinationStore {
   }
 
   private func historicalBody(_ item: InboxItem) throws -> String {
+    if item.kind == .missionPaused { return "This automatic pause notice is no longer current." }
     if item.kind == .memberBlocked { return "This permission request is no longer active." }
     if item.kind == .memberGone { return "The member returned after this notice. Check the current Mission status." }
     let note = "Historical submission. No decision required for this version."

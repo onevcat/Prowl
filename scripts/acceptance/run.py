@@ -2395,6 +2395,10 @@ class MissionReplay(InboxCommands):
         require(result["status"] == "queued", result)
         path = self.app.logs / self.panes[receiver] / "input"
         require(result["message_id"] not in path.read_text(), "A message woke the paused recipient")
+        require(self.status()["pause"]["waiting_inbox"] == 1, self.status())
+        notice, body = self.line(self.parent, "mission_paused")
+        require(notice["mission"] == self.mission and detail["name"] in body and "Only the person" in body, body)
+        self.end_turn(self.parent)
         self.held_loop = receiver, result["message_id"]
 
     def release_loop(self):
@@ -2434,7 +2438,11 @@ class MissionReplay(InboxCommands):
         self.after_local_edit("lead")
         signal("permission")
         wait_for("No permission notice", lambda: len(notices()) >= count)
-        item, body = self.line("lead", "member_blocked")
+        item = notices()[-1]
+        require(not item["wake"] and item["state"] == "queued", item)
+        path = self.app.logs / self.panes["lead"] / "input"
+        require(not path.exists() or item["id"] not in path.read_text(), "A permission request woke the lead")
+        body = self.ask("lead", "", "inbox", "read", item["id"])["body"]
         require(member in body and "permission" in body, body)
         signal("permission")
         require(len(notices()) == count and notices()[-1]["id"] == item["id"], notices())

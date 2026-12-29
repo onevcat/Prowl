@@ -371,17 +371,26 @@ extension CoordinationStore {
   func recordWake(in id: String, obligations: [String], at time: Date) throws {
     guard !pauses.automatic.contains(id), !obligations.isEmpty else { return }
     var pausesNow = false
+    var notice: TaskNotice?
     try database.transaction {
       try updateBody(of: id) { body in
         var wakes = body.wakes ?? MissionWakes()
         pausesNow = wakes.append(obligations, at: time)
         body.wakes = wakes
       }
-      if pausesNow { try event("mission.paused", id: id, actor: "app", at: time) }
+      guard pausesNow else { return }
+      try event("mission.paused", id: id, actor: "app", at: time)
+      if case .agent(let parent) = try mission(id: id)?.parent {
+        var item = InboxItem(id: UUID().uuidString, kind: .missionPaused, sender: "Prowl", wake: true)
+        item.missionID = id
+        try insertInbox(item, for: parent, name: "", actor: "app")
+        notice = TaskNotice(recipient: parent, item: item, body: "")
+      }
     }
     if pausesNow {
       pauses.apply("mission.paused", id: id, automatic: true)
       pausesChanged()
+      if let notice { offerQuestion(notice) }
     }
   }
 

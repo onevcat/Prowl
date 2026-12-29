@@ -49,10 +49,15 @@ any state. Any caller can read.
   `all` is true when the person paused all Missions. `individual` is `person` when the person paused this
   Mission separately, `automatic` when Prowl paused it after repeated wakes without progress, and absent
   otherwise. Both the global and individual pauses can apply. `waiting_reports` counts queued reports to the
-  parent agent, not reports that the person can already read and decide. `reason` tells the person how to
+  parent agent, not reports that the person can already read and decide. `waiting_inbox` is present when
+  other items are queued in member inboxes or notices about the child wait for its parent. It includes
+  silent notices but not tasks, read items, past prompts or the reports above. `reason` tells the person how to
   end the pause in Active Agents or the Command Palette. No agent command can end a pause. The text
   output shows this reason once. The summary starts with it and keeps the current description of the work.
-- A permission request in a member or workflow pane sends the lead one `member_blocked` inbox item.
+- An automatic pause puts one `mission_paused` item in the parent agent's inbox. It wakes that agent
+  once unless its own Mission is paused. The notice expires when the pause ends or the child closes.
+- A permission request in a member or workflow pane adds one silent `member_blocked` inbox item
+  for the lead. It does not start a turn or count as an automatic wake.
   The lead cannot answer it. When the prompt clears, the notice leaves the unread list. A read by ID
   returns `historical: true`. The lead does not receive a notice about its own pane. A failed turn
   shows a problem in the summary until a new turn starts or the pane closes.

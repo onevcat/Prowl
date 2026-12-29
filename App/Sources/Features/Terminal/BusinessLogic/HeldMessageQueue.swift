@@ -924,6 +924,6 @@ enum InboxPointer {
   static func message(_ item: InboxItem, recipient: String, target: String) -> CoordinationStore.HeldMessage {
     .init(
       id: item.id, sender: item.sender, target: target, text: line([item.id]), recipient: recipient,
-      hasNudge: [.question, .submission, .reminder, .memberBlocked].contains(item.kind))
+      hasNudge: [.question, .submission, .reminder, .missionPaused].contains(item.kind))
   }
 }

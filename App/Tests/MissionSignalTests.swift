@@ -32,7 +32,8 @@ struct MissionSignalTests {
     change(.blocked(.permission))
     await team.queue.flushAll()
     let first = try #require(try notices().first)
-    #expect(try notices().count == 1 && first.state == .queued)
+    #expect(try notices().count == 1 && first.state == .queued && !first.wake)
+    #expect(try summary(team, mission).text.contains("One inbox item is waiting"))
     #expect(try summary(team, mission).state == .needsYou)
     team.queue.targetChanged(dev, state: .working)
     try team.store.setPaused(false, missionID: mission)
@@ -43,8 +44,13 @@ struct MissionSignalTests {
     change(.childBlocked(.permission))
     await team.queue.flushAll()
     let next = try #require(try notices().first)
-    #expect(next.id != first.id && next.state == .delivered)
-    #expect(team.typed.count { $0.pane == lead && $0.line.contains(next.id) } == 1)
+    #expect(next.id != first.id && next.state == .queued && !next.wake)
+    #expect(!team.typed.contains { $0.pane == lead })
+    let message = InboxItem(id: "real", kind: .message, sender: "Peer", wake: true)
+    _ = try team.queue.enqueueInbox(message, body: "Work", target: lead.uuidString, recipient: owner)
+    await team.queue.flushAll()
+    let lines = team.typed.filter { $0.pane == lead }
+    #expect(lines.count == 1 && lines[0].line.contains(next.id) && lines[0].line.contains("real"))
     let body = try #require(try team.store.readInbox(id: next.id, for: owner)?.body)
     #expect(body.contains("dev-1") && body.contains("permission"))
     team.queue.targetChanged(lead.uuidString, state: .blocked, reason: .programStatus(.blocked(.permission)))
@@ -179,7 +185,7 @@ struct MissionSignalTests {
     await team.queue.flushAll()
     let items = try team.store.unreadInbox(for: owner)
     #expect(items.map(\.kind) == (active ? [.memberBlocked] : []))
-    #expect(team.typed.count { $0.pane == lead } == (active ? 1 : 0))
+    #expect(!team.typed.contains { $0.pane == lead })
   }
 
   @Test func aFailedWithdrawalCannotDeliverAStalePrompt() async throws {
@@ -206,5 +212,20 @@ struct MissionSignalTests {
     await team.queue.flushAll()
     #expect(!team.typed.contains { $0.line.contains(item.id) })
     #expect(try team.store.unreadInbox(for: owner).isEmpty)
+  }
+
+  @Test func permissionPromptsDoNotStartTurnsOrTripTheBreaker() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission.id
+    let lead = try team.pane(of: "lead", in: mission)
+    _ = try await team.assignTask("dev", "One", from: lead)
+    let dev = try team.pane(of: "dev-1", in: mission).uuidString
+    for _ in 1...20 {
+      team.queue.targetChanged(dev, state: .blocked, reason: .programStatus(.blocked(.permission)))
+      await team.queue.flushAll()
+      team.queue.targetChanged(dev, state: .idle)
+    }
+    #expect(!team.typed.contains { $0.pane == lead })
+    #expect(!team.store.pauses.holds(mission))
   }
 }

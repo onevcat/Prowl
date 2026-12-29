@@ -618,6 +618,8 @@ struct MissionTeamTests {
     team.close(lead)
     let notice = try #require(try team.store.unreadInbox(for: "root").first { $0.kind == .memberGone })
     #expect(notice.missionID == mission.id)
+    let record = try #require(try team.store.mission(id: mission.id))
+    #expect(try team.store.pauseStatus(of: record)?.reason.contains("One inbox item is waiting") == true)
     if recover {
       try team.queue.restoreInbox("root", at: root, moved: [])
       team.queue.delivering.remove(root.uuidString)

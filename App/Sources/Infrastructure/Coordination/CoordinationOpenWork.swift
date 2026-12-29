@@ -88,7 +88,7 @@ extension CoordinationStore {
   private func unreadWork(of agentID: String) throws -> [String] {
     try unreadInbox(for: agentID).filter { item in
       switch item.kind {
-      case .question, .submission, .reminder, .noAction, .memberBlocked: false
+      case .question, .submission, .reminder, .noAction, .missionPaused: false
       default: item.wake
       }
     }.map(\.id)

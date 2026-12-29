@@ -4018,6 +4018,7 @@
             "member_new_session",
             "result_void",
             "progress",
+            "mission_paused",
             "mission_closed"
           ]
         },
@@ -4968,6 +4969,7 @@
         "all": { "type": "boolean" },
         "individual": { "enum": ["person", "automatic"] },
         "waiting_reports": { "type": "integer", "minimum": 0 },
+        "waiting_inbox": { "type": "integer", "minimum": 1 },
         "reason": { "type": "string", "minLength": 1 }
       },
       "anyOf": [

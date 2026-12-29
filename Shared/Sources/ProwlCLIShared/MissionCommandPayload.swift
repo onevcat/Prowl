@@ -182,18 +182,21 @@ public struct MissionStatusPause: Codable, Sendable, Equatable {
   public let all: Bool
   public let individual: Individual?
   public let waitingReports: Int
+  public let waitingInbox: Int?
   public let reason: String
 
-  public init(all: Bool, individual: Individual?, waitingReports: Int, reason: String) {
+  public init(all: Bool, individual: Individual?, waitingReports: Int, waitingInbox: Int? = nil, reason: String) {
     self.all = all
     self.individual = individual
     self.waitingReports = waitingReports
+    self.waitingInbox = waitingInbox
     self.reason = reason
   }
 
   enum CodingKeys: String, CodingKey {
     case all, individual, reason
     case waitingReports = "waiting_reports"
+    case waitingInbox = "waiting_inbox"
   }
 }
 

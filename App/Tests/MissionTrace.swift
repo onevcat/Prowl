@@ -181,6 +181,8 @@ private final class MissionTracePlayer {
       swap(&sender, &receiver)
     }
     #expect(team.store.pauses.automatic.contains(mission))
+    let notice = try receive(.missionPaused, by: "parent")
+    #expect(notice.missionID == mission && notice.state == .delivered)
   }
 
   private func signal(_ action: String, member: String) async throws {
@@ -203,7 +205,8 @@ private final class MissionTracePlayer {
       team.queue.targetChanged(target, state: .blocked, reason: .programStatus(.blocked(.permission)))
     }
     await team.queue.flushAll()
-    try receive(.memberBlocked, by: "lead")
+    let notice = try receive(.memberBlocked, by: "lead", wake: false)
+    #expect(notice.state == .queued)
     #expect(try summary()?.first == "needs_you")
   }
 
@@ -486,9 +489,9 @@ private final class MissionTracePlayer {
 
   /// Reads the only new item of this kind.
   @discardableResult
-  private func receive(_ kind: InboxItem.Kind, by role: String) throws -> InboxItem {
+  private func receive(_ kind: InboxItem.Kind, by role: String, wake: Bool = true) throws -> InboxItem {
     let items = try team.store.unreadInbox(for: agent(role)).filter { $0.kind == kind }
-    try #require(items.count == 1 && items[0].wake, "\(items)")
+    try #require(items.count == 1 && items[0].wake == wake, "\(items)")
     _ = try team.store.readInbox(id: items[0].id, for: agent(role))
     return items[0]
   }
