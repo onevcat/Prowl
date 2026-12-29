@@ -135,6 +135,8 @@ nonisolated struct MissionRecord: Equatable {
   let seats: [MissionSeat]
   /// The name of the body with the instructions of the team.
   let protocolBody: String?
+  /// The person saw that the Mission is completed.
+  var isSeen = false
   /// The IDs of the members that ran at the last close.
   var membersAtClose: [String] = []
 }

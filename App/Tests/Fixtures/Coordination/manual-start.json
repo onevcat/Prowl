@@ -33,5 +33,6 @@
     ["completed", "second"]
   ],
   "restarts": {},
+  "summary": ["needs_you", "The lead sent the result. You must accept or return it."],
   "receipts": {}
 }

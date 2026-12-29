@@ -38,6 +38,7 @@ The runners resolve each alias to the ID returned at runtime. Do not put dates, 
 | `events` | Pairs of event kind and alias in commit order. Dispatch events omit the prefix. Message events keep `message.`. |
 | `restarts` | Points where the real app also quits and starts again, each with its reason. A point is an event such as `returned x`. A repeated event has a number: `completed x 2`. `inbox-states` adds the points in `deliveryStops`. The Swift harness ignores this field and quits after every event. |
 | `recorded` | Only in a recording: the commands that each agent sent, in order, and the ends of its turns. The runners ignore it. `record.py compare` shows how two recordings differ. |
+| `summary` | Only in a `mission` trace: the state and the line of `prowl mission status` after the last step, when each agent ended its turn. Absent when the Mission is closed then. |
 | `receipts` | Final summary by task alias, checked against the dispatch ID and worker pane. |
 
 A trigger can write at most one event. A worker receiving a dispatch must first
@@ -100,7 +101,8 @@ original app's preferences domain in use.
 
 Run `make test` for the in-process harness and `make acceptance` for real panes.
 The in-process harness also runs once per nonempty event prefix. The real app runs only the prefixes in
-`restarts`, or all of them with `--all`. Restart reads the
+`restarts`, or all of them with `--all`. The events of one step in a `mission` trace are the same stop, so
+`--all` runs it once, with the name of the last event. Restart reads the
 same database with no live workers. A completed receipt survives unchanged and
 a pending dispatch produces one interruption. A task that was already interrupted keeps its
 cause and writes no event. Each inline message still held at quit

@@ -36,6 +36,8 @@ final class MissionTeamFixture {
   /// The agents whose sessions cannot continue.
   var failingResumes: Set<String> = []
   var working: Set<UUID> = []
+  /// The time of each launch.
+  var now = Date.now
   var background: Set<UUID> = []
   private(set) var typed: [(pane: UUID, line: String)] = []
   private(set) var createdWorktrees: [String] = []
@@ -74,6 +76,15 @@ final class MissionTeamFixture {
     dispatches = AgentDispatchStore(coordination: store)
     queue = HeldMessageQueue(store: store, clock: TestClock(), collect: {})
     connect()
+  }
+
+  /// The files of the texts, as after a fault of the disk.
+  func removeBodies() throws {
+    let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)
+    for case let file as URL in try #require(files)
+    where file.deletingLastPathComponent().lastPathComponent == "coordination-bodies" {
+      try FileManager.default.removeItem(at: file)
+    }
   }
 
   // MARK: - Panes
@@ -418,6 +429,7 @@ final class MissionTeamFixture {
         guard fault != .launch else { return .failure(.createFailed("No tab")) }
         launches.append(request)
         let pane = UUID()
+        queue.agentLaunched(in: pane.uuidString, at: now)
         if let resume = request.resume {
           waiting[resume.agentID] = pane
           agents.append((pane, nil))
