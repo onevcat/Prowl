@@ -1421,6 +1421,14 @@ struct ProwlApp: App {
         let pane = target.resource == .pane ? UUID(uuidString: target.target.paneID) : nil
         return cliTerminalWork(state.unattendedCloseCheck(of: [TerminalTabID(rawValue: tabID)], pane: pane))
       },
+      waitingSteps: { target in
+        let tabID = UUID(uuidString: target.target.tabID).map(TerminalTabID.init(rawValue:))
+        let tree = tabID.flatMap { terminalManager.stateIfExists(for: target.target.worktreeID)?.trees[$0] }
+        let panes =
+          target.resource == .pane
+          ? [target.target.paneID].compactMap(UUID.init(uuidString:)) : tree?.leaves().map(\.id) ?? []
+        return appStore.state.workflowRuns.waitingSteps(in: Set(panes))
+      },
       isPromptOpen: { TerminalCloseConfirmationGate.isPresenting })
     let lifecycleHandler = LifecycleCommandHandler(
       resolveCreateTarget: resolveTabTarget,

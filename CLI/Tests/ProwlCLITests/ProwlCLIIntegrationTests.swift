@@ -1152,12 +1152,15 @@ final class ProwlCLIIntegrationTests: XCTestCase {
       error: CommandError(
         code: CLIErrorCode.closeProtected, message: "Prowl did not close the pane.",
         details: try RawJSON(
-          encoding: WorktreeProtectedDetails(panes: [.init(id: "P1", tabID: "T1", reasons: [.agentActive])]))))
+          encoding: CloseProtectedDetails(
+            panes: [.init(id: "P1", tabID: "T1", reasons: [.agentActive])],
+            workflowSteps: [.init(runID: "R1", step: "review", role: "reviewer", paneID: "P2")]))))
     let (_, failure) = try runWithMockServer(
       socketPath: temporarySocketPath(suffix: "close-protected"), response: refused, args: ["close", "p1", "--no-color"])
     XCTAssertNotEqual(failure.exitCode, 0)
     XCTAssertTrue(failure.stderr.contains("error [CLOSE_PROTECTED]:"), failure.stderr)
     XCTAssertTrue(failure.stderr.contains("  pane P1: agent_active"), failure.stderr)
+    XCTAssertTrue(failure.stderr.contains("  pane P2: workflow run R1, step review, role reviewer"), failure.stderr)
   }
 
   func testCreateProfileFailsClosedWhenTheAppOmitsLaunchMetadata() throws {

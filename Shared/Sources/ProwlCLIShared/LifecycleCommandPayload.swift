@@ -37,6 +37,44 @@ nonisolated public struct LifecycleCommandWarning: Codable, Sendable, Equatable 
   }
 }
 
+/// A step of a workflow run that waits for a delivery from the agent of a pane.
+nonisolated public struct CloseProtectedWorkflowStep: Codable, Sendable, Equatable {
+  public let runID: String
+  public let step: String
+  public let role: String
+  public let paneID: String
+
+  enum CodingKeys: String, CodingKey {
+    case step, role
+    case runID = "run_id"
+    case paneID = "pane_id"
+  }
+
+  public init(runID: String, step: String, role: String, paneID: String) {
+    self.runID = runID
+    self.step = step
+    self.role = role
+    self.paneID = paneID
+  }
+}
+
+/// The `details` of a `CLOSE_PROTECTED` error: what stops the close.
+nonisolated public struct CloseProtectedDetails: Codable, Sendable, Equatable {
+  /// The panes with terminal work, as in a `WORKTREE_PROTECTED` error.
+  public let panes: [WorktreeProtectedPane]
+  public let workflowSteps: [CloseProtectedWorkflowStep]
+
+  enum CodingKeys: String, CodingKey {
+    case panes
+    case workflowSteps = "workflow_steps"
+  }
+
+  public init(panes: [WorktreeProtectedPane], workflowSteps: [CloseProtectedWorkflowStep]) {
+    self.panes = panes
+    self.workflowSteps = workflowSteps
+  }
+}
+
 public struct LifecycleCommandPayload: Codable, Sendable, Equatable {
   public let resource: LifecycleResource
   public let anchor: TabTarget?

@@ -170,8 +170,8 @@ nonisolated public enum CLIErrorCode {
   // Lifecycle
   public static let createFailed = "CREATE_FAILED"
   public static let closeFailed = "CLOSE_FAILED"
-  /// `close` from an agent without `--force`: the target has work that Prowl protects.
-  /// `details.panes` names the panes and the reasons. Nothing changed.
+  /// `close` from an agent without `--force`: the target has work that Prowl protects, or
+  /// a workflow step waits for its agent. The details are `CloseProtectedDetails`. Nothing changed.
   public static let closeProtected = "CLOSE_PROTECTED"
   public static let profileNotFound = "PROFILE_NOT_FOUND"
   public static let profileNotUnique = "PROFILE_NOT_UNIQUE"

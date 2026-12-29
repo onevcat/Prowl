@@ -169,7 +169,7 @@ public struct WorktreeProtectedPane: Codable, Sendable, Equatable {
   }
 }
 
-/// The `details` of a `WORKTREE_PROTECTED` or `CLOSE_PROTECTED` error: the protected panes.
+/// The `details` of a `WORKTREE_PROTECTED` error: the protected panes of the worktree.
 public struct WorktreeProtectedDetails: Codable, Sendable, Equatable {
   public let panes: [WorktreeProtectedPane]
 
