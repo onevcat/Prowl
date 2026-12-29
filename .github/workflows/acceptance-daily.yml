@@ -10,6 +10,7 @@ on:
   workflow_dispatch:
   # Try a change of this file before it merges.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - .github/workflows/acceptance-daily.yml
 
@@ -19,6 +20,7 @@ concurrency:
 
 jobs:
   acceptance:
+    if: github.event.pull_request.draft != true
     strategy:
       # A failure in one shard must not stop the others.
       fail-fast: false
@@ -80,7 +82,7 @@ jobs:
   # artifacts of all attempts.
   report:
     needs: acceptance
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.acceptance.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

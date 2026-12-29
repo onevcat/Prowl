@@ -13,6 +13,7 @@ on:
       - scripts/select_ios_simulator.py
       - .github/workflows/mirror-ios.yml
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - Mirror/iOS/**
       - Mirror/Shared/**
@@ -33,6 +34,7 @@ jobs:
   # setup-macos. It also must not save the setup-macos caches, or it would take the cache keys
   # of the Mac app job.
   mirror-ios:
+    if: github.event.pull_request.draft != true
     # Use the same Xcode as the Mac app job (see test.yml).
     runs-on: xcode-27
     timeout-minutes: 20

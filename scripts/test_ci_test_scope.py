@@ -19,18 +19,18 @@ class TestScope(unittest.TestCase):
         for group in [[path] for path in paths] + [paths]:
             with self.subTest(group=group):
                 self.assertEqual(scope.select_jobs(group),
-                                 dict(checks=False, app=False, cli=False, acceptance=False))
+                                 dict(checks=False, app=False, cli=False))
 
     def test_mixed_changes_and_unknown_diffs_keep_the_existing_scope(self):
-        all_jobs = dict(checks=True, app=True, cli=True, acceptance=True)
+        all_jobs = dict(checks=True, app=True, cli=True)
         for paths in [[], ["Mirror/iOS/X.swift", "Makefile"], [".github/workflows/mirror-x/nested.yml"]]:
             self.assertEqual(scope.select_jobs(paths), all_jobs)
         self.assertEqual(scope.select_jobs(["docs-ai/plan.md", "App/Sources/Domain/CoordinationMachine.swift"]),
-                         dict(checks=True, app=True, cli=False, acceptance=True))
+                         dict(checks=True, app=True, cli=False))
         self.assertEqual(scope.select_jobs(["README.md", "docs/components/test.md"]),
-                         dict(checks=True, app=False, cli=False, acceptance=False))
+                         dict(checks=True, app=False, cli=False))
         self.assertEqual(scope.select_jobs(["App/Sources/Views/X.swift"]),
-                         dict(checks=True, app=True, cli=False, acceptance=False))
+                         dict(checks=True, app=True, cli=False))
 
     def test_docs_still_get_the_checks_job(self):
         self.assertEqual(scope.jobs(["README.md", "docs/components/test.md", "docs-ai/016/design.md"]), (False, False))
@@ -65,36 +65,8 @@ class TestScope(unittest.TestCase):
             for missing in ["", "0" * 40, "HEAD", git("rev-parse", "HEAD")]:
                 self.assertEqual(scope.jobs(scope.changed_paths(missing, tmp)), (True, True))
 
-    def test_a_draft_defers_only_a_required_pack(self):
-        needed = dict(checks=True, app=True, cli=False, acceptance=True)
-        self.assertEqual(scope.defer_acceptance(needed, True), dict(needed, acceptance="draft"))
-        self.assertEqual(scope.defer_acceptance(needed, False), needed)
-        unneeded = dict(needed, acceptance=False)
-        self.assertEqual(scope.defer_acceptance(unneeded, True), unneeded)
-
-    def test_acceptance_covers_coordination_and_its_boundaries(self):
-        for path in [
-            "App/Sources/Features/App/Reducer/AppFeature.swift",
-            "App/Sources/Features/App/Models/LaunchRestoreMode.swift",
-            "App/Sources/Features/Repositories/Reducer/RepositoriesFeature+CoreReducer.swift",
-            "App/Sources/Features/Repositories/Reducer/RepositoriesFeature+RepositoryManagement.swift",
-            "App/Sources/Features/Settings/BusinessLogic/UserGlobalSettingsStore.swift",
-            "App/Sources/Features/Settings/Models/UserGlobalSettings.swift",
-            "App/Sources/Domain/Workflow/WorkflowRunMachine.swift",
-            "App/Sources/Features/Terminal/BusinessLogic/AgentDispatchStore.swift",
-            "App/Sources/CLIService/CLICommandContext.swift",
-            "App/Sources/Domain/Coordination/Store.swift",
-            "App/Sources/Domain/AgentDetection/DetectedAgent.swift",
-            "App/Sources/Features/Settings/BusinessLogic/SettingsFilePersistence.swift",
-            "App/Sources/Clients/Git/GitClient.swift", "App/Sources/App/WindowSurfacing.swift",
-            "Shared/Sources/ProwlCLIShared/InputModels.swift", "CLI/Sources/prowl/Commands/AgentsHookCommand.swift",
-            "scripts/acceptance/stub.swift", "Makefile", ".github/workflows/test.yml",
-        ]:
-            with self.subTest(path=path):
-                paths = ["README.md", path]
-                self.assertTrue(scope.acceptance(paths))
-                # The first app slice supplies the Debug product for acceptance.
-                self.assertTrue(scope.jobs(paths)[0])
-        self.assertTrue(scope.acceptance([]))
-        self.assertFalse(scope.acceptance(["docs/test.md", "App/Sources/Features/Settings/Views/X.swift"]))
-        self.assertFalse(scope.acceptance(["App/Sources/Clients/Github/X.swift", "App/Sources/App/X.swift"]))
+    def test_a_draft_keeps_only_the_checks(self):
+        for paths, checks in [(["Makefile"], True), (["docs-ai/plan.md"], False)]:
+            selected = scope.select_jobs(paths)
+            self.assertEqual(scope.defer_draft(selected, True), dict(checks=checks, app=False, cli=False))
+            self.assertEqual(scope.defer_draft(selected, False), selected)

@@ -3684,7 +3684,7 @@ def run_pack(bundle, names, export_window=None, shard=None, every=False, backgro
         index, count = shard
         manifest = shards.Manifest(output / "manifest.json", index, count)
         tag = f"[shard {index}/{count}] "
-        names = shards.assign(plan(names, every), count, every=every)[index]
+        names = shards.assign(plan(names, every), count)[index]
         print(f"{tag}{', '.join(names)}", flush=True)
     for name in names if every else ():
         for event, stop in merged_stops(load_scenario(name)).items():
