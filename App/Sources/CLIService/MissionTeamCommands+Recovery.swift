@@ -6,6 +6,10 @@ extension MissionTeamCommands {
   /// Runs the command as the person. Returns nil when the lead is back, or why it is not.
   func recover(_ missionID: String, _ recovery: MissionRecovery) async -> String? {
     do {
+      // The CLI can bring the lead back before the app removes the button. "New Session" would close that lead.
+      guard let mission = try store.mission(id: missionID),
+        try store.missionFacts(of: mission, needsYou: []).recoveries.contains(recovery)
+      else { return String(localized: "This Mission changed, so nothing started.") }
       switch recovery {
       case .resumeMission: _ = try await resumeTree(missionID, context: .app)
       case .resumeLead: _ = try await assignLead(of: missionID, .resume)

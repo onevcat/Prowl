@@ -26,16 +26,14 @@ nonisolated struct NeedsYouItem: Equatable, Identifiable, Sendable {
   /// The gate attempt of the submission. An answer must name it too. Nil when the submission has no gate.
   var attempt: Int?
 
-  /// A new submission of the same task is a new item for the person, and so is a new gate attempt.
+  /// A new submission of the same task is a new item for the person, and so are a new gate attempt and a new loss of
+  /// the lead. A resume that fails again is not a new loss, so it shows its failure in the same item.
   var version: String {
+    if case .leadGone(let event, _) = kind { return "\(id).\(event)" }
     if let attempt { return "\(id).gate-\(attempt)" }
     guard case .result = kind, let task else { return id }
     return "\(id).\(task.assignment).\(task.submission ?? 0)"
   }
-
-  /// What the person gets one reminder for. A resume that fails again shows its failure in the same item, so only the
-  /// reminder knows which loss of the lead it is about.
-  var reminder: String { if case .leadGone(let event, _) = kind { "\(version).\(event)" } else { version } }
 
   var takesText: Bool { if case .leadGone = kind { false } else { true } }
 
@@ -73,7 +71,8 @@ nonisolated enum NeedsYouDecision: Equatable, Sendable {
 
   case text(question: String, String)
   case task(TaskInput.Action, InboxItem.TaskVersion, attempt: Int?, Subject, reason: String?)
-  case recover(mission: String, MissionRecovery)
+  /// `event` is the loss of the lead that the person saw.
+  case recover(mission: String, event: Int, MissionRecovery)
 
   init?(_ answer: NeedsYouAnswer, to item: NeedsYouItem, text: String) {
     let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -93,7 +92,8 @@ nonisolated enum NeedsYouDecision: Equatable, Sendable {
       case .accept: decide(.accept)
       case .return: decide(.return)
       case .cancel: decide(.cancel)
-      case .recover(let recovery): item.missionID.map { .recover(mission: $0, recovery) }
+      case .recover(let recovery):
+        if case .leadGone(let event, _) = item.kind { .recover(mission: item.id, event: event, recovery) } else { nil }
       }
     guard let decision else { return nil }
     self = decision

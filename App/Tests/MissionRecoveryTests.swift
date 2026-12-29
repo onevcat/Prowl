@@ -78,7 +78,10 @@ struct MissionRecoveryTests {
     // The lead has no pane to open.
     #expect(item.agentID == nil)
     let decision = try #require(NeedsYouDecision(.recover(recovery), to: item, text: ""))
-    #expect(decision == .recover(mission: mission, recovery))
+    guard case .recover(mission, _, recovery) = decision else {
+      Issue.record("Wrong decision: \(decision)")
+      return
+    }
     #expect(await list.answer(decision) == nil)
     list.refresh()
     #expect(try list.items.isEmpty && facts().recoveries.isEmpty)
@@ -103,21 +106,23 @@ struct MissionRecoveryTests {
     list.changed = { new += $1 }
     team.close(try lead)
     list.refresh()
-    let version = try #require(list.items.first?.version)
+    let item = try #require(list.items.first)
+    let version = item.version
+    let decision = try #require(NeedsYouDecision(.recover(.resumeLead), to: item, text: ""))
     team.failingResumes = ["lead"]
     for _ in 1...2 {
-      let failure = try #require(await list.answer(.recover(mission: mission, .resumeLead)))
+      let failure = try #require(await list.answer(decision))
       #expect(!failure.message.isEmpty && failure != .other)
       list.refresh()
       #expect(list.items.map(\.version) == [version])
     }
     #expect(new.count == 1)
     team.failingResumes = []
-    #expect(await list.answer(.recover(mission: mission, .resumeLead)) == nil)
+    #expect(await list.answer(decision) == nil)
     team.close(try lead)
     list.refresh()
-    // The next loss is news about the same Mission.
-    #expect(new.count == 2 && list.items.map(\.version) == [version])
+    // The next loss is a new item about the same Mission.
+    #expect(new.count == 2 && list.items.map(\.id) == [mission] && list.items.first?.version != version)
   }
 
   @Test func aFailedResumeOfTheTreeNamesTheCauseOfTheLead() async throws {
@@ -139,6 +144,26 @@ struct MissionRecoveryTests {
     async let second = recover(.resumeLead)
     _ = await (first, second)
     #expect(team.launches.count == count + 1)
+  }
+
+  /// The CLI brings the lead back, and the click comes before the app removes the buttons.
+  @Test(arguments: [MissionRecovery.resumeLead, .newSession])
+  func aLateClickDoesNotReplaceTheLead(recovery: MissionRecovery) async throws {
+    let list = makeList()
+    team.close(try lead)
+    list.refresh()
+    let item = try #require(list.items.first)
+    let decision = try #require(NeedsYouDecision(.recover(recovery), to: item, text: ""))
+    #expect(await recover(.resumeLead) == nil)
+    let (pane, count) = (try lead, team.launches.count)
+    #expect(await list.answer(decision) == .changed)
+    // The row in the sidebar has no event, but the lead is there.
+    #expect(await recover(recovery) != nil)
+    #expect(try lead == pane && team.launches.count == count)
+    // The lead is gone again. The person did not see this loss.
+    team.close(pane)
+    #expect(await list.answer(decision) == .changed)
+    #expect(team.launches.count == count)
   }
 
   // MARK: - With other things that wait
