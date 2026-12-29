@@ -95,6 +95,21 @@ struct MissionSummaryTests {
     expect("dev-1 is working. 0 of 1 tasks accepted.")
   }
 
+  @Test func anInterruptedMissionSaysWhyAndWhatToDo() throws {
+    var facts = MissionFacts(state: .interrupted, members: [.init(party: .lead, state: .gone)])
+    func text() -> String? { MissionSummary(facts)?.text }
+    #expect(text() == "Prowl quit while the Mission ran. Resume the lead to continue.")
+    facts.isReopened = true
+    #expect(text() == "The Mission opened again, but its lead did not start. Resume the lead to continue.")
+    facts.members[0].state = .starting
+    #expect(MissionSummary(facts)?.state == .running && text() == "The lead is starting.")
+    // The same is true for a resume after a quit.
+    facts.isReopened = false
+    #expect(MissionSummary(facts)?.state == .running && text() == "The lead is starting.")
+    facts = MissionFacts(members: [.init(party: .lead, state: .gone)], tasks: [.init(isBrief: true, holder: .lead)])
+    #expect(text() == "The lead is gone, and its work is not finished. Resume the lead to continue.")
+  }
+
   @Test func aProblemNamesWhatCannotContinue() throws {
     var result = try Self.summary { $0.members[0].state = .gone }
     #expect(result.state == .problem && result.reason == .leadGone)

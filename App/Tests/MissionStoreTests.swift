@@ -246,6 +246,19 @@ struct MissionStoreTests {
     }
   }
 
+  @Test func onlyALaunchWithNoPaneGivesItsPlaceBack() throws {
+    defer { cleanUp() }
+    let store = try CoordinationStore(baseDirectory: root)
+    try launch(registration("m1", makeWorktree("one")), in: store) { ("a0", UUID()) }
+    let place = MissionPlace.pane(detail: "")
+    let launches = try store.reserve([place, place], in: "m1")
+    try store.bind(launches[0], to: UUID(), agentID: nil)
+    for launch in launches { store.release(launch, onlyUnstarted: true, pendingWrites: writes) }
+    #expect(try livePlaces(store) == 2)
+    store.release(launches[0], pendingWrites: writes)
+    #expect(try livePlaces(store) == 1)
+  }
+
   @Test func theTwentyFirstLivePlaceIsRefusedUntilOneEnds() throws {
     defer { cleanUp() }
     let store = try CoordinationStore(baseDirectory: root)

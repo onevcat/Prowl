@@ -13,6 +13,8 @@ nonisolated struct MissionMachine {
     /// of a new session comes before the lead is back.
     case newTask
     case close(openChildren: [String])
+    /// The places of the members are reserved. The lead then brings it to `running`.
+    case reopen
   }
 
   let state: MissionState
@@ -24,7 +26,7 @@ nonisolated struct MissionMachine {
       guard children.isEmpty else { throw MissionRefusal.openChildren(children) }
       return .closed
     case (.leadStarted, .starting), (.leadStarted, .interrupted), (.newTask, .completed): return .running
-    case (.restart, .running): return .interrupted
+    case (.restart, .running), (.reopen, .closed): return .interrupted
     // The person can accept a result while the lead is not resumed. A close stays final.
     case (.accepted, .running), (.accepted, .interrupted): return .completed
     case (.leadStarted, .running), (.leadStarted, .completed),
@@ -68,6 +70,10 @@ nonisolated enum MissionRefusal: Error, Equatable {
   case notFound
   case wrongState(MissionState)
   case openChildren([String])
+  /// The Mission of the parent agent is closed.
+  case parentClosed(String)
+  /// The Mission closed before its lead had a session, so a reopen has nothing to continue.
+  case neverStarted
   /// The launch was released, or another launch replaced it.
   case launchEnded
   case memberNotGone
@@ -131,6 +137,8 @@ nonisolated struct MissionRecord: Equatable {
   let protocolBody: String?
   /// The person saw that the Mission is completed.
   var isSeen = false
+  /// The IDs of the members that ran at the last close.
+  var membersAtClose: [String] = []
 }
 
 /// One reserved place among the live members. A new launch of a member has a new ID.
