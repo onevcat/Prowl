@@ -2042,7 +2042,7 @@ class MissionReplay(InboxCommands):
         app = self.app
         app.env["PROWL_MISSIONS"] = "1"
         has_workflow = any(step[0] == "workflow" for step in self.case["steps"])
-        if self.case.get("reminders") or has_workflow:
+        if self.case.get("reminders") or has_workflow or ["release-loop"] in self.case["steps"]:
             app.env["PROWL_ACCEPTANCE_REMINDERS"] = "1"
         if self.case.get("reminders"):
             (app.root / "notify").touch()
@@ -2327,6 +2327,15 @@ class MissionReplay(InboxCommands):
         # A stub adds the number of its turn.
         return [json.loads(re.sub(r"(Stub [a-z]+) [0-9]+", r"\1", line)) for line in lines]
 
+    def dock(self):
+        return [entry["dock"] for entry in self.reminders() if "dock" in entry][-1]
+
+    def one_reminder(self, title):
+        """The person got this reminder one time, also after a restart."""
+        wait_for(f"No reminder: {title}", lambda: title in [entry.get("text") for entry in self.reminders()])
+        time.sleep(1)  # A second reminder would come soon after the first.
+        require([entry.get("text") for entry in self.reminders()].count(title) == 1, self.reminders())
+
     def begin_silence(self):
         """The person asked the parent for the team. The end of that turn is a reminder, also while the parent waits."""
         self.end_turn(self.parent)
@@ -2556,6 +2565,7 @@ class MissionReplay(InboxCommands):
         require(result["status"] == "queued", result)
         path = self.app.logs / self.panes[receiver] / "input"
         require(result["message_id"] not in path.read_text(), "A message woke the paused recipient")
+        self.one_reminder(f"Prowl paused {detail['name']}")
         require(self.status()["pause"]["waiting_inbox"] == 1, self.status())
         notice, body = self.line(self.parent, "mission_paused")
         require(notice["mission"] == self.mission and detail["name"] in body and "Only the person" in body, body)
@@ -2564,7 +2574,9 @@ class MissionReplay(InboxCommands):
 
     def release_loop(self):
         receiver, key = self.held_loop
+        dock = self.dock()
         self.change_pause("continue-team", self.mission, False)
+        wait_for("The Dock still counts the pause", lambda: self.dock() == dock - 1)
         item, _ = self.line(receiver, "message")
         require(item["id"] == key, item)
         self.end_turn(receiver)
@@ -2732,6 +2744,8 @@ class MissionReplay(InboxCommands):
         result = self.ask("person", "", "mission", "resume", self.mission)
         mission, = result["missions"]
         require(mission["pause"]["individual"] == "automatic", mission)
+        self.one_reminder(f"Prowl paused {self.status()['name']}")
+        require(self.dock() == 1, "The Dock does not count the pause after a restart")
         members = {m["name"]: m for m in mission["members"]}
         require(set(members) == {"lead", "dev-1"}, members)
         for name, expected, mode in [("lead", "new_session", "wait"), ("dev-1", "resumed", "resume")]:
@@ -3312,6 +3326,7 @@ exec "$PROWL_STUB_ROOT/prowl-stub" --reviewer
         self.finish_member_turn()
 
     def play(self, stop):
+        self.app.env["PROWL_ACCEPTANCE_REMINDERS"] = "1"
         self.setup()
         result = self.ask("person", "", "mission", "start", "--adhoc", "--seat", "lead=Acceptance",
                           "--seat", "dev=Acceptance", "--gate", "dev=prowl.review-loop")
@@ -3394,7 +3409,10 @@ exec "$PROWL_STUB_ROOT/prowl-stub" --reviewer
         notices = [item for owner, item in self.inspect()[1] if owner == self.agent_ids["lead"]
                    and item["kind"] == "message" and item.get("task", {}).get("id") == task]
         require(len(notices) == 1, notices)
+        self.one_reminder(f"{self.status()['name']}: the gate prowl.review-loop needs your attention")
+        dock = self.dock()
         self.ask("lead", "", "task", "gate", task, "--assignment", "1", "--submission", "1", "--attempt", "1", "--cancel")
+        wait_for("The Dock still counts the gate", lambda: self.dock() == dock - 1)
         wait_for("Gate still running", lambda: self.attempts()[0][1] == "cancelled")
         self.check_role_cleanup()
 

@@ -198,7 +198,7 @@ nonisolated extension NeedsYouItem {
     case .result(.succeeded): String(localized: "\(name) has a result")
     case .result(.failed): String(localized: "\(name) could not do its work")
     case .leadGone: String(localized: "The lead of \(name) is gone")
-    case .gate(let workflow, _): String(localized: "\(name) needs you in the gate “\(workflow)”")
+    case .gate(let workflow, _): String(localized: "\(name): the gate \(workflow) needs your attention")
     case .paused: String(localized: "Prowl paused \(name)")
     }
   }

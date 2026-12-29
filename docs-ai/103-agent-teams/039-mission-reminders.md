@@ -45,6 +45,9 @@ person takes part in it.
 - **The run of a workflow reports the prompt of its role too.** The first of the agent, the run
   and the Mission is the only one. When Prowl did not see the prompt yet, the report of the run holds back the others
   only for 5 seconds, because no end of the prompt is sure to come.
+- **A gate that stops for the prompt of its role** is an item in Needs You, and it reports the same prompt. The first of
+  the Mission and the gate is the only notification, and the Dock counts one. When the prompt ends but the gate still
+  waits for Retry, the item stays with no new notification.
 - **A run that a member started ends with no notification**, also when it skipped a step or reached its limit. The member
   gets the result. But a run that stopped for a different reason still makes its notification, for example when the
   agent of a role is gone. Only the person can continue it, and nothing in the Mission reports it. The `notify` step of a
@@ -58,7 +61,8 @@ person takes part in it.
   a session again, so a resume that fails again sends nothing. With a result that waits for a decision there is none:
   the result had its own. A member that gets a new session sends nothing to the person.
 - **The number of the Dock** is the number of worktrees with unread notifications, plus the open items, plus the panes
-  that show a prompt. The notification about a prompt does not count again. The setting of the Dock number applies to
+  that show a prompt. The notification about a prompt does not count again, and neither does a prompt in the pane of an
+  open item. The setting of the Dock number applies to
   all of these.
 
 ## Waiting

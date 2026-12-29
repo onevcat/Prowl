@@ -103,9 +103,9 @@ command ends a pause. A session resume does not end one either. The threshold is
 **Scope of [#1378](https://github.com/onevcat/Prowl/pull/1378).** The Mission summary and
 `mission status` explain the pause. The CLI reports `individual: automatic`. The menu and Command
 Palette show **End Automatic Pause**. The parent sees whether the person or Prowl paused the child.
-A separate change after #1347, #1364, #1377 and #1378 will add
-one Needs You item and one notification to the person per trip, not per member or per retry. Ending
-the automatic pause will clear that item.
+The person gets one Needs You item and one notification per trip, not per member or per retry
+([032](032-reports-and-needs-you.md#notifications-of-the-person)). Ending the automatic pause clears
+that item. Only the pause of all Missions delays its notification.
 
 If an agent started the Mission, a trip also puts one `mission_paused` item in that agent's inbox.
 The notice and pause commit together. The notice wakes the parent once, not the paused child. It
@@ -119,13 +119,14 @@ another notice. The first line of the reopen receipt says if the automatic pause
 current queued items in member inboxes and notices about the child queued for its parent. It includes
 silent items awaiting a line, not tasks, past prompts or items already delivered or read.
 
-The Mission body keeps a bounded window of timestamps and obligation IDs, not message text. A change
+The Mission body keeps a bounded window of timestamps, agent IDs and obligation IDs, not message text.
+The Needs You item reads the window to say who woke whom last, so a reopen of a paused Mission keeps it. A change
 to a task or an answer marks the progress boundary in the same transaction. A line counts once after
 Enter, even when it points to multiple inbox items. A recovery digest does not count. The window and
 the pause event commit together. If the write fails, retry the write, not the line. Use the original
 recipient and delivery time. A write from before the progress boundary cannot start the new count.
 A closed Mission counts no wakes, even if an agent resumes outside it. Reopening the Mission starts
-a new count but keeps an existing pause. Both reopening and ending an automatic pause exclude delayed
+a new count but keeps an existing pause. Then the count starts when the pause ends. Both reopening and ending an automatic pause exclude delayed
 writes from before that action. Resuming a session alone does not reset the count.
 
 When a member returns, retire its outstanding absence notices in the transaction that binds its pane.

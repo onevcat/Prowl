@@ -60,6 +60,8 @@ a gate use the member notification in 038. Clear the unread notice when the prom
 If the turn fails before the next working observation, replace the prompt with the failure.
 Retrying a failed launch step starts a new reviewer with a fresh delivery token. A message
 step retries in the same pane.
+The person gets each notice as an item in Needs You with one notification
+([032](032-reports-and-needs-you.md#notifications-of-the-person)).
 The workflow watchdog may observe a blocked pane later than the terminal detector. The
 integration of the two paths must handle either order, including a quick answer.
 
