@@ -371,6 +371,13 @@ private struct WorktreeRowInfoView: View {
       var segment = AttributedString(String(localized: "Merged"))
       segment.foregroundColor = PullRequestBadgeStyle.mergedColor
       result.append(segment)
+    } else if uncheckedGitlabHost != nil {
+      // In the place of the old status: a line of this width has no room for both.
+      appendSeparator()
+      var segment = AttributedString(
+        showsPullRequestTag ? String(localized: "Not updated") : String(localized: "MR not checked"))
+      segment.foregroundColor = .secondary
+      result.append(segment)
     } else if pullRequestState == "CLOSED" {
       appendSeparator()
       var segment = AttributedString(String(localized: "Closed"))
@@ -387,13 +394,6 @@ private struct WorktreeRowInfoView: View {
       appendSeparator()
       var segment = AttributedString(mergeReadiness.label)
       segment.foregroundColor = mergeStatusColor(mergeReadiness)
-      result.append(segment)
-    }
-    if uncheckedGitlabHost != nil {
-      appendSeparator()
-      var segment = AttributedString(
-        showsPullRequestTag ? String(localized: "Not updated") : String(localized: "MR not checked"))
-      segment.foregroundColor = .secondary
       result.append(segment)
     }
     return Text(result)

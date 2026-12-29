@@ -273,8 +273,14 @@ struct GitlabCLITests {
       let display = WorktreePullRequestDisplay(worktreeName: "feat", pullRequest: mergeRequest)
       #expect(display.pullRequestBadgeStyle?.text == "!7")
       #expect(PullRequestStatusModel(pullRequest: mergeRequest)?.badgeText == "!7")
+      let status = try #require(PullRequestStatusModel(pullRequest: mergeRequest)).statusText
+      let old = PullRequestStatusModel(pullRequest: mergeRequest, isUnchecked: true)
+      #expect(old?.statusText == "Not updated - \(status)")
     }
-    let pullRequest = makeFixturePullRequest(repo: "app")
+    let pullRequest = GithubPullRequest(
+      number: 1, title: "T", state: "OPEN", additions: 0, deletions: 0, isDraft: false, reviewDecision: nil,
+      mergeable: nil, mergeStateStatus: nil, updatedAt: nil, url: "https://github.com/octo/repo/pull/1",
+      headRefName: nil, baseRefName: "main", commitsCount: 1, authorLogin: nil, statusCheckRollup: nil)
     #expect(!pullRequest.isMergeRequest && pullRequest.reference == "#1")
   }
 

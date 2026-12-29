@@ -19,20 +19,8 @@ struct PullRequestStatusButton: View {
         if showsChecksRing {
           PullRequestChecksRingView(breakdown: breakdown)
         }
-        if let detailText = model.detailText {
-          Text(
-            commandKeyObserver.isPressed
-              ? openPullRequestLabel : detailText
-          )
+        Text(commandKeyObserver.isPressed ? openPullRequestLabel : model.statusText)
           .lineLimit(1)
-        } else if commandKeyObserver.isPressed {
-          Text(openPullRequestLabel)
-            .lineLimit(1)
-        }
-        if model.detailText == nil, !commandKeyObserver.isPressed {
-          Text(model.title)
-            .lineLimit(1)
-        }
       }
     }
     .font(.caption)
@@ -58,8 +46,10 @@ struct PullRequestStatusModel: Equatable {
   let title: String
   let checkBreakdown: PullRequestCheckBreakdown
   let detailText: String?
+  /// GitLab did not answer the last time, so the status can be old.
+  let isUnchecked: Bool
 
-  init?(pullRequest: GithubPullRequest?) {
+  init?(pullRequest: GithubPullRequest?, isUnchecked: Bool = false) {
     guard
       let pullRequest,
       Self.shouldDisplay(state: pullRequest.state, number: pullRequest.number)
@@ -70,6 +60,8 @@ struct PullRequestStatusModel: Equatable {
     self.number = pullRequest.number
     let state = pullRequest.state.uppercased()
     self.state = state
+    // A merge is final.
+    self.isUnchecked = isUnchecked && state != "MERGED"
     self.title = pullRequest.title
     if state == "MERGED" {
       self.detailText = nil
@@ -106,6 +98,11 @@ struct PullRequestStatusModel: Equatable {
     } else {
       self.detailText = isDraft ? "(Drafted)" : nil
     }
+  }
+
+  var statusText: String {
+    let text = detailText ?? title
+    return isUnchecked ? String(localized: "Not updated - \(text)") : text
   }
 
   var badgeText: String {

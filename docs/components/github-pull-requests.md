@@ -120,8 +120,9 @@ applies, with these differences:
   child pipelines. Both need a source branch in the same project, not in a fork.
 - Rows show `MR !12`, and the toolbar shows `!12`. Menus and commands still say "Pull Request".
 - Prowl waits 10 seconds for each project. A project that does not answer does not hold back the
-  others. Its rows say **MR not checked**, or **Not updated** next to the last known status, until
-  GitLab answers. Hold the pointer over the row to see the host. A row without this text and
+  others. Its rows say **MR not checked**, or **Not updated** in the place of the last known status,
+  until GitLab answers. The toolbar shows the last known status after "Not updated". Hold the
+  pointer over the text of the row to see the host. A row without this text and
   without a merge request has none.
 - With the merge strategy **Rebase**, `glab` first rebases the source branch on the server. This
   rewrites the commits of the remote branch, also when the merge then fails. The local branch
