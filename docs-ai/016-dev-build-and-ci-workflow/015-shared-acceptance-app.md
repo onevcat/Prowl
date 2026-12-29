@@ -27,8 +27,10 @@ tests, and all four ran a quarter of the acceptance pack. Medians of 17 runs tha
 - Four `scenarios` jobs start when both slices pass. They download the app, so they restore no
   caches and compile nothing except the stub agent.
 - A draft pull request does not run the pack. `scope` reports `acceptance=draft`, and the
-  `acceptance` check is skipped. A skipped check is not a pass: merge only when the pull request is
-  ready and all four `scenarios` jobs passed on its current head.
+  `acceptance` check is skipped. A skipped check is not a pass, but GitHub shows it as one. When the
+  change is in the scope of the pack, merge only when all four `scenarios` jobs and `acceptance`
+  passed in the newest ready run of the current head. A change outside of that scope has no
+  `scenarios` jobs.
 - main saves two App caches for each commit instead of four.
 
 ## Rejected
