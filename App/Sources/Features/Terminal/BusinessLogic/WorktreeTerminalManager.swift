@@ -137,7 +137,8 @@ final class WorktreeTerminalManager {
     heldMessages.activityChanged = { [weak missionList] in missionList?.schedule() }
     missionList.timeToLaunchEnd = { [weak heldMessages] in heldMessages?.timeToLaunchEnd() }
     missionList.pane = { [weak self] in self?.pane(at: $0) }
-    missionList.isViewed = { [weak self] pane in self?.states[pane.worktreeID]?.isViewedSurface(pane.surfaceID) == true
+    missionList.isViewed = { [weak self] pane in
+      self?.states[pane.worktreeID]?.isViewedInItsWindow(pane.surfaceID) == true
     }
     missionList.changed = { [weak self] in self?.emit(.missionsChanged($0)) }
     configureDispatchEvidence()
