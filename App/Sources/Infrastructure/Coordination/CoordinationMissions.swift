@@ -234,6 +234,7 @@ extension CoordinationStore {
       try database.run(
         "UPDATE mission_members SET agent_id = ?1 WHERE id = ?2 AND agent_id IN ('', ?1)", [agentID, memberID])
       try requireChange()
+      try retireAbsenceNotices(of: agentID)
       try setDismissed(false, memberID: memberID, of: mission.id)
       try event("member.started", id: memberID, actor: Self.actor)
       // The lead brings a new Mission to life, and one that a quit interrupted.

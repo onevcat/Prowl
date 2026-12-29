@@ -46,6 +46,7 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     case working([Party], accepted: Int, tasks: Int)
     case background([Party])
     // Waiting
+    case pausedMember(Party)
     case held(Party, messages: Int)
     case answer(asker: Party, receiver: Party)
     case returnLimit(MissionFacts.ReturnedTask, receiver: Party)
@@ -184,7 +185,7 @@ nonisolated extension MissionFacts {
     guard member.state == .live else { return member.state == .starting }
     return switch member.activity.launch {
     case .opening: true
-    case .ready: tasks.contains { $0.holder == member.party && $0.state == .open }
+    case .ready: pause == nil && tasks.contains { $0.holder == member.party && $0.state == .open }
     case .unseen, nil: false
     }
   }
@@ -286,6 +287,12 @@ nonisolated extension MissionFacts {
   fileprivate var waiting: Reason {
     // A queued report from a paused child does not mean the parent has a draft.
     if let task = tasks.first(where: \.isPausedChild) { return missing(task) }
+    if pause != nil, let member = members.first(where: { member in
+      member.state == .live && (member.activity.heldMessages > 0
+        || member.activity.launch == .ready && tasks.contains { $0.holder == member.party && $0.state == .open })
+    }) {
+      return .pausedMember(member.party)
+    }
     if let member = members.first(where: { $0.state == .live && $0.activity.heldMessages > 0 }) {
       return .held(member.party, messages: member.activity.heldMessages)
     }
@@ -407,6 +414,7 @@ nonisolated extension MissionSummary.Reason {
 
   private var waitingText: String {
     switch self {
+    case .pausedMember(let member): String(localized: "\(member.start) waits for the pause to end.")
     // The usual cause is a draft that somebody forgot.
     case .held(let member, let messages):
       (messages == 1

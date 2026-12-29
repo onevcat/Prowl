@@ -87,7 +87,7 @@ public struct InboxItem: Codable, Sendable, Equatable {
   /// The submission that has no decision, when a `noAction` notice is about one. `task` is then
   /// the task that it serves.
   public var undecided: TaskVersion?
-  /// Set on read or list when this notice no longer names a submission awaiting a decision.
+  /// The submission no longer awaits a decision, or the missing member returned.
   public var historical: Bool?
   public var question: QuestionReceipt?
   /// The Mission whose lead sent this report or passed this question on.

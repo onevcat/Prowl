@@ -31,6 +31,17 @@ extension CoordinationStore {
     try event("inbox.queued", id: item.id, actor: actor)
   }
 
+  /// Retire the old pointers when the member comes back. A later exit must not revive the first absence.
+  /// Keep the original entry for a reader that already has its ID. This is not a read by that agent.
+  func retireAbsenceNotices(of agentID: String) throws {
+    try database.run(
+      """
+      UPDATE inbox_items SET header = json_set(header, '$.historical', json('true'))
+      WHERE json_extract(header, '$.kind') = 'member_gone' AND json_extract(header, '$.sender_agent_id') = ?
+        AND json_extract(header, '$.state') != 'read' AND json_extract(header, '$.historical') IS NULL
+      """, [agentID])
+  }
+
   // Project the status at query time. A notice remains in the inbox after its task changes.
   private static let historicalSubmission = """
     json_extract(header, '$.kind') IN ('submission', 'reminder')
@@ -64,6 +75,7 @@ extension CoordinationStore {
       """
       SELECT header, \(forDelivery ? "0" : Self.historicalSubmission) FROM inbox_items
       WHERE agent_id = ? AND json_extract(header, '$.state') != 'read'
+        AND (json_extract(header, '$.kind') != 'member_gone' OR json_extract(header, '$.historical') IS NULL)
         AND (json_extract(header, '$.kind') NOT IN ('question', 'reminder')
           OR json_extract(header, '$.question.id') IS NULL
           OR EXISTS (SELECT 1 FROM questions
@@ -98,6 +110,7 @@ extension CoordinationStore {
   }
 
   private func historicalBody(_ item: InboxItem) throws -> String {
+    if item.kind == .memberGone { return "The member returned after this notice. Check the current Mission status." }
     let note = "Historical submission. No decision required for this version."
     guard let version = item.task, let number = version.submission, number > 0,
       let binding = try database.run("SELECT binding FROM dispatches WHERE id = ?", [version.id]).first?.first,

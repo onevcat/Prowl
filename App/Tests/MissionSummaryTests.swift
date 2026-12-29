@@ -498,6 +498,19 @@ struct MissionSummaryTests {
     #expect(try summary(fixture, parent.id).text.contains("accept or return"))
   }
 
+  @Test func aPausedLeadThatIsReadyWaitsForItsWorkInsteadOfStarting() throws {
+    var facts = MissionFacts(
+      pause: .init(all: true, individual: nil, waitingReports: 0, reason: "All Missions are paused."),
+      members: [.init(party: .lead, activity: .init(launch: .opening))], tasks: [.init(isBrief: true, holder: .lead)])
+    #expect(MissionSummary(facts)?.reason == .starting([.lead]))
+    facts.members[0].activity.launch = .ready
+    let summary = try #require(MissionSummary(facts))
+    #expect(summary.state == .problem)
+    #expect(summary.text.hasSuffix("The lead waits for the pause to end."))
+    facts.pause = nil
+    #expect(MissionSummary(facts)?.reason == .starting([.lead]))
+  }
+
   @Test func aPauseOutranksAnInterruptionButNotAPersonsDecision() async throws {
     let fixture = try MissionTeamFixture()
     let mission = try await fixture.start(from: fixture.person).mission
