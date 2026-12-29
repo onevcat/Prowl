@@ -101,8 +101,9 @@ out the `agent.*` events ([011](011-a6a-agent-resume.md#pr-1-durable-agent-recor
 `DISPATCH_INTERRUPTED` with the cause and the agent ID well before the timeout of the wait.
 
 `inbox-states` checks a forged ID, a single reminder at turn end, a blocked batch,
-a draft and replay of reads. Its restarts stop before insertion (the first queued write), after paste,
-after Enter and between the two deliveries of a batch. An item that was read before the quit must not
+a draft and replay of reads. The PR pack stops after paste, after Enter and between the two
+deliveries of a batch. The daily pack also stops before insertion (the first queued write).
+An item that was read before the quit must not
 appear in the input of the new pane. The second private launch locates the same
 stub only after its session resumes. This tests persistence and reuse of the original ID.
 Product builds cannot reconnect the inbox yet. See [017](017-inbox.md).
