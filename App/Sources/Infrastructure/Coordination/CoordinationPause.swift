@@ -155,6 +155,14 @@ extension CoordinationStore {
     return pauses.holds(task)
   }
 
+  /// The person can settle the item during the pause, but Prowl does not call them.
+  func holdsReminder(of item: NeedsYouItem) throws -> Bool {
+    switch item.kind {
+    case .question: try holdsInbox(item.id, for: Self.personID)
+    case .result: try holdsTask(item.id)
+    }
+  }
+
   func holdsObligation(_ item: Obligation, for agent: String) throws -> Bool {
     switch item.kind {
     case .question: try holdsInbox(item.record, for: agent)

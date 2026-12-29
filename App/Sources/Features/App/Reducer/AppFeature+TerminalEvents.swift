@@ -180,6 +180,14 @@ extension AppFeature {
         : String(localized: "\(count) agents stopped at quit. Open Active Agents to resume them.")
       return .merge(update, .send(.repositories(.showToast(.warning(message)))))
 
+    case .needsYouChanged(let items, let new):
+      return .merge(
+        [.send(.needsYou(.itemsChanged(items)))]
+          + new.map { attentionEffect($0.notification, agentID: $0.agentID, state: state) })
+
+    case .missionNotice(let notice):
+      return attentionEffect(notice.notification, agentID: notice.agentID, state: state)
+
     case .remoteAgentConsentNeeded(let worktreeID, let surfaceID, let destination):
       return reduceRemoteAgentConsentNeeded(
         worktreeID: worktreeID, surfaceID: surfaceID, destination: destination, state: &state)
@@ -234,17 +242,37 @@ extension AppFeature {
     if state.settings.muteNotificationsForActiveSurface && notification.isViewed {
       return .merge(effects)
     }
+    effects.append(
+      attentionEffect(state: state) {
+        await systemNotificationClient.send(
+          notification.title,
+          notification.body,
+          notification.worktreeID,
+          notification.surfaceID
+        )
+      }
+    )
+    return .merge(effects)
+  }
+
+  /// A Mission needs the person. A click on the banner opens the pane of the agent.
+  func attentionEffect(
+    _ notification: (title: String, body: String), agentID: String?, state: State
+  ) -> Effect<Action> {
+    let (title, body) = notification
+    return attentionEffect(state: state) {
+      let pane = agentID.flatMap(terminalClient.agentPane)
+      await systemNotificationClient.send(title, body, pane?.worktreeID, pane?.surfaceID)
+    }
+  }
+
+  /// The banner, or the sound when banners are off, and the bounce of the Dock icon.
+  private func attentionEffect(
+    state: State, banner: @escaping @MainActor @Sendable () async -> Void
+  ) -> Effect<Action> {
+    var effects: [Effect<Action>] = []
     if state.settings.systemNotificationsEnabled {
-      effects.append(
-        .run { _ in
-          await systemNotificationClient.send(
-            notification.title,
-            notification.body,
-            notification.worktreeID,
-            notification.surfaceID
-          )
-        }
-      )
+      effects.append(.run { _ in await banner() })
     }
     if state.settings.notificationSound != .never && !state.settings.systemNotificationsEnabled {
       let sound = state.settings.notificationSound

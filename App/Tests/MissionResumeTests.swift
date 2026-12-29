@@ -248,6 +248,26 @@ struct MissionResumeTests {
     #expect(body.contains("Member dev-2") && body.contains(tree.tasks[1]))
   }
 
+  /// The person reads the result of the command. Only a lead that is gone needs the person.
+  @Test func thePersonGetsNoItemAboutANewSession() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person, brief: "Ship it").mission.id
+    let lead = try #require(try team.store.missionMembers(of: mission).first?.agentID)
+    func kinds() throws -> [String] {
+      try team.store.database.run(
+        "SELECT json_extract(header, '$.kind') FROM inbox_items WHERE agent_id = ?", [CoordinationStore.personID]
+      ).map { $0[0] }
+    }
+    team.failingResumes = [lead]
+    try team.restart()
+    #expect(await team.run(.resume(id: mission), from: team.person).error != nil)
+    #expect(try kinds() == ["member_gone"])
+    (team.failingResumes, team.sessionless) = ([], [lead])
+    let payload = try await team.run(.resume(id: mission), from: team.person).get(MissionResumePayload.self)
+    #expect(results(payload.missions.first) == ["lead": .newSession])
+    #expect(try kinds() == ["member_gone"])
+  }
+
   @Test func aLeadWithNothingToDoDoesNotStart() async throws {
     let team = try MissionTeamFixture()
     let mission = try await team.start(from: team.person).mission.id

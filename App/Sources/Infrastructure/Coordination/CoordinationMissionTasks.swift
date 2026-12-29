@@ -114,8 +114,7 @@ extension CoordinationStore {
       || !obligations(of: agentID, hasBackgroundWork: false).isEmpty
   }
 
-  /// One notice for each agent that gave this member a task without a result, and for the parent when the lead is
-  /// gone. The person has no inbox: the log and the status show it.
+  /// One notice for each party that gave this member a task without a result, and for the parent when the lead is gone.
   func memberGoneNotices(memberID: String, reason: AgentRecord.GoneReason) throws -> [TaskNotice] {
     guard
       let row = try database.run("SELECT agent_id FROM mission_members WHERE id = ?", [memberID]).first,
@@ -125,13 +124,12 @@ extension CoordinationStore {
     let tasks = try dispatches(
       where: """
         json_extract(binding, '$.task.mission') = ? AND json_extract(binding, '$.agent_id') = ?
-          AND json_extract(binding, '$.task.giverAgentID') IS NOT NULL
           AND json_extract(binding, '$.task.decision') IS NULL AND state IN ('pending', 'interrupted', 'gone')
         """, [mission.id, row[0]])
-    var parent: String?
     // Without its lead a Mission stands still, also when the brief is submitted. A completed one has nothing to do.
-    if member.isLead, mission.state != .completed, case .agent(let id) = mission.parent { parent = id }
-    return givers(of: tasks, startingWith: parent).map { giver in
+    let needsLead = member.isLead && ![.completed, .closed].contains(mission.state)
+    let givers = self.givers(of: tasks, startingWith: needsLead ? Self.receiverID(mission.parent) : nil)
+    return givers.map { giver in
       var item = InboxItem(
         id: UUID().uuidString, kind: .memberGone, sender: "Prowl", senderAgentID: row[0], wake: true)
       item.missionID = mission.id
@@ -139,12 +137,13 @@ extension CoordinationStore {
         recipient: giver, item: item,
         body: Self.memberGoneText(
           member, reason: reason,
-          tasks: tasks.filter { $0.binding?.task?.giverAgentID == giver }))
+          tasks: tasks.filter { $0.binding?.task?.giverID == giver }))
     }
   }
 
+  /// The person can be one of them.
   func givers(of tasks: [AgentDispatchSnapshot], startingWith first: String?) -> [String] {
-    tasks.compactMap { $0.binding?.task?.giverAgentID }.reduce(into: first.map { [$0] } ?? []) { givers, giver in
+    tasks.compactMap { $0.binding?.task?.giverID }.reduce(into: first.map { [$0] } ?? []) { givers, giver in
       if !givers.contains(giver) { givers.append(giver) }
     }
   }

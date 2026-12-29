@@ -548,6 +548,12 @@ struct ProwlApp: App {
       resumeAgent: { agentID in
         await terminalManager.agentRecords.resumeAgent(agentID)
       },
+      answerNeedsYou: { decision in
+        await terminalManager.needsYou.answer(decision)
+      },
+      agentPane: { agentID in
+        terminalManager.pane(ofAgent: agentID)
+      },
       setMissionPause: { command in
         guard let store = terminalManager.missions else { return false }
         do {
@@ -1564,6 +1570,13 @@ struct ProwlApp: App {
     terminalManager.agentRecords.resumeAgent = { [weak agentResumeHandler] agentID in
       guard let agentResumeHandler else { return .other }
       return await agentResumeHandler.resume(agentID)
+    }
+    if FeatureFlags.liveValue.missions {
+      terminalManager.needsYou.decide = { [weak taskHandler] input, subject in
+        guard let taskHandler else { return .other }
+        return await taskHandler.decideInApp(input, about: subject)
+      }
+      terminalManager.needsYou.start()
     }
     let missionTeam = coordination.map { coordination in
       makeMissionTeam(

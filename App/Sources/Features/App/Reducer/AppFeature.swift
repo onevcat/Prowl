@@ -41,6 +41,7 @@ struct AppFeature {
         && !isRestoringLaunchLayout && launchRestoreMode != .restoreLayout
     }
 
+    var needsYou = NeedsYouFeature.State()
     var hasAppliedInitialViewMode = false
     var suppressLayoutSaveUntilRelaunch = false
     var launchedAt: Date?
@@ -84,6 +85,7 @@ struct AppFeature {
     case autoSync(ConfigAutoSyncFeature.Action)
     case commandPalette(CommandPaletteFeature.Action)
     case workflowRuns(WorkflowRunsFeature.Action)
+    case needsYou(NeedsYouFeature.Action)
     case openActionSelectionChanged(OpenWorktreeAction)
     case openActionResetToAutomatic
     case worktreeSettingsLoaded(RepositorySettings, worktreeID: Worktree.ID)
@@ -1314,6 +1316,12 @@ struct AppFeature {
       case .workflowRuns:
         return .none
 
+      case .needsYou(.delegate(.openPane(let pane))):
+        return .send(.systemNotificationTapped(worktreeID: pane.worktreeID, surfaceID: pane.surfaceID))
+
+      case .needsYou:
+        return .none
+
       case .openWorkflowStart(let workflowKey, let worktreeID, let sourceSurfaceID, let forceSheet):
         return openWorkflowStart(
           state: &state, workflowKey: workflowKey, worktreeID: worktreeID,
@@ -1378,6 +1386,9 @@ struct AppFeature {
     }
     Scope(state: \.workflowRuns, action: \.workflowRuns) {
       WorkflowRunsFeature()
+    }
+    Scope(state: \.needsYou, action: \.needsYou) {
+      NeedsYouFeature()
     }
     Reduce<State, Action> { state, action in
       // Badge sync must observe the state WorkflowRunsFeature just reduced — running it in

@@ -1,0 +1,179 @@
+import Foundation
+import ProwlCLIShared
+
+/// Something that only the person can settle. It is not stored: it is there while the question or the result is open.
+nonisolated struct NeedsYouItem: Equatable, Identifiable, Sendable {
+  enum Kind: Equatable, Sendable {
+    case question(MissionQuestionKind)
+    /// The result of a Mission that the person started. `id` is the task.
+    case result(DispatchCompletionOutcome)
+  }
+
+  let id: String
+  let kind: Kind
+  let time: Date
+  let missionID: String?
+  let agentID: String?
+  /// The version that an answer must name.
+  let task: InboxItem.TaskVersion?
+  let text: String
+  var missionName: String?
+  /// The outcome of the submission that waits for a decision. Nil when a text is the answer.
+  var outcome: DispatchCompletionOutcome?
+  /// The gate attempt of the submission. An answer must name it too. Nil when the submission has no gate.
+  var attempt: Int?
+
+  /// A new submission of the same task is a new item for the person, and so is a new gate attempt.
+  var version: String {
+    if let attempt { return "\(id).gate-\(attempt)" }
+    guard case .result = kind, let task else { return id }
+    return "\(id).\(task.assignment).\(task.submission ?? 0)"
+  }
+
+  /// The answers, with the usual one last.
+  var answers: [NeedsYouAnswer] {
+    switch kind {
+    case .question(.judgment): [.reply]
+    case .question(.approval): [.decline, .approve]
+    case .question(.returnLimit): outcome == .succeeded ? [.cancel, .return, .accept] : [.cancel, .return]
+    case .result(.succeeded): [.return, .accept]
+    // Nobody can accept a failed result, so the person needs a way to end the work.
+    case .result(.failed): [.cancel, .return]
+    }
+  }
+}
+
+nonisolated enum NeedsYouAnswer: Equatable, Sendable {
+  case reply, approve, decline
+  case accept, `return`, cancel
+
+  /// A reply is only its text, and an agent cannot act on a return without a reason.
+  var needsText: Bool { self == .reply || self == .return }
+}
+
+/// What the app sends for an answer.
+nonisolated enum NeedsYouDecision: Equatable, Sendable {
+  /// Why the person decides about a task. The giver can ask again about the same version for a different reason, so
+  /// the version does not identify the question.
+  enum Subject: Equatable, Sendable {
+    case result
+    case question(String)
+  }
+
+  case text(question: String, String)
+  case task(TaskInput.Action, InboxItem.TaskVersion, attempt: Int?, Subject, reason: String?)
+
+  init?(_ answer: NeedsYouAnswer, to item: NeedsYouItem, text: String) {
+    let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard item.answers.contains(answer), !answer.needsText || !text.isEmpty else { return nil }
+    func words(_ start: String) -> Self { .text(question: item.id, text.isEmpty ? start : start + "\n" + text) }
+    func decide(_ action: TaskInput.Action) -> Self? {
+      let subject: Subject = if case .result = item.kind { .result } else { .question(item.id) }
+      return item.task.map { .task(action, $0, attempt: item.attempt, subject, reason: action == .return ? text : nil) }
+    }
+    let decision: Self? =
+      switch answer {
+      case .reply: .text(question: item.id, text)
+      case .approve: words("Approved.")
+      case .decline: words("Not approved.")
+      case .accept: decide(.accept)
+      case .return: decide(.return)
+      case .cancel: decide(.cancel)
+      }
+    guard let decision else { return nil }
+    self = decision
+  }
+}
+
+/// Why an answer of the person changed nothing.
+nonisolated enum NeedsYouFailure: Error, Equatable, Sendable {
+  /// The item ended, or it has a new version.
+  case changed
+  case openWork([String])
+  case holderGone
+  case queueFull
+  /// The text breaks a limit of the command that sends it.
+  case invalidText
+  case other
+
+  init(_ error: any Error) {
+    self =
+      switch error {
+      case let failure as MissionReportFailure:
+        if case .unsettled(let items) = failure { .openWork(items.map(\.text)) } else { .other }
+      case TaskReviewFailure.holderGone: .holderGone
+      case TaskReviewFailure.full: .queueFull
+      case is TaskReviewFailure, is QuestionFailure, AgentDispatchStoreError.notFound,
+        AgentDispatchStoreError.sourceMismatch:
+        .changed
+      default: .other
+      }
+  }
+
+  var message: String {
+    switch self {
+    case .changed: String(localized: "This item changed. Read it again before you answer.")
+    case .openWork(let items):
+      String(localized: "The Mission still has open work: \(items.formatted(.list(type: .and))).")
+    case .holderGone: String(localized: "The agent that did this work is gone, so it cannot continue.")
+    case .queueFull: String(localized: "Too many messages wait for this agent. Try again later.")
+    case .invalidText:
+      String(localized: "Your text is too long, or it has control characters. Change it and try again.")
+    case .other: String(localized: "Prowl could not save your answer. Try again.")
+    }
+  }
+}
+
+nonisolated struct AgentPane: Equatable, Sendable {
+  let worktreeID: Worktree.ID
+  let surfaceID: UUID
+}
+
+/// A Mission of the person stopped, and nothing waits for an answer. The person gets it one time.
+nonisolated struct MissionNotice: Equatable, Sendable {
+  enum Kind: Equatable, Sendable {
+    /// With a result, the Needs You list still has its item.
+    case leadGone(hasResult: Bool)
+    case noResult
+  }
+
+  let kind: Kind
+  let missionName: String
+  let agentID: String?
+}
+
+// MARK: - Text
+
+nonisolated extension NeedsYouItem {
+  var title: String {
+    let name = missionName ?? String(localized: "An agent")
+    return switch kind {
+    case .question(.judgment): String(localized: "\(name) has a question")
+    case .question(.approval): String(localized: "\(name) needs your approval")
+    case .question(.returnLimit): String(localized: "\(name) needs your decision about a task")
+    case .result(.succeeded): String(localized: "\(name) has a result")
+    case .result(.failed): String(localized: "\(name) could not do its work")
+    }
+  }
+
+  var notification: (title: String, body: String) { (title, String(text.prefix(300))) }
+}
+
+nonisolated extension MissionNotice {
+  var notification: (title: String, body: String) {
+    switch kind {
+    case .leadGone(let hasResult):
+      (
+        String(localized: "The lead of \(missionName) is gone"),
+        hasResult
+          ? String(localized: "Its result still waits for your decision.")
+          : String(localized: "It ended without a result. A part of its work can be in the worktree.")
+      )
+    case .noResult:
+      (
+        String(localized: "\(missionName) stopped without a result"),
+        String(localized: "The lead ended its turn, and its work is still open. Look at its pane.")
+      )
+    }
+  }
+}

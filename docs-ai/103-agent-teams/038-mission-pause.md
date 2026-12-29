@@ -29,7 +29,8 @@ Pause automatic delivery in both directions. If a child is paused, its result or
 wake the parent. Do not hold lines from unpaused siblings behind it. The child summary shows the
 number of reports on hold. The parent summary identifies a paused child it is waiting for, not an
 idle member that failed to submit. A person can still read and decide results and questions in
-Needs You. Do not send a system notification for these items during the pause.
+Needs You. Do not send a system notification for these items during the pause. When the pause ends,
+send one for each item that is still open and had none.
 
 When a paused parent assigns or returns a brief, queue it for the child. A person who gives the
 child a brief does not act as the parent for delivery. Only a pause on the child can hold that
