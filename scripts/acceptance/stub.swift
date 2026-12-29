@@ -82,7 +82,13 @@ final class Stub {
     if let input { try pipe.fileHandleForWriting.write(contentsOf: input) }
     try pipe.fileHandleForWriting.close()
     process.waitUntilExit()
-    guard (process.terminationStatus != 0) == expectFailure else { throw StubError.commandFailed(args) }
+    guard (process.terminationStatus != 0) == expectFailure else {
+      // The input log can grow after the runner chose the token. Keep the arguments the CLI actually saw.
+      if args.starts(with: ["workflow", "deliver"]) {
+        try? JSONEncoder().encode(args).write(to: log.appendingPathComponent("failed-delivery.json"), options: .atomic)
+      }
+      throw StubError.commandFailed(args)
+    }
   }
 
   func signal(_ event: String) throws {
