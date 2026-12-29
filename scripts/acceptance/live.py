@@ -318,7 +318,8 @@ def main(bundle, output, background=True):
                 panes = play(app, repo, clock + LIMIT)
             finally:
                 try:
-                    if app.process:
+                    # After an activation, a pane can contain the input of the person. Do not read or keep it.
+                    if app.process and not app.interrupted_a_person:
                         for agent in app.run("agents")["agents"]:
                             (output / f"screen-{agent['id'][:8]}.txt").write_text(app.screen(agent["id"]))
                         events, commands = app.export()
@@ -334,7 +335,8 @@ def main(bundle, output, background=True):
         report |= {"passed": completed and not left and not changed, "seconds": round(time.monotonic() - clock), "killed": left,
                    "personal_data_changed": sorted({path for path, _ in changed}),
                    "sessions": session_records(WORKSPACE / "repo", started), "trusted_folder": str(WORKSPACE / "repo")}
-        for name in ("cli.jsonl", "app.log"):
+        interrupted = app is not None and app.interrupted_a_person
+        for name in ("app.log",) if interrupted else ("cli.jsonl", "app.log"):
             if (root / "logs" / name).exists():
                 shutil.copy2(root / "logs" / name, output / name)
         (output / "report.json").write_text(json.dumps(report, indent=1))

@@ -36,6 +36,14 @@ FOREGROUND_HELP = ("Let the app take the focus, as it does for a person. CI uses
                    "person uses: it interrupts them, and their input can go into a pane")
 
 
+class CameToFront(AssertionError):
+    """The app interrupted the person who uses this Mac. The next copy would do it again, so the pack must stop."""
+
+    def __init__(self, log):
+        super().__init__("The app came to the front, so input of a person can be in a pane. "
+                         f"This run is not valid: {log}")
+
+
 def require(condition, detail):
     if not condition:
         raise AssertionError(detail)
@@ -216,13 +224,16 @@ class Instance(ProwlInstance):
         log = self.logs / "app.log"
         return log.exists() and ACTIVATION.encode() in log.read_bytes()
 
+    @property
+    def interrupted_a_person(self):
+        return self.background and self.came_to_front()
+
     def require_background(self):
         """Input that a person types elsewhere goes into a pane when the app comes to the front. The result is then
         about that input and not about Prowl, so end the run. Do not clear or send anything again."""
-        if self.background and not self.reported_front and self.came_to_front():
+        if not self.reported_front and self.interrupted_a_person:
             self.reported_front = True  # The quit after this failure must not report it again.
-            raise AssertionError("The app came to the front, so input of a person can be in a pane. "
-                                 f"This run is not valid: {self.logs / 'app.log'}")
+            raise CameToFront(self.logs / "app.log")
 
     def log_name(self, *parts):
         return re.sub(r"[^A-Za-z0-9.-]+", "-", "-".join(map(str, parts)) + ".txt")
@@ -3279,11 +3290,11 @@ def run_pack(bundle, names, export_window=None, shard=None, every=False, backgro
                     # Other scenarios also inspect answers, but the report and its limit are about this one.
                     if name == "adjudicate":
                         facts.update(checked)
-                except Exception:
+                except Exception as error:
                     if manifest:
                         manifest.add(label, "failed")
                     # The full set looks for rare failures, so one of them must not hide the others.
-                    if not every:
+                    if not every or isinstance(error, CameToFront):
                         if "adjudicate" in names:
                             report_facts(facts, tag)
                         raise
@@ -3327,7 +3338,13 @@ def run_scenario(bundle, output, stub, case, label, prefix, export, tag="", back
             replay.play(prefix)
             require(background or instance.came_to_front(), "The app log shows no activation of the app in front")
         finally:
-            instance.stop()
+            try:
+                instance.stop()
+            except Exception as error:
+                # A failed quit must not hide the activation from the pack.
+                if instance.interrupted_a_person and not isinstance(error, CameToFront):
+                    raise CameToFront(instance.logs / "app.log") from error
+                raise
     print(f"{tag}PASS {label} ({time.monotonic() - started:.1f}s)", flush=True)
     return replay.fact_counts()
 

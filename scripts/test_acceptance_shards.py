@@ -1,4 +1,4 @@
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
@@ -123,14 +123,14 @@ class TestProblems(unittest.TestCase):
 
 
 class TestManifest(unittest.TestCase):
-    def run_pack(self, error, **options):
+    def run_pack(self, error, failure=AssertionError("second run"), **options):
         """Fail the second run of the pack, and return the manifest."""
         ran = []
 
         def scenario(bundle, output, stub, case, label, prefix, export, tag, background):
             ran.append(label)
             if len(ran) == 2:
-                raise AssertionError("second run")
+                raise failure
             return {"complete": 1} if label == "adjudicate" else {}
 
         with tempfile.TemporaryDirectory() as tmp, patch.object(run, "compile_stub"), \
@@ -152,6 +152,21 @@ class TestManifest(unittest.TestCase):
         plan = run.plan(run.scenario_names(), every=True)
         self.assertCountEqual(ran, [label for labels in plan.values() for label in labels])
         self.assertEqual(record, manifest(0, [ran[0], *ran[2:]], count=1, attempt=2, failed=[ran[1]]))
+
+    def test_the_full_set_stops_when_a_copy_came_to_the_front(self):
+        ran, record = self.run_pack("came to the front", run.CameToFront("app.log"), shard=(0, 1), every=True)
+        self.assertEqual(len(ran), 2)
+        self.assertEqual(record, manifest(0, ran[:1], count=1, attempt=2, finished=False, failed=ran[1:]))
+
+    def test_a_failed_quit_does_not_hide_that_a_copy_came_to_the_front(self):
+        for front, expected in ((True, run.CameToFront), (False, TimeoutError)):
+            with self.subTest(front=front), tempfile.TemporaryDirectory() as tmp:
+                instance = Mock(interrupted_a_person=front, logs=Path(tmp))
+                instance.stop.side_effect = TimeoutError("Processes survived quit")
+                with patch.object(run, "private_bundle", return_value=nullcontext(Path(tmp))), \
+                     patch.object(run, "Instance", return_value=instance), patch.object(run, "Replay"), \
+                     redirect_stdout(io.StringIO()), self.assertRaises(expected):
+                    run.run_scenario(None, Path(tmp), None, {}, "two-workers", None, False)
 
     def test_the_pr_and_daily_shards_run_everything_once(self):
         for count, every in ((1, True), (2, True), (3, True), (4, False)):
