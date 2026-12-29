@@ -140,7 +140,8 @@ final class WorktreeTerminalManager {
     heldMessages.activityChanged = { [weak missionList] in missionList?.schedule() }
     missionList.timeToLaunchEnd = { [weak heldMessages] in heldMessages?.timeToLaunchEnd() }
     missionList.pane = { [weak self] in self?.pane(at: $0) }
-    missionList.isViewed = { [weak self] pane in self?.states[pane.worktreeID]?.isViewedSurface(pane.surfaceID) == true
+    missionList.isViewed = { [weak self] pane in
+      self?.states[pane.worktreeID]?.isViewedInItsWindow(pane.surfaceID) == true
     }
     missionList.prompted = { [weak self] in self?.remind(of: $1, in: $0) }
     missionList.changed = { [weak self] in
