@@ -40,11 +40,12 @@ restart, and most of them repeat that check.
 
 If recovery work moves to the quit, these rules are no longer safe: add restarts in the real app again.
 
-The **acceptance-daily** workflow runs all distinct recovery points on `main`, each day at 04:07 in Japan. It
-looks for rare failures that need many quits. It continues after a failed run, does not block a pull
-request, and can be started by hand. Two shards run at the same time, each with its own build and a
-limit of 32 minutes. On CI a run takes 18 to 22 seconds on average. When a shard comes near the limit,
-remove restarts first, and then add a shard to the `matrix` list of the workflow.
+The **acceptance-daily** workflow runs all distinct recovery points on `main`, each day at 04:07 in Japan. A
+Mission scenario stops only at the end of a step, so the events of one step share one run. The log names the
+events that this run stands for. The workflow looks for rare failures that need many quits. It continues after
+a failed run, does not block a pull request, and can be started by hand. Two shards run at the same time, each
+with its own build and a limit of 32 minutes. On CI a run takes 18 to 22 seconds on average. When a shard comes
+near the limit, remove restarts first, and then add a shard to the `matrix` list of the workflow.
 
 The **report** job puts the results of all shards together. Its summary shows the total, such as
 "78 of 78 runs passed". When a run on `main` fails, the **issue** job opens the issue "Daily acceptance
