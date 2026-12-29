@@ -61,7 +61,7 @@ final class MissionCommandHandler: CommandHandler {
       return try RawJSON(encoding: log(input, from: store))
     case .message(let input): return try RawJSON(encoding: send(input, from: sender(context), in: store))
     case .reply(let input): return try RawJSON(encoding: reply(input, from: sender(context), in: store))
-    case .start, .assign, .dismiss, .report, .close, .card:
+    case .start, .assign, .dismiss, .report, .close, .reopen, .card:
       break
     }
     guard let team else {
@@ -73,6 +73,7 @@ final class MissionCommandHandler: CommandHandler {
     case .dismiss(let input): return try RawJSON(encoding: await team.dismiss(input, context: context))
     case .report(let input): return try RawJSON(encoding: await team.report(input, context: context))
     case .close(let id): return try RawJSON(encoding: await team.close(id, context: context))
+    case .reopen(let id): return try RawJSON(encoding: await team.reopen(id, context: context))
     case .card, .status, .log, .message, .reply: return try RawJSON(encoding: team.card(context: context))
     }
   }
@@ -143,14 +144,15 @@ final class MissionCommandHandler: CommandHandler {
     }
   }
 
-  private static func worktreeInUse(_ missions: [MissionRecord]) -> String {
+  static func worktreeInUse(_ missions: [MissionRecord], canUseNew: Bool = true) -> String {
     let users = missions.map { mission in
       mission.state == .completed
         ? "The Mission \(mission.id) is completed but not closed yet, so it keeps this worktree."
         : "The Mission \(mission.id) uses this worktree. It is \(mission.state.rawValue)."
     }
     return users.joined(separator: " ")
-      + " Use --new-worktree, or close the Mission: its parent uses prowl mission close <id>, and the person can "
+      + (canUseNew ? " Use --new-worktree, or close" : " Close")
+      + " the Mission: its parent uses prowl mission close <id>, and the person can "
       + "choose Close Missions… in the context menu of the worktree in Prowl. A close does not remove the worktree."
   }
 
@@ -190,6 +192,13 @@ final class MissionCommandHandler: CommandHandler {
     case .openChildren(let missions):
       CommandFailure(
         CLIErrorCode.missionStateConflict, "Child Missions are open: \(missions.joined(separator: ", ")).")
+    case .parentClosed(let id):
+      CommandFailure(
+        CLIErrorCode.missionStateConflict, "The parent Mission \(id) is closed. Reopen that Mission first.")
+    case .neverStarted:
+      CommandFailure(
+        CLIErrorCode.missionStateConflict,
+        "The Mission closed before its lead started, so no session can continue. Start a new Mission.")
     case .launchEnded: CommandFailure(CLIErrorCode.missionStateConflict, "The start ended before the member was ready.")
     case .memberNotGone: CommandFailure(CLIErrorCode.missionStateConflict, "The member is not gone.")
     case .memberNotDurable:

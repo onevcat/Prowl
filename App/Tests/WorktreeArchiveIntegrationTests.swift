@@ -451,7 +451,10 @@ struct WorktreeArchiveIntegrationTests {
     #expect(cleanup.items[id: other.id]?.outcome == .archived)
     #expect(!store.state.isWorktreeArchived(topic.id))
     #expect(store.state.missionProtection?.missions.map(\.id) == ["team"])
+    #expect(store.state.missionProtection?.isRequested == false)
     store.send(.worktreeLifecycle(.dismissMissionProtection))
+    store.send(.worktreeLifecycle(.requestCloseWorktreeMissions([topic.id])))
+    #expect(store.state.missionProtection?.isRequested == true)
     #expect(try fixture.coordination.openMissions().count == 1)
   }
 

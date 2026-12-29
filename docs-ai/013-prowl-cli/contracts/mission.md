@@ -104,7 +104,7 @@ in this worktree, with its seats. The team starts, and the person answers in the
 - The lead gives a task to a seat or a member. The first task of a seat starts its member (`dev-1`). A seat means
   its one live member. With more than one, name the member.
 - The parent, or the person, gives the next brief: `prowl mission assign lead --mission <id> --prompt -`. It is
-  refused while the last brief has no decision.
+  refused while the last brief has no decision. A closed Mission needs a `prowl mission reopen` first.
 - `--resume` continues the native session of a member that is gone. `--new` gives a member a new session, and
   closes the pane of a live one first; it is refused while the member works. In both cases the member keeps its
   agent ID, so its open tasks, its questions and its inbox stay. Each open task has the next assignment number.
@@ -240,6 +240,9 @@ The command changes nothing and fails with `MISSION_OPEN_WORK` while the Mission
 | `workflow` | A workflow run of a member, or with a pane of the Mission, did not end | `id` |
 | `pane` | The close confirmation protects a pane | `id`, `reasons` as in [`worktree archive`](worktree.md), `member` when it is known |
 
+`recent_input` ends 10 seconds after the last input to the pane, and not while an input method composes text there. A
+close soon after a turn can need a second try.
+
 A shell pane that a member made belongs to the Mission here. Items that a member did not read and results that the
 person did not look at do not prevent the close.
 
@@ -248,6 +251,38 @@ and its workflow runs, withdraws its questions, and closes its child Missions to
 
 When the person closes the Mission of an agent, with this command or in the app, the agent gets one inbox item of the
 kind `mission_closed`, which wakes it.
+
+## `prowl mission reopen <id>`
+
+Opens a closed Mission again. The caller is the agent that started the Mission, or the person. The lead continues its
+native session first, then the members that ran at the close. A member that was gone or dismissed before the close stays so.
+The Mission is `running` with no open task: the parent gives a new brief with `prowl mission assign lead`. Its child
+Missions stay closed.
+
+The rules are those of a start. The worktree must exist, must be the same one, and no other Mission can use it. All
+members that start need a free place, or none starts. When the parent is in a Mission, that Mission must be open. An
+agent of a member that runs or resumes outside of the Mission since the close must end first. A Mission whose lead never
+started cannot open again. Each of these refusals leaves the Mission closed. When the person closes the Mission while
+its members start, the command fails with `MISSION_STATE_CONFLICT`, and the Mission is closed.
+
+```json
+{
+  "mission": "…",
+  "members": [
+    { "name": "lead", "target": { "worktree": {}, "tab": {}, "pane": {} } },
+    { "name": "dev-1", "problem": "…" }
+  ],
+  "warnings": []
+}
+```
+
+- `members` has the members that the command tried to start, the lead first.
+- `target` is absent when the member did not start. It is then gone, and `problem` says why and gives the command for a
+  new try. The other members continue.
+- With `target` and `problem`, the pane is open and Prowl waits for the session there, for example at a prompt.
+- When the lead does not start, no other member starts, and the command fails with the code of
+  [`agents resume`](agents.md). The Mission is then `interrupted`: start its lead with `prowl mission assign lead`, or
+  close it.
 
 ## `prowl mission card`
 
@@ -269,10 +304,10 @@ Prints the rules and commands of the calling member again. `data` has `mission`,
 | `MISSION_LIMIT` | The depth, the live members of the Mission (six) or those of the app are at the limit. A member that is gone does not count, and needs a free place to come back |
 | `MISSION_SEAT_NOT_FOUND` | The Mission has no such seat or member |
 | `MISSION_OPEN_WORK` | The member has open work, so it cannot be dismissed without `--force` |
-| `MISSION_MEMBER_UNAVAILABLE` | The member is starting, gone or dismissed, works while `--new` would close its pane, or has a pane without its agent |
+| `MISSION_MEMBER_UNAVAILABLE` | The member is starting, gone or dismissed, works while `--new` would close its pane, has a pane without its agent, or runs outside of the Mission (`reopen`) |
 | `TARGET_NOT_UNIQUE` | The seat has more than one member that fits |
-| `AGENT_RESUME_UNSUPPORTED`, `AGENT_RESUME_REFUSED`, `AGENT_RESUME_FAILED` | `--resume` failed, as in `agents resume` |
+| `AGENT_RESUME_UNSUPPORTED`, `AGENT_RESUME_REFUSED`, `AGENT_RESUME_FAILED` | `--resume` failed, or the lead did not start at a `reopen`, as in `agents resume` |
 | `MISSION_BRIEF_OPEN` | The last brief has no decision |
 | `MISSION_OPEN_WORK` | The result cannot be sent or accepted, or the Mission cannot close: it has open work |
-| `MISSION_STATE_CONFLICT` | The state of the Mission or of the member does not permit it, a session would have nothing to do, the worktree was replaced, or a different request used the same ID |
+| `MISSION_STATE_CONFLICT` | The state of the Mission, of its parent Mission or of the member does not permit it, a session would have nothing to do, the worktree was replaced, or a different request used the same ID |
 | `MISSION_FAILED` | The store cannot be read, or this is a second instance of Prowl |

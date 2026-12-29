@@ -60,7 +60,10 @@ extension CoordinationStore {
         guard let state = try MissionMachine(state: mission.state).apply(.close(openChildren: children)) else {
           continue
         }
-        members.formUnion(try missionMembers(of: id).compactMap(\.agentID))
+        let team = try missionMembers(of: id)
+        members.formUnion(team.compactMap(\.agentID))
+        // Not a member that starts: it can be a dismissed one, and it did not come back yet.
+        try saveMembersAtClose(team.filter { $0.state == .live }.map(\.id), of: id)
         if case .agent(let agentID) = mission.parent, mission.parent != closer { parents.append((agentID, id)) }
         // One withdrawal can end more than one of these questions.
         for question in try openQuestions(of: id) {
@@ -78,6 +81,7 @@ extension CoordinationStore {
         try insertInbox(item, for: agentID, name: "", actor: actor)
         closure.notices.append(TaskNotice(recipient: agentID, item: item, body: ""))
       }
+      try endInbox(of: members, actor: actor)
       // The panes of the members close now.
       closure.notices.removeAll { members.contains($0.recipient) }
     }

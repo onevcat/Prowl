@@ -32,7 +32,10 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     case several(Reason, others: Int)
     // Problem
     case interrupted
+    /// A reopen that did not bring the lead back.
+    case leadNotStarted
     case leadGone
+    case leadGoneWithNoTask
     case memberGone(Party, tasks: Int)
     case memberGoneWithQuestion(Party, asker: Party)
     case taskInterrupted(Party)
@@ -58,6 +61,8 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     /// Only as a blocker: a different member asked.
     case unanswered(Party)
     case noTask(Party)
+    /// The parent agent cannot give the next brief.
+    case noTaskAndParentGone
     // Completed
     case accepted
   }
@@ -163,7 +168,11 @@ nonisolated struct MissionFacts: Equatable, Sendable {
 
   var state = MissionState.running
   var parent = Party.person
+  /// The parent is an agent with no session.
+  var isParentGone = false
   var isSeen = false
+  /// An interrupted Mission is so because of a reopen, and not because Prowl quit.
+  var isReopened = false
   var members: [Member] = []
   /// Without the cancelled ones. A task of an earlier brief is here only while it is not finished.
   var tasks: [Task] = []
@@ -292,10 +301,17 @@ nonisolated extension MissionFacts {
   }
 
   fileprivate var problem: Reason? {
-    if state == .interrupted, !wasLeadGone || brief?.result != nil { return .interrupted }
+    if state == .interrupted {
+      // A reopen or a resume still starts the lead.
+      if members.contains(where: { $0.party == .lead && $0.state == .starting }) { return nil }
+      if isReopened { return .leadNotStarted }
+      if !wasLeadGone || brief?.result != nil { return .interrupted }
+    }
     let gone = members.filter { $0.state == .gone }.map(\.party)
     // The party above can still accept a result that is there.
-    if gone.contains(.lead), brief?.result == nil { return .leadGone }
+    if gone.contains(.lead), brief?.result == nil {
+      return brief == nil || brief?.state == .accepted ? .leadGoneWithNoTask : .leadGone
+    }
     for party in gone {
       if let reason = self.gone(party) { return reason }
       if let question = questions.first(where: { $0.receiver == party }) {
@@ -336,7 +352,7 @@ nonisolated extension MissionFacts {
     switch brief?.state {
     case .submitted(let result): return resultDecision(of: parent, result)
     case .open, .interrupted: return stopped(.lead)
-    case .accepted, nil: return .noTask(parent)
+    case .accepted, nil: return isParentGone ? .noTaskAndParentGone : .noTask(parent)
     }
   }
 }
@@ -421,7 +437,8 @@ nonisolated extension MissionSummary.Reason {
     case .rolePrompt(let role):
       String(
         localized: "The agent of the workflow role “\(role)” shows a prompt in its pane and waits for your answer.")
-    case .interrupted, .leadGone, .memberGone, .memberGoneWithQuestion, .taskInterrupted, .unseen, .unseenRole:
+    case .interrupted, .leadNotStarted, .leadGone, .leadGoneWithNoTask, .memberGone, .memberGoneWithQuestion,
+      .taskInterrupted, .unseen, .unseenRole:
       problemText
     case .starting(let members):
       if members.count == 1 {
@@ -447,7 +464,10 @@ nonisolated extension MissionSummary.Reason {
 
   private var problemText: String {
     switch self {
-    case .interrupted: String(localized: "Prowl quit while the Mission ran, and the lead is not back yet.")
+    case .interrupted: String(localized: "Prowl quit while the Mission ran.") + " " + Self.resumeLead
+    case .leadNotStarted:
+      String(localized: "The Mission opened again, but its lead did not start.") + " " + Self.resumeLead
+    case .leadGoneWithNoTask: String(localized: "The lead is gone.") + " " + Self.resumeLead
     case .memberGone(let member, let tasks):
       if tasks == 1 {
         String(localized: "\(member.start) is gone and did not finish its task.")
@@ -462,9 +482,11 @@ nonisolated extension MissionSummary.Reason {
       String(localized: "Prowl has not detected the agent of \(member.name). Check its pane.")
     case .unseenRole(let role):
       String(localized: "Prowl has not detected the agent of the workflow role “\(role)”. Check its pane.")
-    default: String(localized: "The lead is gone, and its work is not finished.")
+    default: String(localized: "The lead is gone, and its work is not finished.") + " " + Self.resumeLead
     }
   }
+
+  private static var resumeLead: String { String(localized: "Resume the lead to continue.") }
 
   private var waitingText: String {
     switch self {
@@ -511,6 +533,9 @@ nonisolated extension MissionSummary.Reason {
     case .resultDecision(let party, .acceptable, _):
       String(localized: "The lead sent the result. \(party.start) must accept or return it.")
     case .noTask(.person): String(localized: "The lead has no task. Type your request into its pane.")
+    case .noTaskAndParentGone:
+      String(localized: "The lead has no task, and the agent that started this Mission is gone.") + " "
+        + String(localized: "Type your request into the pane of the lead.")
     case .noTask(let party): String(localized: "The lead has no task. It waits for work from \(party.name).")
     default: ""
     }

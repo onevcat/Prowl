@@ -149,11 +149,37 @@ final class MissionCommandTests: XCTestCase {
     XCTAssertEqual(
       OutputRenderer.missionCloseText(.init(mission: "m1", panes: [], replayed: true)),
       "The Mission m1 was closed before.")
+    XCTAssertEqual(
+      OutputRenderer.missionReopenText(reopened),
+      """
+      Reopened the Mission m1. It has no open task.
+        lead: pane \(assigned.target.pane.id)
+        dev-1: gone. No session\\u{1B}
+      Give the lead a new brief: prowl mission assign lead --mission m1 --prompt -
+      """)
+    let waiting = MissionReopenPayload(
+      mission: "m1", members: [.init(name: "lead", target: assigned.target, problem: "Look at its pane")])
+    XCTAssertEqual(
+      OutputRenderer.missionReopenText(waiting),
+      """
+      Reopened the Mission m1. It has no open task.
+        lead: pane \(assigned.target.pane.id). Look at its pane
+      The lead is not ready for work. When it is, give it a new brief: \
+      prowl mission assign lead --mission m1 --prompt -
+      """)
     var item = InboxItem(id: "i", kind: .missionClosed, sender: "Prowl", wake: true)
     item.missionID = "m1"
     XCTAssertTrue(
       OutputRenderer.inboxReadText(.init(item: item, body: ""))
         .contains("The person closed the Mission m1. Its open work is cancelled."))
+  }
+
+  private var reopened: MissionReopenPayload {
+    .init(
+      mission: "m1",
+      members: [
+        .init(name: "lead", target: assigned.target), .init(name: "dev-1", target: nil, problem: "No session\u{1b}"),
+      ])
   }
 
   private let forced = MissionReportPayload(
@@ -181,6 +207,7 @@ final class MissionCommandTests: XCTestCase {
       ),
       (.message(.init(kind: .question, approval: true, task: "t", text: "Which one?")), "mission.report"),
       (.reply(.init(id: "q", text: "Blue")), "mission.reply"), (.close(id: "m1"), "mission.close"),
+      (.reopen(id: "m1"), "mission.reopen"),
     ] {
       let data = try JSONEncoder().encode(CommandEnvelope(output: .json, command: .mission(input)))
       let command = try JSONDecoder().decode(CommandEnvelope.self, from: data).command
@@ -269,6 +296,7 @@ final class MissionCommandTests: XCTestCase {
       try encoded("mission.dismiss", dismissed), try encoded("mission.report", reported),
       try encoded("mission.card", MissionCardPayload(mission: "m1", member: "lead", text: "You are lead")),
       try encoded("mission.close", MissionClosePayload(mission: "m1", panes: ["p1"], replayed: false)),
+      try encoded("mission.reopen", reopened),
       try encoded("mission.report", MissionMessagePayload(mission: "m1")),
       try encoded("mission.report", MissionMessagePayload(mission: "m1", question: question)),
       try encoded("mission.reply", question), try encoded("inbox", InboxListPayload(items: [item, progress])),
