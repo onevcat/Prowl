@@ -115,8 +115,11 @@ struct MissionDismissTests {
     let before = try team.tasks(mission)
     let back = TaskInput(action: .return, id: task, assignment: 1, submission: 1, reason: "Add a test")
     let error = await team.run(back, from: lead).error
-    #expect(error?.code == CLIErrorCode.taskHolderGone && error?.message.contains(
-      "prowl task move \(task) --assignment 1 --submission 1 --to <member>") == true)
+    #expect(
+      error?.code == CLIErrorCode.taskHolderGone
+        && error?.message.contains(
+          "prowl task move \(task) --assignment 1 --submission 1 --to <member>") == true
+    )
     #expect(try team.tasks(mission) == before)
     // One more member of the seat takes the submission.
     #expect(try await team.assign("dev", "Two", from: lead).member == "dev-2")
