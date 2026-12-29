@@ -227,7 +227,7 @@ extension CoordinationStore {
 
   /// The Missions of the person that stand still because nobody leads them. A result comes first: with a decision
   /// about it, the Mission can end without its lead.
-  private func lostLeadsForThePerson() throws -> [NeedsYouItem] {
+  func lostLeadsForThePerson() throws -> [NeedsYouItem] {
     try openMissions().compactMap { mission in
       guard mission.parent == .person, [.running, .interrupted].contains(mission.state),
         let lead = try missionMembers(of: mission.id).first(where: \.isLead), lead.state == .gone,

@@ -70,6 +70,25 @@ struct NeedsYouFeatureTests {
       ])
   }
 
+  /// The lead came back and is gone again before the app got the answer about the first loss.
+  @Test func anAnswerAboutALossOfTheLeadDoesNotTouchTheNextLoss() async {
+    let (first, second) = (Self.item(.leadGone(event: 1, [.newSession])), Self.item(.leadGone(event: 2, [.newSession])))
+    let (store, answer) = makeSlowStore(first)
+    await store.send(.answerTapped(.recover(.newSession), version: first.version)) { $0.sending = [first.version] }
+    await store.send(.itemsChanged([second])) {
+      $0.items = [first, second]
+      $0.ended = [first.version]
+    }
+    answer.yield(nil)
+    await store.receive(.answerFinished(version: first.version, nil)) {
+      $0.items = [second]
+      $0.ended = []
+      $0.sending = []
+    }
+    // A click on the old button.
+    await store.send(.answerTapped(.recover(.newSession), version: first.version))
+  }
+
   @Test func aSecondTapWaitsForTheFirstAnswer() async {
     let sent = LockIsolated<[NeedsYouDecision]>([])
     let item = Self.item(.question(.approval))

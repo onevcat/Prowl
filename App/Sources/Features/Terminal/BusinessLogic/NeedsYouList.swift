@@ -48,16 +48,16 @@ final class NeedsYouList {
       current = try store.needsYou()
       if let known {
         // An item of a paused Mission stays unknown, so the read after the pause gives its reminder.
-        new = try current.filter { try !known.contains($0.reminder) && !store.holdsReminder(of: $0) }
+        new = try current.filter { try !known.contains($0.version) && !store.holdsReminder(of: $0) }
       } else {
         // A reopen shows an old pause again, and the person already knows it.
-        known = try Set((current + store.pausesForThePerson(isClosed: true)).map(\.reminder))
+        known = try Set((current + store.pausesForThePerson(isClosed: true)).map(\.version))
       }
     } catch {
       needsYouLogger.warning("Could not read the items for the person.", error: error)
       return
     }
-    known?.formUnion(new.map(\.reminder))
+    known?.formUnion(new.map(\.version))
     guard current != items || !new.isEmpty else { return }
     items = current
     changed(current, new)
@@ -97,7 +97,17 @@ final class NeedsYouList {
       } catch {
         return NeedsYouFailure(error)
       }
-    case .recover(let mission, let recovery):
+    case .recover(let mission, let event, let recovery):
+      guard let store else { return .other }
+      do {
+        // A late click must not replace a lead that came back, also when it is gone again.
+        let lost = try store.lostLeadsForThePerson().first { $0.id == mission }
+        guard case .leadGone(event, let recoveries)? = lost?.kind, recoveries.contains(recovery) else {
+          return .changed
+        }
+      } catch {
+        return NeedsYouFailure(error)
+      }
       return await recover(mission, recovery).map(NeedsYouFailure.recovery)
     }
   }
