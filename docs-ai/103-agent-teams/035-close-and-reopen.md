@@ -69,7 +69,7 @@ archive or delete.
 has no row before B5.
 
 - **Who comes back.** The close saves the members that ran at that moment in the JSON of the Mission
-  (`membersAtClose`). They come back, and the lead always. The others stay gone, and the lead can start them with
+  (`membersAtClose`). They come back, and the lead always. The others stay gone or dismissed, and the lead can start them with
   `mission assign`.
 - **All places or none.** One transaction opens the Mission and reserves the places. When a member does not fit, the
   Mission stays closed. The start needs no read of the store after that, so each place has an owner that gives it back.

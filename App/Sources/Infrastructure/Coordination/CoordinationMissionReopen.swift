@@ -37,7 +37,7 @@ extension CoordinationStore {
     return (opened, places)
   }
 
-  /// The lead, then the members that ran at the close. A member that was gone before that stays gone.
+  /// The lead, then the members that ran at the close. A member that was gone or dismissed before that stays so.
   private func membersToReopen(_ mission: MissionRecord) throws -> [MissionMember] {
     let members = try missionMembers(of: mission.id)
     return members.filter(\.isLead) + members.filter { !$0.isLead && mission.membersAtClose.contains($0.id) }
