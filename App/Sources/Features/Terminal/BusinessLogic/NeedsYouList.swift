@@ -23,7 +23,7 @@ final class NeedsYouList {
 
   /// Without the switch of Missions this never runs, and the app shows no item.
   func start() {
-    store?.database.didCommit = { [weak self] in self?.schedule() }
+    store?.database.didCommit.append { [weak self] in self?.schedule() }
     refresh()
   }
 

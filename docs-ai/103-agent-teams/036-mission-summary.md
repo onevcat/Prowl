@@ -10,8 +10,9 @@ Part 1 is the summary and `prowl mission status`. Part 2 is the rows of the side
 - The reason is an enum with its values, and `text` makes the line. The app and the CLI use the same line. A person that
   read no documentation must understand it, so it names who must act, and what is missing.
 - `mission status` adds the summary, and the open items of the person. It has no text of a question, and it does not
-  read the file: a question is for its receiver, and any caller can run this command. The line names the party that asks
-  and the ID of the question. The sidebar of part 2 is for the person, so it can show the first line.
+  read the file: a question is for its receiver, and any caller can run this command. The line names the party that
+  asks. The ID of the question is only in the list of the open items: a person has no use for it. The sidebar is for
+  the person, so its tooltip adds the first line.
 
 ## The states
 
@@ -65,7 +66,36 @@ the number of reports that cannot reach the parent yet. The gate of a member com
 - `seen` is about the end of a completed Mission. It is most useful when the person was away, so it must stay after a
   quit. It is in the JSON body of the Mission, so the database keeps its version.
 - An accept by the person in the app sets it. An accept by an agent clears it, also when an earlier end was seen.
-- Part 2 also sets it when the person focuses the pane of the lead or opens the row.
+- The person also sets it when they open the row of the Mission, or look at the pane of its lead: the pane has the
+  focus and is in view: its window is the key window, and on the canvas the pane is in the visible part.
+  Prowl asks this each second, but only while the end of a Mission is unseen. `mission status` never sets it.
+- **A command is no act of the person.** `prowl focus` and `prowl open` can show the pane while nobody is there. After
+  them, a look counts again only when the person presses a key, clicks or scrolls in Prowl, or comes back to it from
+  another app.
+
+- `interrupted` is for a lead that the quit stopped. When the lead was gone before the quit, the line says that.
+- A result with open work does not hide the other items of the person: an item that can end now comes first.
+
+## The sidebar
+
+- **One row for each open Mission, under the row of its worktree.** A folder and a workspace show it under their own row.
+  It has the name and the icons of the team, and it is closed at first. A click opens the rows of the members and of the
+  workflow roles; a click on one of these shows its pane.
+- **A label only when the person must look:** "Needs you", "Problem", or "Completed" until the person saw the end. The
+  mark has its own shape for each. The reason is one line below the name, all of it is in the open row, and the tooltip
+  has it for each state.
+- **The tooltip of a question also has its first line.** An agent wrote this text, so line breaks and control
+  characters go away, and the line has 120 characters at most.
+- **An agent outside of Missions has a row too.** An agent of a Mission has no second row, also when its pane is in a
+  different worktree.
+- **The mark of the worktree shows "needs you" or "problem" before the work of its other agents.** A prompt in a pane
+  comes first, as before. A folder and a workspace have the same mark in their own row.
+- **The rows are no worktrees.** The order of worktrees and their hotkeys do not know them.
+- **Settings → General → Missions → "Show Missions and agents in the sidebar"** hides the rows and the marks. While the switch of
+  Missions is off, the sidebar has no row and no mark, and this setting is not there.
+
+`MissionList` reads the Missions after each commit of the store, after each change of an agent, and when a start has had
+its 60 seconds, because nothing else reports that no agent came. It sends only a changed list.
 
 ## Tests
 

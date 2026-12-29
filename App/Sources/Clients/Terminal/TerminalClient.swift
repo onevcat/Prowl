@@ -33,6 +33,8 @@ struct TerminalClient {
   var answerNeedsYou: @MainActor @Sendable (NeedsYouDecision) async -> NeedsYouFailure? = { _ in .other }
   /// The open pane of an agent record (by ID), or its last pane when the agent ended and the pane is still open.
   var agentPane: @MainActor @Sendable (String) -> AgentPane? = { _ in nil }
+  /// The person saw the end of a Mission.
+  var markMissionSeen: @MainActor @Sendable (String) -> Void = { _ in }
 
   var setMissionPause: @MainActor @Sendable (MissionPauseCommand) -> Bool = { _ in false }
 
@@ -83,6 +85,7 @@ struct TerminalClient {
     case setRemoteAgentDetection(RemoteAgentDetectionConsent)
     case setSelectedWorktreeID(Worktree.ID?)
     case saveLayoutSnapshot
+    /// Prowl is active again, so the person sees the focused pane.
     /// Saved worktrees that `worktrees` does not hold are skipped. A provisional restore runs
     /// from the cached repository list before the live load. It restores only when that list
     /// holds every saved worktree, so a stale cache does not drop part of the layout; otherwise
@@ -109,6 +112,8 @@ struct TerminalClient {
     /// What only the person can settle. `new` has the items that the person did not get yet (docs-ai 103.032).
     case needsYouChanged([NeedsYouItem], new: [NeedsYouItem])
     case missionNotice(MissionNotice)
+    /// The Missions that are not closed. Prowl sends it only with the switch of Missions (docs-ai 103.036).
+    case missionsChanged([MissionRow])
     case missionPauseCommandsChanged([MissionPauseCommand])
     /// A pane's `ssh` waits for the user's answer before Prowl connects (docs-ai 082).
     case remoteAgentConsentNeeded(worktreeID: Worktree.ID, surfaceID: UUID, destination: String)

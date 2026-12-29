@@ -268,6 +268,29 @@ struct MissionResumeTests {
     #expect(try kinds() == ["member_gone"])
   }
 
+  /// One cause makes one item. A lead that ran again and is gone again is a new cause.
+  @Test func thePersonGetsOneItemForEachTimeThatTheLeadIsGone() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person, brief: "Ship it").mission.id
+    let lead = try #require(try team.store.missionMembers(of: mission).first?.agentID)
+    func items() throws -> Int {
+      try team.store.database.run(
+        "SELECT 1 FROM inbox_items WHERE agent_id = ? AND json_extract(header, '$.kind') = 'member_gone'",
+        [CoordinationStore.personID]
+      ).count
+    }
+    team.failingResumes = [lead]
+    try team.restart()
+    for _ in 0..<2 {
+      #expect(await team.run(.resume(id: mission), from: team.person).error != nil)
+      #expect(try items() == 1)
+    }
+    team.failingResumes = []
+    _ = try await team.run(.resume(id: mission), from: team.person).get(MissionResumePayload.self)
+    team.close(try team.pane(of: "lead", in: mission))
+    #expect(try items() == 2)
+  }
+
   @Test func aLeadWithNothingToDoDoesNotStart() async throws {
     let team = try MissionTeamFixture()
     let mission = try await team.start(from: team.person).mission.id

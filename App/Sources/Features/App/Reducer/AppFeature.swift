@@ -65,6 +65,7 @@ struct AppFeature {
       repositories.showActiveAgentTabTitles = settings.showActiveAgentTabTitles
       repositories.showActiveAgentNames = settings.showActiveAgentNames
       repositories.showSidebarChangeCounts = settings.showSidebarChangeCounts
+      repositories.missions.showsRows = settings.showSidebarMissions
       repositories.activeAgents.sortOrder = settings.activeAgentsSortOrder
       repositories.activeAgents.isIslandEnabled = settings.agentIslandEnabled
       self.repositories = repositories
@@ -528,6 +529,7 @@ struct AppFeature {
         state.repositories.showActiveAgentTabTitles = settings.showActiveAgentTabTitles
         state.repositories.showActiveAgentNames = settings.showActiveAgentNames
         state.repositories.showSidebarChangeCounts = settings.showSidebarChangeCounts
+        state.repositories.missions.showsRows = settings.showSidebarMissions
         if state.repositories.activeAgents.sortOrder != settings.activeAgentsSortOrder {
           // Set outside `RepositoriesFeature`, so its `onChange` does not see this change.
           state.repositories.activeAgents.sortOrder = settings.activeAgentsSortOrder
@@ -1215,12 +1217,17 @@ struct AppFeature {
         )
 
       case .systemNotificationTapped(let worktreeID, let surfaceID):
-        guard state.repositories.worktree(for: worktreeID) != nil else {
+        guard state.repositories.terminalWorktree(for: worktreeID) != nil else {
           notificationJumpLogger.warning("Tapped notification worktree vanished: \(worktreeID)")
           return .none
         }
+        // A plain folder and a workspace have no worktree row: their target is the repository.
+        let isRepository = state.repositories.worktree(for: worktreeID) == nil
+        if isRepository { state.repositories.pendingTerminalFocusWorktreeIDs.insert(worktreeID) }
         return .merge(
-          .send(.repositories(.selectWorktree(worktreeID, focusTerminal: true))),
+          .send(
+            .repositories(
+              isRepository ? .selectRepository(worktreeID) : .selectWorktree(worktreeID, focusTerminal: true))),
           .run { _ in
             _ = await terminalClient.focusSurface(worktreeID, surfaceID)
             await terminalClient.markNotificationsReadForSurface(worktreeID, surfaceID)
@@ -1317,7 +1324,7 @@ struct AppFeature {
         return .none
 
       case .needsYou(.delegate(.openPane(let pane))):
-        return .send(.systemNotificationTapped(worktreeID: pane.worktreeID, surfaceID: pane.surfaceID))
+        return .send(.repositories(.showPane(pane)))
 
       case .needsYou:
         return .none

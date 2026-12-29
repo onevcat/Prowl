@@ -554,6 +554,9 @@ struct ProwlApp: App {
       agentPane: { agentID in
         terminalManager.pane(ofAgent: agentID)
       },
+      markMissionSeen: { missionID in
+        terminalManager.missionList.markSeen(missionID)
+      },
       setMissionPause: { command in
         guard let store = terminalManager.missions else { return false }
         do {
@@ -1170,6 +1173,7 @@ struct ProwlApp: App {
         return resolver.resolve(selector).map { FocusResolvedTarget(from: $0) }
       },
       focusPerformer: { target in
+        terminalManager.commandFocus.commandShowedWindow()
         selectCLIWorktreeContext(
           worktreeID: target.worktreeID,
           appStore: appStore,
@@ -1577,6 +1581,7 @@ struct ProwlApp: App {
         return await taskHandler.decideInApp(input, about: subject)
       }
       terminalManager.needsYou.start()
+      terminalManager.missionList.start()
     }
     let missionTeam = coordination.map { coordination in
       makeMissionTeam(
@@ -2006,7 +2011,8 @@ struct ProwlApp: App {
       },
       isRepositoriesReady: {
         appStore.state.isLaunchLayoutReady
-      }
+      },
+      willShowWindow: { terminalManager.commandFocus.commandShowedWindow() }
     )
   }
 

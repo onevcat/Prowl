@@ -58,10 +58,25 @@ struct MissionSummaryTests {
     #expect(result.state == .needsYou && result.reason == .several(.approval("a", from: .lead), others: 2))
     #expect(
       result.reason.text
-        == "The lead asks for your approval (question a). Read it in Needs You. 2 more items wait for you.")
+        == "The lead asks for your approval. Read it in Needs You. 2 more items wait for you.")
+    // The person cannot accept a result with open work yet, so an item that can end now is first.
+    result = try Self.summary {
+      $0.tasks[0].state = .submitted(.blocked)
+      $0.items = [.result, .question("q", from: .member("dev-1"))]
+    }
+    #expect(result.reason == .several(.question("q", from: .member("dev-1")), others: 1))
+    result = try Self.summary {
+      $0.members[0].state = .gone
+      $0.items = [.question("q", from: .lead)]
+    }
+    #expect(
+      result.reason.text
+        == "The lead asks you a question. Read it in Needs You. "
+        + "The lead is gone, and gets your answer when it is back."
+    )
     result = try Self.summary { $0.items = [.question("q", from: .parent)] }
     #expect(
-      result.reason.text == "The agent that started this Mission asks you a question (q). Read it in Needs You.")
+      result.reason.text == "The agent that started this Mission asks you a question. Read it in Needs You.")
   }
 
   /// The same check as the accept, so the line never asks for an accept that Prowl refuses.
@@ -109,6 +124,12 @@ struct MissionSummaryTests {
     // The same is true for a resume after a quit.
     facts.interruption = .quit
     #expect(MissionSummary(facts)?.state == .running && text() == "The lead is starting.")
+    // The lead was gone before the quit. A reopen after that is the newer cause.
+    facts.members[0].state = .gone
+    facts.wasLeadGone = true
+    #expect(text() == "The lead is gone. Resume the lead to continue.")
+    facts.interruption = .reopen
+    #expect(text() == "The Mission opened again, but its lead did not start. Resume the lead to continue.")
     facts = MissionFacts(members: [.init(party: .lead, state: .gone)], tasks: [.init(isBrief: true, holder: .lead)])
     #expect(text() == "The lead is gone, and its work is not finished. Resume the lead to continue.")
     facts.tasks = []
@@ -283,7 +304,16 @@ struct MissionSummaryTests {
     #expect(
       try summary(fixture, mission).text
         == "The task \(task) of dev-1 was returned too many times. You must decide what to do with it.")
-    try await fixture.decide(.accept, task, assignment: 3, submission: 3, from: root)
+    // An agent above that ends its turn with no decision gives the task back to the giver.
+    let last = try #require(try fixture.store.returnQuestions(about: task).last)
+    _ = try fixture.store.expireQuestion(last.id)
+    _ = try fixture.store.expireQuestion(question.id)
+    #expect(
+      try summary(fixture, mission).text
+        == "dev-1 sent its result. The lead must accept or return it. "
+        + "Its question about one more return got no decision."
+    )
+    try await fixture.decide(.accept, task, assignment: 3, submission: 3, from: lead)
 
     _ = try fixture.store.reportQuestion(
       id: "q", kind: .judgment, from: (lead, "lead"), taskID: nil, text: "Which one?")
@@ -345,6 +375,37 @@ struct MissionSummaryTests {
     fixture.queue.targetChanged(pane, state: .working)
     fixture.queue.targetChanged(pane, state: .idle) { .interrupted }
     #expect(try summary(fixture, mission).reason == .result(.member("dev-1")))
+  }
+
+  /// The agent of a slow command has the same time for its first turn.
+  @Test func anAgentThatComesLateIsStarting() async throws {
+    let fixture = try MissionTeamFixture()
+    fixture.store.memberActivity = { [weak fixture] in
+      fixture.map { [pane = $0] in $0.queue.activity(in: pane.uuidString, at: $0.now) } ?? .init()
+    }
+    let mission = try await fixture.start(from: fixture.person, brief: "Ship it").mission.id
+    let lead = try fixture.pane(of: "lead", in: mission).uuidString
+    fixture.now += HeldMessageQueue.launchGrace
+    #expect(try summary(fixture, mission).reason == .unseen(.lead))
+    fixture.queue.targetChanged(lead, state: .idle, at: fixture.now)
+    #expect(try summary(fixture, mission).reason == .starting([.lead]))
+    fixture.now += HeldMessageQueue.launchGrace - 1
+    fixture.queue.targetChanged(lead, state: .idle, at: fixture.now)
+    #expect(try summary(fixture, mission).reason == .starting([.lead]))
+    fixture.now += 1
+    #expect(try summary(fixture, mission).reason == .result(.lead))
+  }
+
+  /// The quit did not stop a lead that ended before it.
+  @Test func aLeadThatEndedBeforeTheQuitIsGone() async throws {
+    for endsBefore in [false, true] {
+      let fixture = try MissionTeamFixture()
+      let mission = try await fixture.start(from: fixture.person, brief: "Ship it").mission.id
+      if endsBefore { fixture.close(try fixture.pane(of: "lead", in: mission)) }
+      try fixture.restart()
+      let summary = try summary(fixture, mission)
+      #expect(summary.state == .problem && summary.reason == (endsBefore ? .leadGone : .interrupted))
+    }
   }
 
   /// Prowl does not accept a failed result, so the line must not ask for it.
@@ -445,6 +506,11 @@ struct MissionSummaryTests {
     let unseen = try summary(fixture, mission)
     #expect(unseen.state == .problem)
     #expect(unseen.text == "Prowl has not detected the agent of the workflow role “reviewer”. Check its pane.")
+    // Nobody works, so the person must look at the pane that the run waits for.
+    fixture.store.memberActivity = { _ in .init() }
+    #expect(
+      try summary(fixture, mission).text
+        == "The agent of the workflow role “reviewer” stopped, and dev-1 waits for its workflow. Check its pane.")
     // The pane can stay open after the run, also when the person deletes the run from the history. A short role can end
     // unseen, and an agent that still works counts.
     try save("completed", finished: .now)
@@ -469,7 +535,7 @@ struct MissionSummaryTests {
     try fixture.removeBodies()
     #expect(throws: (any Error).self) { try fixture.store.needsYou() }
     #expect(
-      try summary(fixture, first).text == "The lead asks for your approval (question q). Read it in Needs You.")
+      try summary(fixture, first).text == "The lead asks for your approval. Read it in Needs You.")
     let second = try await fixture.start(from: fixture.person, place: .new(.init(repository: "repo"))).mission.id
     #expect(await fixture.run(.status(id: second), from: fixture.person).ok)
   }
@@ -586,7 +652,7 @@ struct MissionSummaryTests {
         == "The lead of the Mission “\(child.name)” asked a question and waits for the answer of the lead.")
     let third = try fixture.store.forwardQuestion(id: second.id, by: agentID(lead), sender: "lead")
     #expect(try summary(fixture, child.id).text == "The lead asked a question and waits for your answer.")
-    #expect(try summary(fixture, parent.id).text == "The lead asks you a question (\(third.id)). Read it in Needs You.")
+    #expect(try summary(fixture, parent.id).text == "The lead asks you a question. Read it in Needs You.")
     // The answer goes back one step at a time.
     _ = try fixture.store.replyToQuestion(
       id: third.id, by: CoordinationStore.personID, sender: "The person", text: "Blue")

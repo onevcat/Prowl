@@ -233,7 +233,7 @@ struct NeedsYouFeatureTests {
     settings.notificationSound = .never
     settings.dockBounceMode = .off
     let banners = LockIsolated<[String]>([])
-    let pane = AgentPane(worktreeID: "/w", surfaceID: UUID())
+    let pane = AgentPane(worktreeID: "/w", tabID: TerminalTabID(rawValue: UUID()), surfaceID: UUID())
     let state = AppFeature.State(
       repositories: RepositoriesFeature.State(), settings: SettingsFeature.State(settings: settings))
     let store = TestStore(initialState: state) {

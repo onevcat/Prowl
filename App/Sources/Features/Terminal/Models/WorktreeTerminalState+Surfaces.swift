@@ -1036,6 +1036,12 @@ extension WorktreeTerminalState {
     return isViewingWorktree() && isFocusedSurface(surfaceId)
   }
 
+  /// The same, checked in the window of the surface now. The cached state of the normal mode can come from a different
+  /// window: a change of the tab reads it from the key window, which can be the one of Settings.
+  func isViewedInItsWindow(_ surfaceId: UUID) -> Bool {
+    isViewedSurface(surfaceId) && isVisibleSurface(surfaceId) && surfaces[surfaceId]?.window?.isKeyWindow == true
+  }
+
   func updateRunningState(for tabId: TerminalTabID) {
     guard let tree = trees[tabId] else { return }
     let now = Date()

@@ -545,7 +545,7 @@ release.
 | B12 | Resume a tree after a restart | M | B1c, B2 | [In progress](037-resume-tree.md) |
 | B3a | Close and reopen | M | B1c, B2, B13a | [In progress](035-close-and-reopen.md) |
 | B4a | Pause, wake breaker, blocked panes | M | B1c, B2 | [In progress](038-mission-pause.md) |
-| B5 | Mission summary and sidebar rows | M | B1c, B2 | [Part 1 in review](036-mission-summary.md) |
+| B5 | Mission summary and sidebar rows | M | B1c, B2 | [In review](036-mission-summary.md) |
 | B8 | Reminders inside a Mission | M | B5 | Planned |
 | C3a | Gate attempts: record, run, queue, recovery | M–L | B12, B4a, B3a | Planned |
 | C3b | Gate verdicts and gates for ad hoc teams | M | C3a | Planned |

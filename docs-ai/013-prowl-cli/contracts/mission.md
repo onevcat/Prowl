@@ -16,7 +16,7 @@ any state. Any caller can read.
   "missions": [
     {
       "id": "…", "name": "…", "state": "running", "created": "2026-12-28T00:00:00.000Z",
-      "summary": { "state": "needs_you", "reason": "The lead asks for your approval (question …). Read it in Needs You." },
+      "summary": { "state": "needs_you", "reason": "The lead asks for your approval. Read it in Needs You." },
       "needs_you": [
         { "kind": "approval", "id": "…", "member": "lead", "task": "…", "time": "2026-12-28T00:00:00.000Z" }
       ],

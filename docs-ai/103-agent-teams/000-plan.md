@@ -866,6 +866,8 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
+- 2026-12-29 — [The sidebar rows of Missions](036-mission-summary.md#the-sidebar) (B5, part 2). A Mission and an agent
+  outside of Missions are rows under their worktree. A setting hides them.
 - 2026-12-29 — [Close](035-close-and-reopen.md) (B3a, part 1). `mission close` and **Close Missions…** end a Mission with
   its panes and release its worktree. Only the person can close one that has open work.
 - 2026-12-29 — [The Mission summary](036-mission-summary.md) (B5, part 1). `mission status` has the state and the line that

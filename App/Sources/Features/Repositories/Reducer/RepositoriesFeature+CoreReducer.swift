@@ -4,6 +4,33 @@ import IdentifiedCollections
 import SwiftUI
 
 extension RepositoriesFeature {
+  private func showPane(_ pane: AgentPane, state: inout State) -> Effect<Action> {
+    if state.isShowingCanvas {
+      requestCanvasFocus(.tab(pane.tabID), openedWorktreeID: pane.worktreeID, state: &state)
+      return .run { _ in
+        _ = await terminalClient.focusSurface(pane.worktreeID, pane.surfaceID)
+      }
+    }
+    let isPlainFolder =
+      state.repositories[id: pane.worktreeID]?.kind == .plain
+    if isPlainFolder {
+      state.pendingTerminalFocusWorktreeIDs.insert(pane.worktreeID)
+    }
+    return .run { send in
+      // Focus the target surface (which selects its tab) before making the
+      // terminal target visible, so it shows the right tab immediately instead
+      // of flashing its previously-focused tab. Plain folders are represented
+      // by their repository id, not a real worktree row, so they must select the
+      // repository rather than attempting a worktree selection.
+      _ = await terminalClient.focusSurface(pane.worktreeID, pane.surfaceID)
+      if isPlainFolder {
+        await send(.selectRepository(pane.worktreeID))
+      } else {
+        await send(.selectWorktree(pane.worktreeID, focusTerminal: true))
+      }
+    }
+  }
+
   // swiftlint:disable:next cyclomatic_complexity function_body_length
   func reduceCore(
     state: inout State,
@@ -20,30 +47,14 @@ extension RepositoriesFeature {
     case .activeAgents(.entryTapped(let id)),
       .activeAgents(.runWorkflowTapped(let id, _)):
       guard let entry = state.activeAgents.entries[id: id] else { return .none }
-      if state.isShowingCanvas {
-        requestCanvasFocus(.tab(entry.tabID), openedWorktreeID: entry.worktreeID, state: &state)
-        return .run { _ in
-          _ = await terminalClient.focusSurface(entry.worktreeID, entry.surfaceID)
-        }
-      }
-      let isPlainFolder =
-        state.repositories[id: entry.worktreeID]?.kind == .plain
-      if isPlainFolder {
-        state.pendingTerminalFocusWorktreeIDs.insert(entry.worktreeID)
-      }
-      return .run { send in
-        // Focus the target surface (which selects its tab) before making the
-        // terminal target visible, so it shows the right tab immediately instead
-        // of flashing its previously-focused tab. Plain folders are represented
-        // by their repository id, not a real worktree row, so they must select the
-        // repository rather than attempting a worktree selection.
-        _ = await terminalClient.focusSurface(entry.worktreeID, entry.surfaceID)
-        if isPlainFolder {
-          await send(.selectRepository(entry.worktreeID))
-        } else {
-          await send(.selectWorktree(entry.worktreeID, focusTerminal: true))
-        }
-      }
+      return showPane(
+        .init(worktreeID: entry.worktreeID, tabID: entry.tabID, surfaceID: entry.surfaceID), state: &state)
+
+    case .showPane(let pane):
+      return showPane(pane, state: &state)
+
+    case .missions(.delegate(.openPane(let pane))):
+      return showPane(pane, state: &state)
 
     case .activeAgents(.markAsReadTapped(let id)):
       guard let entry = state.activeAgents.entries[id: id] else { return .none }
@@ -51,7 +62,7 @@ extension RepositoriesFeature {
         await terminalClient.markNotificationsReadForSurface(entry.worktreeID, entry.surfaceID)
       }
 
-    case .activeAgents:
+    case .activeAgents, .missions:
       return .none
 
     case .task:

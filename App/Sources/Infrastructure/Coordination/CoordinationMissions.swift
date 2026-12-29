@@ -137,7 +137,7 @@ extension CoordinationStore {
   /// The person saw the end of a completed Mission. It stays seen after a quit.
   func markMissionSeen(_ id: String) throws {
     guard let mission = try mission(id: id), mission.state == .completed, !mission.isSeen else { return }
-    try setSeen(true, of: id)
+    try database.transaction { try setSeen(true, of: id) }
   }
 
   func setSeen(_ isSeen: Bool, of id: String) throws {

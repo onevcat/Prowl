@@ -28,19 +28,17 @@ extension CoordinationStore {
     var unseenRoles: [String] = []
     var blockedRoles: [String] = []
     var failedRoles: [String] = []
+    var idleRoles: [(name: String, startedBy: String)] = []
     for (pane, surfaceID) in try missionWorkflowPanes(of: mission.id) {
-      // A pane that is not there yet starts its agent.
-      let activity = surfaceID.map(memberActivity) ?? .init(launch: .opening)
+      let activity = try roleActivity(pane, in: surfaceID)
+      if activity.launch == .unseen { unseenRoles.append(pane.role) }
       if activity.isBlocked { blockedRoles.append(pane.role) }
       if activity.failed { failedRoles.append(pane.role) }
-      // A short role can do its work and end before Prowl sees its agent, and the person can delete an ended run.
-      let isOpen = try workflowRun(id: pane.runID).map { $0.finishedAt == nil } ?? false
-      let launch = isOpen ? activity.launch : nil
-      if launch == .unseen { unseenRoles.append(pane.role) }
-      if let member = pane.startedBy,
-        activity.isWorking || activity.hasBackgroundWork || [.opening, .ready].contains(launch)
-      {
+      guard let member = pane.startedBy else { continue }
+      if activity.isWorking || activity.hasBackgroundWork || [.opening, .ready].contains(activity.launch) {
         helped.insert(member)
+      } else if activity.launch != .unseen, try isOpen(pane) {
+        idleRoles.append((pane.role, member))
       }
     }
     func activity(_ member: MissionMember) -> MemberActivity {
@@ -77,7 +75,30 @@ extension CoordinationStore {
       }?.workflow,
       gatePending: gates.first?.workflow,
       unseenRoles: unseenRoles, blockedRoles: blockedRoles, failedRoles: failedRoles,
+      stoppedRoles: try idleRoles.filter { !helped.contains($0.startedBy) }.map {
+        .init(name: $0.name, startedBy: try party($0.startedBy))
+      },
+      wasLeadGone: try mission.state == .interrupted && wasGoneBeforeQuit(members.first(where: \.isLead)),
       openWork: try openWork(of: mission.id))
+  }
+
+  /// What the agent of a workflow role does now. A short role can do its work and end before Prowl sees its agent, so
+  /// after the end of the run nobody waits for its launch.
+  func roleActivity(_ role: MissionWorkflowPane, in surfaceID: UUID?) throws -> MemberActivity {
+    // A pane that is not there yet starts its agent.
+    var activity = surfaceID.map(memberActivity) ?? .init(launch: .opening)
+    if try !isOpen(role) { activity.launch = nil }
+    return activity
+  }
+
+  /// The person can delete an ended run.
+  private func isOpen(_ role: MissionWorkflowPane) throws -> Bool {
+    try workflowRun(id: role.runID).map { $0.finishedAt == nil } ?? false
+  }
+
+  private func wasGoneBeforeQuit(_ member: MissionMember?) throws -> Bool {
+    guard let id = member?.agentID, let reason = try agent(id: id)?.goneReason else { return false }
+    return reason != .restart
   }
 
   /// The last event that made the Mission `interrupted`.
@@ -132,12 +153,24 @@ extension CoordinationStore {
       let child = task.mission == missionID ? nil : try task.mission.flatMap(mission(id:))
       return .init(
         id: item.record.id, isBrief: isBrief, holder: try child.map { .mission($0.name) } ?? party(binding.agentID),
-        giver: try party(task.giverAgentID), state: state,
+        giver: try party(task.giverAgentID), state: state, wasAsked: try wasAskedAboutReturn(of: item.record.id, task),
         childPause: child.flatMap {
           guard $0.state != .closed, pauses.holds($0.id) else { return nil }
           return pauses.automatic.contains($0.id) ? .automatic : .person
         })
     }
+  }
+
+  /// The party above ended its turn with no decision about this submission.
+  private func wasAskedAboutReturn(of id: String, _ task: AgentDispatchBinding.Assignment) throws -> Bool {
+    guard let number = task.number else { return false }
+    return try !database.run(
+      """
+      SELECT 1 FROM questions q JOIN inbox_items i ON i.id = q.id
+      WHERE q.task_id = ? AND q.state = 'no_answer' AND json_extract(i.header, '$.question_kind') = ?
+        AND json_extract(i.header, '$.task.submission') = CAST(? AS INTEGER)
+      """, [id, MissionQuestionKind.returnLimit.rawValue, String(number)]
+    ).isEmpty
   }
 
   /// The accept of a brief has the same check.

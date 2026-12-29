@@ -114,6 +114,8 @@ final class HeldMessageQueue {
   /// The panes that Prowl opened for an agent whose first turn did not begin yet.
   private var launches: [String: (date: Date, isSeen: Bool)] = [:]
   static let launchGrace: TimeInterval = 60
+  /// `activity(in:)` can have a new value for an agent. A store commit reports the rest.
+  var activityChanged: () -> Void = {}
   private var background: Set<String> = []
   private var working: Set<String> = []
   /// They show a prompt. The turn did not end, so they are also in `working`.
@@ -365,14 +367,28 @@ final class HeldMessageQueue {
   /// Prowl opened a pane for an agent. Its first state comes later, or never when the command fails.
   func agentLaunched(in target: String, at date: Date = .now) {
     launches[target] = (date, false)
+    activityChanged()
+  }
+
+  /// The time until the next launch is over. Then its agent is unseen, or it stopped.
+  func timeToLaunchEnd(at date: Date = .now) -> TimeInterval? {
+    launches.values.map { Self.launchGrace - date.timeIntervalSince($0.date) }.filter { $0 > 0 }.min()
   }
 
   /// The target's agent changed: try its messages now rather than at the next tick.
   func targetChanged(
     _ target: String, state: AgentDisplayState, reason: AgentStateDecisionReason? = nil, hookCountsTurns: Bool = false,
+    at date: Date = .now,
     turnEnd: () -> AgentTurnEnd = { .finished }
   ) {
-    if [.working, .done].contains(state) { launches[target] = nil } else { launches[target]?.isSeen = true }
+    defer { activityChanged() }
+    if [.working, .done].contains(state) {
+      launches[target] = nil
+    } else if let launch = launches[target], !launch.isSeen {
+      // An agent that comes late did not have its time for the first turn.
+      let isLate = date.timeIntervalSince(launch.date) >= Self.launchGrace
+      launches[target] = (isLate ? date : launch.date, true)
+    }
     let end = turns[target, default: .init()].displayed(state, hookCounts: hookCountsTurns, end: turnEnd)
     if let end {
       if end == .settled { background.remove(target) }
@@ -428,6 +444,7 @@ final class HeldMessageQueue {
 
   /// The hook of a runtime that names its turns reports the end of one.
   func hookEndedTurn(_ target: String, turn: AgentTurnTracker.Turn, end: AgentTurnEnd) {
+    defer { activityChanged() }
     launches[target] = nil
     let owner = inboxOwner(target)
     let waiting = turns[target, default: .init()].hookEnded(turn) { unread($0, for: owner) }
