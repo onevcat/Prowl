@@ -229,7 +229,8 @@ The command changes nothing and fails with `MISSION_OPEN_WORK` while the Mission
 | `workflow` | A workflow run of a member, or with a pane of the Mission, did not end | `id` |
 | `pane` | The close confirmation protects a pane | `id`, `reasons` as in [`worktree archive`](worktree.md), `member` when it is known |
 
-`recent_input` ends 10 seconds after the last input to the pane, so a close soon after a turn can need a second try.
+`recent_input` ends 10 seconds after the last input to the pane, and not while an input method composes text there. A
+close soon after a turn can need a second try.
 
 A shell pane that a member made belongs to the Mission here. Items that a member did not read and results that the
 person did not look at do not prevent the close.
