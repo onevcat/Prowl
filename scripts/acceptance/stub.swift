@@ -142,6 +142,15 @@ final class Stub {
 
   func play(_ text: String) throws -> Bool {
     turn += 1
+    if CommandLine.arguments.contains("--reviewer"), let start = text.range(of: "PROWL_WORKFLOW_TOKEN="),
+      let token = text[start.upperBound...].split(separator: " ").first {
+      let report = try required("PROWL_STUB_ROOT") + "/review.md"
+      try command(["workflow", "deliver", "--token", String(token), "--file", report, "--verdict", "clean", "--json"])
+      composer = ""
+      try signal("end")
+      render("done")
+      return true
+    }
     // A recovered pointer, or the first text of a member, can arrive before the runner learns the new pane ID.
     let commands: [String: [[String]]]
     if CommandLine.arguments.count > 1 && !FileManager.default.fileExists(atPath: script.path) {
@@ -176,6 +185,9 @@ final class Stub {
     }
     if trigger.hasPrefix("[Prowl] Prepare the brief."), trigger.contains("PROWL_WORKFLOW_TOKEN=") {
       trigger = "[Prowl] Prepare the brief."
+    }
+    if commands["[Prowl] Review Loop"] != nil, text.contains("PROWL_WORKFLOW_TOKEN=") {
+      trigger = "[Prowl] Review Loop"
     }
     guard let actions = commands[trigger] else { throw StubError.unexpectedInput(text) }
     composer = ""
@@ -254,6 +266,10 @@ final class Stub {
     if arguments.first == "--resume" || arguments.last == "This Mission is paused. Do not work. End your turn and wait for Prowl." {
       let mode = arguments.first == "--resume" ? "resume" : "wait"
       try mode.write(to: log.appendingPathComponent("launch-mode"), atomically: true, encoding: .utf8)
+    }
+    if CommandLine.arguments.contains("--review-error") {
+      render("working")
+      render("error")
     }
     // The first text of a member of a Mission: its card, and the line of its first task or a line to wait.
     if let text = CommandLine.arguments.dropFirst().last, text.hasPrefix("# Prowl Mission ") {

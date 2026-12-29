@@ -142,7 +142,9 @@ nonisolated enum TaskReviewFailure: Error, Equatable {
   /// The brief of a Mission belongs to its lead.
   case brief
   case alreadyDecided(TaskDecision)
-  case gateOpen, noGate
+  case gateOpen(GateAttempt)
+  case noGate
+  case unverified(TaskGateReview?, current: TaskFacts?)
   case failedAnswer
   /// The question about the return limit is with the person. An agent could type a command.
   case onlyInApp
@@ -163,7 +165,7 @@ nonisolated struct TaskChange {
 
   static func submissionBody(
     id: String, submission: Int, returns: Int, answer: AgentDispatchBinding.Submission, summary: String,
-    isMission: Bool = false, attempt: Int? = nil
+    isMission: Bool = false, gate: TaskGatePayload? = nil
   ) -> String {
     let assignment = answer.assignment
     let outcome = answer.outcome
@@ -171,16 +173,18 @@ nonisolated struct TaskChange {
     let result = outcome == .succeeded ? "success" : "failure"
     let version =
       "\(id) --assignment \(assignment) --submission \(submission)"
-      + (attempt.map { " --attempt \($0)" } ?? "")
+      + (gate.map { " --attempt \($0.attempt)" } ?? "")
+    let check = gate.map { ", attempt \($0.attempt)" } ?? ""
     var lines = [
       "Worker reports \(result) on task \(id). It awaits your decision.",
       "Read the task and verify the answer against the request:",
       "prowl task read \(id) --json",
-      "Decide only if assignment \(assignment) and submission \(submission) are still current and undecided.",
+      "Decide only if assignment \(assignment) and submission \(submission)\(check) are still current and undecided.",
     ]
     if let head = facts.head, !head.isEmpty, let count = facts.changedFiles, count >= 0 {
       lines += [
-        "Git at submission: HEAD \(head), changed files in the whole checkout: \(count).",
+        (gate == nil ? "Git at submission" : "Worker's original submission before gate attempt 1")
+          + ": HEAD \(head), changed files in the whole checkout: \(count).",
         "Decide yourself. Ask the user only if you still cannot verify the changes or required checks.",
       ]
     }
@@ -192,7 +196,25 @@ nonisolated struct TaskChange {
         "The lead forced this report. The Mission had open work: \(open.map(\.text).joined(separator: "; ")).")
       lines.append("Prowl refuses the accept until that work is settled or cancelled.")
     }
-    if outcome == .succeeded {
+    if let gate {
+      if gate.review?.verdict == .decision {
+        lines += [
+          "Answer the question by returning the task with your answer. If you need a decision from above, "
+            + "send a question report and leave this submission open."
+        ]
+      }
+      lines += ["To run the gate again:", "prowl task gate \(version) --retry"]
+      if gate.workflow == MissionStartInput.reviewLoop,
+        gate.review?.allowsAcceptanceWithoutReason(at: gate.review?.end) != true
+      {
+        lines += [
+          "To accept after checking the work, pipe your reason to:",
+          "prowl task accept \(version) --reason -",
+        ]
+      } else {
+        lines += ["After checking the work, accept it:", "prowl task accept \(version)"]
+      }
+    } else if outcome == .succeeded {
       lines += ["If correct, accept it:", "prowl task accept \(version)"]
     }
     if returns < CoordinationMachine.returnLimit {
@@ -242,7 +264,7 @@ nonisolated struct TaskChange {
       submission = old.number
       text =
         type == .accepted
-        ? "Task \(id) was accepted. No action needed."
+        ? "Task \(id) was accepted. No action needed." + (task.gateAcceptance.map { "\n" + $0.description } ?? "")
         : "Task \(id) was reassigned. Stop work on assignment \(old.assignment)."
     default:
       return nil

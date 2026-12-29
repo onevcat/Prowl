@@ -170,7 +170,12 @@ private struct NeedsYouRow: View {
     switch item.kind {
     case .question(.judgment): "Your answer"
     case .question(.approval): "Add a condition or a reason (optional)"
-    case .question(.returnLimit), .result: "What must change (for Return)"
+    case .question(.returnLimit), .result:
+      if item.attempt != nil && item.answers.contains(.accept) {
+        "What must change, or why you accept this version"
+      } else {
+        "What must change (for Return)"
+      }
     }
   }
 }

@@ -576,6 +576,21 @@ prowl task read j0a23456789bc --json
 prowl task accept j0a23456789bc --assignment 2 --submission 2
 ```
 
+To review successful answers, add `--gate dev=prowl.review-loop` to
+`prowl mission start --adhoc` with a matching worker seat. Read the verdict and summary
+before the worker report. A decision question goes to the lead. Only a `clean` verdict with
+verified coverage allows acceptance without a reason. Otherwise retry, return the task with
+your feedback, or give `task accept` a nonempty `--reason` explaining your decision.
+If a role reports a failed turn before delivering, the gate asks for attention immediately.
+Correct the problem and choose Retry in the workflow panel. A failed launch step starts a
+fresh reviewer. A failed message step retries in the same pane. If the reviewer just needs
+input, answer in its pane. The lead’s unread prompt clears when the reviewer resumes.
+The gate keeps its role panes open while it needs attention and closes them when it ends.
+The member’s pane stays open.
+
+Keep `--summary` on one line. Send details separately with `prowl message <pane> --text -`
+or, as the lead, `prowl mission report --kind progress --text -`.
+
 In a Mission a successful answer can have a submit gate.
 For a gated submission, pass the current `--attempt` from the gate to `task accept`, `return`,
 `move` or `cancel`. Omit it for a task without a gate or a pending assignment.
@@ -1467,7 +1482,8 @@ prowl workflow schema [--action] [--json]                          # workflow or
   its frozen bundle and all runtime artifacts. The UUID remains searchable after the
   execution root is closed, moved, or deleted. See [history retention](workflows.md).
 - `read [resource-id] --run <run-uuid> --invocation <number>` retrieves the assigned
-  instruction (default) or a resource ID returned with it. Prowl checks the caller pane,
+  instruction (default) or a resource ID returned with it. An unknown ID returns the IDs
+  available to the assigned caller. Prowl checks the caller pane,
   run, and invocation against the current task assignment. A resolved assigned pane needs
   no token. When caller resolution is unavailable, use the supplied `PROWL_WORKFLOW_TOKEN=`
   prefix (or `--token`) with the exact run and invocation. A token cannot override a
@@ -1513,9 +1529,9 @@ prowl workflow schema [--action] [--json]                          # workflow or
   toolbar success toast; background attention/completion also enters Notifications and focuses the
   relevant pane when selected. When that worktree is already being viewed, the existing active-
   surface notification preference decides whether external delivery stays quiet.
-- `cancel <run-id>` stops a live run: it stops advancing and injecting, abandons the pending
-  activation, keeps every pane and output, and reports the ended run. Attention states a run
-  reaches (an agent that went idle without delivering, a blocked or vanished pane, a
+- `cancel <run-id>` stops a live run, abandons the pending activation and reports the ended run.
+  Ordinary runs keep their panes and output. A gate closes its own role panes on cancellation.
+  Only the task giver or the person can cancel a gate. Attention states a run reaches (an agent that went idle without delivering, a blocked or vanished pane, a
   provisional delivery, a failed launch) are visible through `status` and the toolbar run panel.
 - `validate` prints every diagnostic as `path:line:column: error[code]: message` (warnings
   likewise) and ends with `OK <id> (<name>)` or `INVALID …`. Errors make the command fail

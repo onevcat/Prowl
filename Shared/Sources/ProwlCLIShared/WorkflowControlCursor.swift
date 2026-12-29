@@ -28,6 +28,8 @@ nonisolated public struct WorkflowControlCursor: Equatable, Sendable {
     public var summary: String?
   }
 
+  /// Updated only for executed assignments, including writes that leave the value unchanged.
+  public private(set) var assigned: Set<String> = []
   public private(set) var evaluations: [Evaluation] = []
   public private(set) var failedPosition: Evaluation?
   private var frames: [Frame]
@@ -65,6 +67,7 @@ nonisolated public struct WorkflowControlCursor: Equatable, Sendable {
 
   public mutating func next(values context: [String: WorkflowJSONValue], budget: Int = 64) throws -> Outcome {
     evaluations = []
+    assigned.removeAll()
     failedPosition = nil
     if let currentStep { return .step(currentStep) }
     for _ in 0..<max(1, budget) {
@@ -110,6 +113,7 @@ nonisolated public struct WorkflowControlCursor: Equatable, Sendable {
     switch control {
     case .set(let assignments):
       try state.assign(assignments, values: values(over: context))
+      assigned.formUnion(assignments.keys)
       frames[frames.count - 1].index += 1
       return "Updated state: " + assignments.keys.sorted().joined(separator: ", ")
     case .conditional(let condition, let yes, let otherwise):

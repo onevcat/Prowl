@@ -81,6 +81,7 @@ nonisolated struct AgentDispatchBinding: Codable, Equatable, Sendable {
     var notify: Bool?
     var submissions: [Submission]?
     var decision: TaskDecision?
+    var gateAcceptance: TaskGateReview.Decision?
     var serves: String?
     var lastMove: Move?
     /// The Mission of this task (docs-ai 103.029).
@@ -630,6 +631,7 @@ final class AgentDispatchStore {
   /// holder of a returned task is now.
   func reviewTask(
     _ input: TaskInput, party: TaskParty, sender: String? = nil, inApp subject: NeedsYouDecision.Subject? = nil,
+    measured: TaskFacts? = nil,
     moveTarget: (String) throws -> AgentDispatchBinding = { _ in throw TaskReviewFailure.invalidTarget },
     holderPane: (AgentDispatchBinding) -> AgentDispatchBinding = { $0 },
     checkReturn: (AgentDispatchBinding) throws -> Void = { _ in throw TaskReviewFailure.holderGone }
@@ -641,16 +643,7 @@ final class AgentDispatchStore {
     guard let current = try isAsked ? lookup(input.id) : readableTask(id: input.id, party: party) else {
       throw AgentDispatchStoreError.notFound
     }
-    let gate = try input.submission.flatMap { number in
-      try current.binding?.task?.mission.flatMap { _ in try coordination?.latestGate(input.id, submission: number) }
-    }
-    if gate?.isOpen == true {
-      guard isAsked || current.binding?.task.map(party.decides(on:)) == true else {
-        throw AgentDispatchStoreError.sourceMismatch
-      }
-      throw TaskReviewFailure.gateOpen
-    }
-    guard input.attempt == gate?.attempt else { throw TaskReviewFailure.stale }
+    let gate = try checkedGate(input, current: current, party: party, isAsked: isAsked)
     let previousReason = try returnReason(current)
     let decision: TaskChange?
     do {
@@ -684,12 +677,36 @@ final class AgentDispatchStore {
       guard open.isEmpty else { throw MissionReportFailure.unsettled(open) }
     }
     let agentID: String? = if case .pane(let pane) = party { liveAgentID(pane) } else { nil }
+    if change.kind == "accepted", let gate, gate.workflow == MissionStartInput.reviewLoop,
+      let coordination, var binding = change.snapshot.binding
+    {
+      let actor = agentID ?? coordination.inboxOwner(for: party.stored)
+      binding.task?.gateAcceptance = try coordination.acceptance(
+        gate, actor: actor ?? party.stored, reason: input.reason, at: measured)
+      change.snapshot = .init(record: change.snapshot.record, binding: binding)
+    }
     let answer = isAsked ? ReturnAnswer(change, by: agentID, sender: sender ?? party.stored, reason: input.reason) : nil
     let result = try applyTaskChange(
       change, from: current, actor: party.stored, agentID: agentID, prompt: prompt, answer: answer)
     return .init(
       snapshot: result.snapshot, replayed: false, prompt: prompt,
       reason: change.snapshot.record.state == .pending ? change.body?.text ?? previousReason : previousReason)
+  }
+
+  private func checkedGate(
+    _ input: TaskInput, current: AgentDispatchSnapshot, party: TaskParty, isAsked: Bool
+  ) throws -> GateAttempt? {
+    let gate = try input.submission.flatMap { number in
+      try current.binding?.task?.mission.flatMap { _ in try coordination?.latestGate(input.id, submission: number) }
+    }
+    if let gate, gate.isOpen {
+      guard isAsked || current.binding?.task.map(party.decides(on:)) == true else {
+        throw AgentDispatchStoreError.sourceMismatch
+      }
+      throw TaskReviewFailure.gateOpen(gate)
+    }
+    guard input.attempt == gate?.attempt else { throw TaskReviewFailure.stale }
+    return gate
   }
 
   /// The third return goes to the party above the giver, as a question does.

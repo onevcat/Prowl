@@ -61,7 +61,7 @@ extension CoordinationStore {
     }
     let id = run.id.uuidString
     func value(_ date: Date) -> String { String(date.timeIntervalSinceReferenceDate) }
-    try database.transaction {
+    try withGateAttention(run) {
       if let gate { try beginGate(gate, run: run.id) }
       let previous = try database.run("SELECT state FROM workflow_runs WHERE id = ?", [id]).first?.first
       try database.run(

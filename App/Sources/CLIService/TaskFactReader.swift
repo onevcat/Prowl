@@ -27,10 +27,12 @@ nonisolated struct TaskFactReader: Sendable {
   private let active = LockIsolated(0)
   var timeout: Duration = .milliseconds(220)
   var measure: @Sendable (URL) async -> TaskFacts = { url in
-    let git = GitClient.local
-    let head = try? await git.commitID(of: "HEAD", for: url)
-    let files = try? await git.changedFileCount(at: url)
-    return TaskFacts(head: head, changedFiles: files)
+    await sample(at: url, using: .local)
+  }
+
+  static func sample(at url: URL, using git: GitClient) async -> TaskFacts {
+    guard let sample = try? await git.taskStatus(at: url) else { return TaskFacts() }
+    return TaskFacts(head: sample.head, changedFiles: sample.changedFiles)
   }
 
   func read(_ url: URL) async -> TaskFacts {
