@@ -27,11 +27,17 @@ extension MissionTeamCommands {
     }
     // Also those that do not start now: the lead could give them a second session later.
     try store.missionMembers(of: id).forEach(requireNoSession)
-    let (opened, places) = try store.reopenMission(
-      mission, in: worktree(of: mission).worktree, actor: CoordinationStore.actor)
+    let (opened, places) = try reserveAll(of: mission)
 
     let starts = await resumeTeam(places, of: opened, context: context)
+    guard let current = try store.mission(id: id), current.state != .closed else {
+      throw CommandFailure(
+        CLIErrorCode.missionStateConflict,
+        "The Mission was closed again while its members started, so no member runs. "
+          + "To open it, use prowl mission reopen \(id) again.")
+    }
     if let lead = starts.first, lead.target == nil, let failure = lead.failure {
+      try store.endFailedReopen(of: id, actor: CoordinationStore.actor)
       let advice =
         " The Mission is open again, but its lead did not start, so no other member started. Start the lead with "
         + "\(Self.leadCommand(id)) --resume --prompt -, or with --new for a new session."
@@ -49,6 +55,17 @@ extension MissionTeamCommands {
         return .init(name: start.member, target: start.target, problem: start.failure.map { $0.error.message + advice })
       },
       warnings: starts.flatMap(\.warnings))
+  }
+
+  private func reserveAll(of mission: MissionRecord) throws -> (mission: MissionRecord, places: [MissionMemberPlace]) {
+    do {
+      return try store.reopenMission(
+        mission, in: worktree(of: mission).worktree, actor: CoordinationStore.actor)
+    } catch MissionRefusal.worktreeInUse(let missions) {
+      // A reopen cannot move to a new worktree.
+      throw CommandFailure(
+        CLIErrorCode.missionWorktreeInUse, MissionCommandHandler.worktreeInUse(missions, canUseNew: false))
+    }
   }
 
   /// Continues the sessions of members whose places were reserved together. The first is the lead: the others start

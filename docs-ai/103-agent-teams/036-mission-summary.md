@@ -30,7 +30,8 @@ A closed Mission has no summary. "Paused" comes with B4a, and the gate of a memb
 - **`waiting` names the cause that stops the others.** In this order: messages that cannot go into the pane of a member
   (usually because of a forgotten draft); a question or a decision at the return limit; a result without a decision,
   also the one of a child Mission; a member that did not read a message; a member that stopped before its result; a
-  child Mission; the lead that stopped before its result; a lead with no task.
+  child Mission; the lead that stopped before its result; a lead with no task. When the agent that gives this lead its
+  tasks has no session, the line says so and asks the person.
 - **A question waits at the last party of its chain.** A question can go up from a child Mission to the person. Each
   Mission on the way names the party that must answer now. The Mission of a member that got a question from a child
   Mission has this question too, so it is a problem there when that member is gone.

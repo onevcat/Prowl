@@ -108,6 +108,21 @@ struct MissionSummaryTests {
     #expect(MissionSummary(facts)?.state == .running && text() == "The lead is starting.")
     facts = MissionFacts(members: [.init(party: .lead, state: .gone)], tasks: [.init(isBrief: true, holder: .lead)])
     #expect(text() == "The lead is gone, and its work is not finished. Resume the lead to continue.")
+    facts.tasks = []
+    #expect(text() == "The lead is gone. Resume the lead to continue.")
+  }
+
+  @Test func aLeadWithNoTaskSaysWhoGivesTheNextOne() {
+    var facts = MissionFacts(parent: .parent, members: [.init(party: .lead)])
+    func text() -> String? { MissionSummary(facts)?.text }
+    #expect(text() == "The lead has no task. It waits for work from the agent that started this Mission.")
+    facts.isParentGone = true
+    #expect(
+      text() == "The lead has no task, and the agent that started this Mission is gone. Type your request into the "
+        + "pane of the lead.")
+    facts.parent = .person
+    facts.isParentGone = false
+    #expect(text() == "The lead has no task. Type your request into its pane.")
   }
 
   @Test func aProblemNamesWhatCannotContinue() throws {

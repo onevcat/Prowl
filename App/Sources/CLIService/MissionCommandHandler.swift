@@ -144,14 +144,15 @@ final class MissionCommandHandler: CommandHandler {
     }
   }
 
-  private static func worktreeInUse(_ missions: [MissionRecord]) -> String {
+  static func worktreeInUse(_ missions: [MissionRecord], canUseNew: Bool = true) -> String {
     let users = missions.map { mission in
       mission.state == .completed
         ? "The Mission \(mission.id) is completed but not closed yet, so it keeps this worktree."
         : "The Mission \(mission.id) uses this worktree. It is \(mission.state.rawValue)."
     }
     return users.joined(separator: " ")
-      + " Use --new-worktree, or close the Mission: its parent uses prowl mission close <id>, and the person can "
+      + (canUseNew ? " Use --new-worktree, or close" : " Close")
+      + " the Mission: its parent uses prowl mission close <id>, and the person can "
       + "choose Close Missions… in the context menu of the worktree in Prowl. A close does not remove the worktree."
   }
 
