@@ -19,11 +19,14 @@ nonisolated struct WorkflowWatchdogRequest: Equatable, Sendable {
   let timeoutPolicy: WorkflowTimeoutPolicy
   /// Resumed after "Keep waiting" / "Nudge again": the one automatic nudge is spent.
   let nudgedAlready: Bool
+  /// Only gates escalate failed turns. A fresh launch owns its initial observation.
+  var gateStep: WorkflowInvocationKind?
 }
 
 nonisolated enum WorkflowWatchdogAttention: Equatable, Sendable {
   case needsInput
   case idleWithoutDelivery
+  case turnFailed
   case blocked
   case agentGone(WorkflowAgentGoneReason)
 }
@@ -1073,6 +1076,7 @@ nonisolated struct WorkflowRunMachine {
         switch reason {
         case .needsInput: .needsInput
         case .idleWithoutDelivery: .idleWithoutDelivery
+        case .turnFailed: .turnFailed
         case .blocked: .blocked
         case .agentGone(let gone): .agentGone(gone)
         }
@@ -1322,6 +1326,7 @@ nonisolated struct WorkflowRunMachine {
     let actions: [WorkflowAttentionAction] =
       switch reason {
       case .needsInput, .blocked: [.focusPane, .cancel]
+      case .turnFailed: [.focusPane, .retry, .cancel]
       case .idleWithoutDelivery, .timeout: [.nudge, .keepWaiting, .skip, .cancel]
       case .agentGone: isLaunchRole ? [.relaunch, .skip, .cancel] : [.skip, .cancel]
       case .injectionFailed(.surfaceMissing):
@@ -1360,6 +1365,8 @@ nonisolated struct WorkflowRunMachine {
     switch reason {
     case .needsInput:
       return "\(subject) is waiting for input in its pane."
+    case .turnFailed:
+      return "\(subject)'s turn failed before delivering \(deliveryName)."
     case .idleWithoutDelivery:
       return "\(subject) has been idle without delivering \(deliveryName); Prowl nudged it once."
     case .blocked:

@@ -61,6 +61,7 @@ nonisolated enum WorkflowWatchdogInput: Equatable, Sendable {
   case needsInput
   /// The activation's dispatch record reports the coalesced `turn-ended` without a delivery.
   case turnEnded
+  case turnFailed
   case gone(WorkflowAgentGoneReason)
   /// The dispatch record became terminal for another reason (delivered or abandoned).
   case activationClosed
@@ -139,6 +140,8 @@ nonisolated struct WorkflowWatchdogPolicy: Equatable, Sendable {
       if event == .sessionStart || event == .progress {
         sawActivity = true
       }
+    case .turnFailed:
+      finish(with: .attention(.turnFailed), &commands)
     case .needsInput, .turnEnded, .detectorRemoved, .surfaceClosed, .gone, .activationClosed:
       applyEvidence(input, &commands)
     case .deadline(let deadline, let snapshot):
@@ -171,7 +174,7 @@ nonisolated struct WorkflowWatchdogPolicy: Equatable, Sendable {
       finish(with: .attention(.agentGone(reason)), &commands)
     case .activationClosed:
       stopAll(&commands)
-    case .armed, .detector, .signal, .deadline:
+    case .armed, .detector, .signal, .deadline, .turnFailed:
       break
     }
   }
@@ -401,15 +404,17 @@ final class WorkflowWatchdog {
 
   private func startReaders(_ continuation: AsyncStream<WorkflowWatchdogInput>.Continuation) {
     let sources = sources
+    let gateStep = request.gateStep
     readerTasks.append(
       Task { @MainActor in
         // A buffer overflow finishes the observer stream with an error; re-subscribe for as long
         // as the watchdog runs and let the fresh snapshot re-establish the level, as `agents
         // wait` does. A stream that finishes without an error (surface closed) ends the reader.
+        var failure = GateTurnFailure(step: gateStep)
         while !Task.isCancelled {
           do {
             for try await state in sources.observeAgent() {
-              continuation.yield(Self.input(for: state))
+              continuation.yield(failure.observed(in: state) ? .turnFailed : Self.input(for: state))
             }
             return
           } catch {
@@ -426,6 +431,37 @@ final class WorkflowWatchdog {
           }
         }
       })
+  }
+
+  /// A reused pane can still show the previous step's error when we subscribe. Wait for a
+  /// new error there. A newly launched reviewer can fail before the first snapshot arrives.
+  struct GateTurnFailure {
+    let step: WorkflowInvocationKind?
+    private var showingError = false
+
+    init(step: WorkflowInvocationKind?) { self.step = step }
+
+    mutating func observed(in state: ObservedAgentState) -> Bool {
+      guard let step else { return false }
+      switch state {
+      case .snapshot(let snapshot):
+        showingError = snapshot.agent?.stateDecision?.reason == .programStatus(.error)
+        return step == .launch && (showingError || failedHook(snapshot.latestSignal))
+      case .changed(let entry):
+        let wasShowingError = showingError
+        showingError = entry.stateDecision?.reason == .programStatus(.error)
+        return showingError && !wasShowingError
+      case .signal(let signal):
+        return failedHook(signal)
+      case .removed, .surfaceClosed:
+        return false
+      }
+    }
+
+    private func failedHook(_ signal: AgentSignal?) -> Bool {
+      guard let signal, signal.kind == .turnEnded, case .hook(_, "StopFailure") = signal.source else { return false }
+      return true
+    }
   }
 
   static func input(for state: ObservedAgentState) -> WorkflowWatchdogInput {

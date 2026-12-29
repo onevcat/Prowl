@@ -354,6 +354,7 @@ struct WorkflowRunMachineTests {
       ordinal: 1, selector: .token("TOKEN-1"), body: "# Brief\n## Objective\nx", verdict: nil)
     _ = try result.get()
     #expect(effects.first == .disarmWatchdog(ordinal: 1))
+    #expect(machine.apply(.watchdog(ordinal: 1, .attention(.turnFailed))).isEmpty)
     #expect(machine.apply(.watchdog(ordinal: 1, .timeout)).isEmpty)
     #expect(machine.apply(.watchdog(ordinal: 1, .attention(.agentGone(.sessionEnded)))).isEmpty)
     #expect(machine.apply(.watchdog(ordinal: 1, .nudge)).isEmpty)
@@ -405,6 +406,20 @@ struct WorkflowRunMachineTests {
         return false
       })
     #expect(machine.run.bindings["reviewer"]?.pane?.handle == "p2")
+  }
+
+  @Test func aFailedTurnNamesTheRoleAndOffersRetry() throws {
+    var (machine, _) = try makeMachine()
+    _ = machine.apply(.roleIdle(ordinal: 1))
+    _ = machine.apply(.injectionSucceeded(ordinal: 1, dispatchID: "d1"))
+    _ = machine.apply(.watchdog(ordinal: 1, .attention(.turnFailed)))
+    let attention = try #require(machine.run.status.attention)
+    let role = try #require(attention.role)
+    #expect(attention.message.contains(role))
+    #expect(attention.message.contains("turn failed"))
+    #expect(attention.actions == [.focusPane, .retry, .cancel])
+    _ = machine.apply(.user(.retry))
+    #expect(machine.run.status == .running)
   }
 
   @Test func strictStepsRejectMissingSectionsAndVerdicts() throws {

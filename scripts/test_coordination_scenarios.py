@@ -103,7 +103,7 @@ class ScenarioTests(unittest.TestCase):
     def test_review_loop_changes_and_questions(self):
         self.assertEqual(run.plan(["the-spike"])["the-spike"], ["the-spike"])
         self.assertEqual(run.plan(["the-spike"], every=True)["the-spike"],
-                         ["the-spike (question and retry)", "the-spike"])
+                         ["the-spike (reviewer error)", "the-spike (question and retry)", "the-spike"])
 
     def test_gate_includes_recovery_on_pull_requests_and_force_close_daily(self):
         names = run.scenario_names()

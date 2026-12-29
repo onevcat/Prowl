@@ -597,7 +597,8 @@ struct WorkflowRunsFeature {
         observers.append(roleWait(runID: runID, surfaceID: surfaceID, ordinal: ordinal))
       case .cancelRoleWait(let ordinal):
         observers.append(.cancel(id: CancelID.roleWait(runID, ordinal)))
-      case .armWatchdog(let request):
+      case .armWatchdog(var request):
+        if session.gate != nil { request.gateStep = session.run.currentInvocation?.kind }
         observers.append(watchdogObserver(runID: runID, request: request))
       case .disarmWatchdog(let ordinal):
         // A re-arm in the same batch replaces the driver through `cancelInFlight`; a lone

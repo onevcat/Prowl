@@ -243,6 +243,10 @@ final class Stub {
     write("\u{1b}[?2004h")
     render("idle")
     try signal("start")
+    if CommandLine.arguments.contains("--review-error") {
+      render("working")
+      render("error")
+    }
     // The first text of a member of a Mission: its card, and the line of its first task or a line to wait.
     if let text = CommandLine.arguments.dropFirst().last, text.hasPrefix("# Prowl Mission ") {
       try text.write(to: log.appendingPathComponent("first-text"), atomically: true, encoding: .utf8)

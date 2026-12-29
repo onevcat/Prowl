@@ -3043,6 +3043,9 @@ exec "$PROWL_STUB_ROOT/prowl-stub" --reviewer
         self.action("assign", "one", "dev")
         task = self.ids["one"]
         self.submit("one")
+        if stop == "turn-error":
+            self.reviewer_error(task)
+            return
         if stop == "question":
             self.question_and_retry(task)
             return
@@ -3089,6 +3092,24 @@ exec "$PROWL_STUB_ROOT/prowl-stub" --reviewer
                 "SELECT 1 FROM mission_panes WHERE state!='ended' AND detail LIKE 'workflow %'")
 
         wait_for("A terminal gate retained a role pane or a slot", released)
+
+    def reviewer_error(self, task):
+        # A failed first turn can leave the reviewer alive at its prompt.
+        (self.app.root / "claude").write_text(
+            "#!/bin/bash\nexport PROWL_STUB_CLI=" + shlex.quote(str(self.app.cli))
+            + '\nexec "$PROWL_STUB_ROOT/prowl-stub" --review-error\n')
+        self.deliver_step(1, ["Scope", "Plan", "Verification"])
+        run_id = self.attempts()[0][2]
+        wait_for("No attention after reviewer failure", lambda: self.sql(
+            "SELECT 1 FROM workflow_runs WHERE id=? AND state='needs_attention'", run_id), 10)
+        gate = self.ask("lead", "", "task", "read", task)["gate"]
+        require("reviewer" in gate["attention"] and "turn failed" in gate["attention"], gate)
+        notices = [item for owner, item in self.inspect()[1] if owner == self.agent_ids["lead"]
+                   and item["kind"] == "message" and item.get("task", {}).get("id") == task]
+        require(len(notices) == 1, notices)
+        self.ask("lead", "", "task", "gate", task, "--assignment", "1", "--submission", "1", "--attempt", "1", "--cancel")
+        wait_for("Gate still running", lambda: self.attempts()[0][1] == "cancelled")
+        self.check_role_cleanup()
 
     def question_and_retry(self, task):
         # A changing file can have the same HEAD and the same count at all three observations.
@@ -3322,6 +3343,7 @@ def scenario_names():
 def runs(name, every):
     case = load_scenario(name)
     if name == "the-spike" and every:
+        yield "the-spike (reviewer error)", case, "turn-error"
         yield "the-spike (question and retry)", case, "question"
     if name == "gate-run" and every:
         yield "gate-run (force close)", case, "force-close"

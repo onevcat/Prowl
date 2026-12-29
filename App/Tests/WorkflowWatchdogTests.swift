@@ -460,6 +460,43 @@ struct WorkflowWatchdogDriverTests {
     func increment() { value += 1 }
   }
 
+  @Test func failedTurnsBelongOnlyToTheCurrentGateStep() {
+    var entry = ActiveAgentEntry(
+      id: UUID(), worktreeID: "wt", worktreeName: "wt", workingDirectory: nil, tabID: TerminalTabID(),
+      paneTitle: "t", surfaceID: UUID(), paneIndex: 1, iconLookupToken: "claude", agent: .claude,
+      rawState: .idle, displayState: .done, lastChangedAt: Date())
+    entry.stateDecision = .init(state: .idle, reason: .programStatus(.error))
+    let initial = ObservedAgentState.snapshot(.init(agent: entry, latestSignal: nil, revision: 1))
+    let hook = AgentSignal(
+      kind: .turnEnded, source: .hook(runtime: .claude, event: "StopFailure"), confidence: .exact,
+      timestamp: Date(), sessionID: nil, detail: nil, claimedOrigin: nil)
+    var ordinary = WorkflowWatchdog.GateTurnFailure(step: nil)
+    #expect(ordinary.observed(in: initial) == false)
+    #expect(ordinary.observed(in: .changed(entry)) == false)
+    #expect(ordinary.observed(in: .signal(hook)) == false)
+    var launch = WorkflowWatchdog.GateTurnFailure(step: .launch)
+    #expect(launch.observed(in: initial) == true)
+    let failedHook = ObservedAgentState.snapshot(.init(agent: nil, latestSignal: hook, revision: 2))
+    #expect(launch.observed(in: failedHook) == true)
+    var reused = WorkflowWatchdog.GateTurnFailure(step: .message)
+    #expect(reused.observed(in: failedHook) == false)
+    #expect(reused.observed(in: initial) == false)
+    #expect(reused.observed(in: .changed(entry)) == false)
+    entry.stateDecision?.reason = .programStatus(.done)
+    #expect(reused.observed(in: .changed(entry)) == false)
+    entry.stateDecision?.reason = .programStatus(.error)
+    #expect(reused.observed(in: .changed(entry)) == true)
+    #expect(reused.observed(in: .signal(hook)) == true)
+  }
+
+  @Test func failedGateTurnEndsTheWatchWithoutANudge() {
+    var policy = WorkflowWatchdogPolicy(settings: .init(), timeoutSeconds: nil, nudgedAlready: false)
+    _ = policy.apply(
+      .armed(.init(state: "done", liveChannelCoversTurnEnded: false, liveChannelCoversSessionEnd: false)))
+    #expect(policy.apply(.turnFailed) == [.emit(.attention(.turnFailed)), .cancel(.idleGrace), .stop])
+    #expect(policy.stopped && !policy.nudged)
+  }
+
   @Test func inputMappingCoversEveryObservation() {
     let entry = ActiveAgentEntry(
       id: UUID(), worktreeID: "wt", worktreeName: "wt", workingDirectory: nil, tabID: TerminalTabID(),

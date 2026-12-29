@@ -270,6 +270,7 @@ extension WorkflowAttentionReason {
     switch self {
     case .needsInput: "needs_input"
     case .idleWithoutDelivery: "idle_without_delivery"
+    case .turnFailed: "turn_failed"
     case .blocked: "blocked"
     case .agentGone(let reason): "agent_gone:\(reason.rawValue)"
     case .injectionFailed(let failure):

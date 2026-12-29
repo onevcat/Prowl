@@ -39,6 +39,9 @@ the member. Keep dedicated tabs and their selection. Saving never closes a live 
 
 ## While the workflow waits
 
+If a gate role reports a failed turn before delivering, show the role and the failure immediately.
+Do not send an automatic nudge. A normal end without a delivery keeps the usual grace period.
+
 A workflow waiting for the person keeps the gate running. Write one message to the giver
 together with the new workflow state. If this write fails, the gate runner retries while
 the live workflow still reports the same status. A resumed or finished run drops the old notice.
