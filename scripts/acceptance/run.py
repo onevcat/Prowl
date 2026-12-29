@@ -2341,6 +2341,8 @@ class MissionReplay(InboxCommands):
             self.app.signal_before_input[pane] = ""
             typed = self.app.logs / pane / "input"
             require(not typed.exists() or b"[Prowl]" not in typed.read_bytes(), f"{name} got a line")
+        wait_for("The Mission does not wait for a new brief",
+                 lambda: self.status()["summary"]["state"] == "waiting")
 
     def quit(self, *unknown):
         """Quit in the middle of the work. Prowl does not know the sessions of the members in `unknown` then."""
