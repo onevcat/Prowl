@@ -7,6 +7,12 @@ import XCTest
 @testable import prowl
 
 final class MissionCommandTests: XCTestCase {
+  func testNoCommandCanLiftAnAutomaticPause() {
+    for args in [["continue", "m1"], ["unpause", "m1"], ["resume", "m1", "--force"]] {
+      XCTAssertThrowsError(try ProwlCommand.parseAsRoot(["mission"] + args))
+    }
+  }
+
   func testCommandsParseAndStayOutOfTheRootHelp() throws {
     XCTAssertFalse(ProwlCommand.helpMessage().contains("mission"))
     let all = try XCTUnwrap(ProwlCommand.parseAsRoot(["mission", "status", "--json"]) as? MissionCommand.Status)
@@ -357,6 +363,9 @@ final class MissionCommandTests: XCTestCase {
     XCTAssertFalse(waitingText.contains("prowl mission assign"))
     let heldResponse = try encoded("mission.reopen", held)
     XCTAssertTrue(try schema.validate(instance: heldResponse).isValid)
+    let automatic = heldResponse.replacingOccurrences(of: #""individual":"person""#, with: #""individual":"automatic""#)
+    XCTAssertNotEqual(automatic, heldResponse)
+    XCTAssertTrue(try schema.validate(instance: automatic).isValid)
     let invalidHold = heldResponse.replacingOccurrences(of: #""waiting_reports":2"#, with: #""waiting_reports":-1"#)
     XCTAssertNotEqual(heldResponse, invalidHold)
     XCTAssertFalse(try schema.validate(instance: invalidHold).isValid)

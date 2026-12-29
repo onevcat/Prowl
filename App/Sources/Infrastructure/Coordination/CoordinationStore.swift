@@ -277,7 +277,10 @@ final class CoordinationStore {
         """,
         [id, time, target, time])
       try event("dispatch.bound", id: id, actor: Self.actor)
-      if let mission = binding.task?.mission { try advanceMission(mission, .newTask, actor: Self.actor) }
+      if let mission = binding.task?.mission {
+        try advanceMission(mission, .newTask, actor: Self.actor)
+        try recordProgress(in: mission)
+      }
     }
     if let task = binding.task {
       guard let prompt else { throw Failure.invalidRecord }
@@ -519,6 +522,7 @@ final class CoordinationStore {
       ])
     try requireChange()
     try event("dispatch." + change.kind, id: record.id, actor: actor)
+    if let mission = task.mission { try recordProgress(in: mission) }
   }
 
   func dispatch(id: String) throws -> AgentDispatchSnapshot? {

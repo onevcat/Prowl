@@ -47,7 +47,8 @@ any state. Any caller can read.
   absent when the parent passed the question on, and `task` when the question names none.
 - `pause` is present only while automatic delivery is on hold for an open Mission. It does not change `state`.
   `all` is true when the person paused all Missions. `individual` is `person` when the person paused this
-  Mission separately, and absent otherwise. Both can apply. `waiting_reports` counts queued reports to the
+  Mission separately, `automatic` when Prowl paused it after repeated wakes without progress, and absent
+  otherwise. Both the global and individual pauses can apply. `waiting_reports` counts queued reports to the
   parent agent, not reports that the person can already read and decide. `reason` tells the person how to
   end the pause in Active Agents or the Command Palette. No agent command can end a pause. The text
   output shows this reason once. The summary starts with it and keeps the current description of the work.

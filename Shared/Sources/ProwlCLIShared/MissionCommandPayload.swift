@@ -176,6 +176,7 @@ public struct MissionStatusWorkflowPane: Codable, Sendable, Equatable {
 public struct MissionStatusPause: Codable, Sendable, Equatable {
   public enum Individual: String, Codable, Sendable {
     case person
+    case automatic
   }
 
   public let all: Bool

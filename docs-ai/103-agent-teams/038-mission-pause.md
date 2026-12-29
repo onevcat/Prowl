@@ -95,7 +95,21 @@ as progress. Reading or exchanging messages does not.
 Pause one Mission after **20 consecutive automatic wakes without progress in 60 minutes**. Keep the
 count across restarts. A trip creates one item in Needs You, not one per member or per retry. When
 the person ends this pause, clear the item and reset the breaker. The switch for all Missions can
-still hold delivery. The threshold is a default, not a setting in this slice.
+still hold delivery. The threshold is a default, not a setting in this slice. Only the person can end an automatic pause,
+in Active Agents or the Command Palette in the app. There is no CLI command to end it. A session
+resume, even one that the person requests, does not end a pause.
+
+The Mission body keeps a bounded window of timestamps and obligation IDs, not message text. A change
+to a task or an answer marks the last wake in the same transaction. A line counts once after Enter,
+even when it points to multiple inbox items. A recovery digest does not count. The window and the
+pause event commit together. The person can still end a separate pause of all Missions without
+resetting this window. The CLI reports `individual: automatic` for a trip.
+
+When a member returns, retire its outstanding absence notices in the transaction that binds its pane.
+They do not become current again if the member leaves a second time. A direct read by ID explains
+that the member returned. A ready member whose work is on hold waits for the pause to end. It is not
+still starting. A replacement session that requires a first prompt gets a wait instruction as a launch
+argument, not as input typed into its pane.
 
 Send the lead one notice when a member blocks on a permission prompt. Repeated samples of the same
 prompt do not repeat the notice. When the prompt clears, a later prompt can produce a new notice.

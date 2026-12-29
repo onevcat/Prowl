@@ -15,6 +15,7 @@ nonisolated private struct MissionBody: Codable, Equatable {
   var membersAtClose: [String]?
   /// The IDs of the members that ran at the last quit and did not get a pane after it.
   var membersAtQuit: [String]?
+  var wakes: MissionWakes?
 }
 
 /// Missions, their members and their panes (docs-ai 103.029).
@@ -354,6 +355,33 @@ extension CoordinationStore {
     guard next != body else { return }
     guard let text = String(data: try JSONEncoder().encode(next), encoding: .utf8) else { throw Failure.invalidRecord }
     try database.run("UPDATE missions SET body = ? WHERE id = ?", [text, missionID])
+  }
+
+  /// Keep the window in the Mission row. A wake and the pause it causes commit together.
+  func recordWake(in id: String, obligations: [String], at time: Date) throws {
+    guard !pauses.automatic.contains(id), !obligations.isEmpty else { return }
+    var pausesNow = false
+    try database.transaction {
+      try updateBody(of: id) { body in
+        var wakes = body.wakes ?? MissionWakes()
+        pausesNow = wakes.append(obligations, at: time)
+        body.wakes = wakes
+      }
+      if pausesNow { try event("mission.paused", id: id, actor: "app", at: time) }
+    }
+    if pausesNow {
+      pauses.apply("mission.paused", id: id, automatic: true)
+      pausesChanged()
+    }
+  }
+
+  /// Part of the transaction that changed the task or resolved the question. A restart is not progress.
+  func recordProgress(in id: String) throws {
+    try updateBody(of: id) { $0.wakes?.madeProgress() }
+  }
+
+  func resetWakes(in id: String) throws {
+    try updateBody(of: id) { $0.wakes = nil }
   }
 
   /// Also a member that was starting again. One that did not come back since the quit before stays in the list.

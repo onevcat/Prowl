@@ -287,10 +287,13 @@ nonisolated extension MissionFacts {
   fileprivate var waiting: Reason {
     // A queued report from a paused child does not mean the parent has a draft.
     if let task = tasks.first(where: \.isPausedChild) { return missing(task) }
-    if pause != nil, let member = members.first(where: { member in
-      member.state == .live && (member.activity.heldMessages > 0
-        || member.activity.launch == .ready && tasks.contains { $0.holder == member.party && $0.state == .open })
-    }) {
+    if pause != nil,
+      let member = members.first(where: { member in
+        member.state == .live
+          && (member.activity.heldMessages > 0
+            || member.activity.launch == .ready && tasks.contains { $0.holder == member.party && $0.state == .open })
+      })
+    {
       return .pausedMember(member.party)
     }
     if let member = members.first(where: { $0.state == .live && $0.activity.heldMessages > 0 }) {

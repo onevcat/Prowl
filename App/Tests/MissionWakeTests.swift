@@ -1,0 +1,124 @@
+import Foundation
+import ProwlCLIShared
+import Testing
+
+@testable import Prowl
+
+@MainActor
+struct MissionWakeTests {
+  /// Only a submitted line counts. Two pointers on one line are one opportunity to make progress.
+  @Test func aLoopPausesOnlyItsMissionUntilThePersonActs() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission.id
+    let lead = try team.pane(of: "lead", in: mission)
+    let owner = try #require(team.agentID(lead))
+    func send() throws {
+      let item = InboxItem(id: UUID().uuidString, kind: .message, sender: "Peer", wake: true)
+      _ = try team.queue.enqueueInbox(item, body: "Again", target: lead.uuidString, recipient: owner)
+    }
+    for _ in 1...19 {
+      try send()
+      try send()
+      await team.queue.flushAll()
+    }
+    #expect(team.typed.count == 19)
+    #expect(!team.store.pauses.holds(mission))
+    try send()
+    await team.queue.flushAll()
+    #expect(team.store.pauses.holds(mission))
+    #expect(!team.store.pauses.all)
+    try send()
+    await team.queue.flushAll()
+    #expect(team.typed.count == 20)
+    try team.store.setPaused(true)
+    try team.store.setPaused(false)
+    #expect(team.store.pauses.holds(mission))
+    try team.restart()
+    #expect(team.store.pauses.holds(mission))
+    _ = try await team.run(.resume(id: mission), from: team.person).get(MissionResumePayload.self)
+    #expect(team.store.pauses.holds(mission))
+    let current = try #require(try team.store.mission(id: mission))
+    let pause = try #require(try team.store.pauseStatus(of: current))
+    #expect(pause.reason.contains(current.name) && pause.reason.contains("20") && pause.reason.contains("60"))
+    #expect(pause.reason.contains("Active Agents"))
+    try team.store.setPaused(false, missionID: mission)
+    await team.queue.flushAll()
+    #expect(!team.store.pauses.holds(mission))
+  }
+
+  @Test(arguments: [3_599.0, 3_600.0, 3_601.0])
+  func onlyWakesWithinAnHourCount(seconds: Double) async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission.id
+    let first = Date(timeIntervalSinceReferenceDate: 1234)
+    try team.store.recordWake(in: mission, obligations: ["first"], at: first)
+    try team.restart()
+    let last = first.addingTimeInterval(seconds)
+    for index in 1...19 {
+      try team.store.recordWake(in: mission, obligations: ["item-\(index)"], at: last)
+    }
+    #expect(team.store.pauses.holds(mission) == (seconds <= 3_600))
+    try team.store.recordWake(in: mission, obligations: ["last"], at: last)
+    #expect(try team.log(mission).filter { $0 == "mission.paused" }.count == 1)
+    try team.store.setPaused(true)
+    try team.store.setPaused(false, missionID: mission)
+    #expect(team.store.pauses.holds(mission))
+    try team.store.setPaused(false)
+    try team.store.recordWake(in: mission, obligations: ["again"], at: last)
+    #expect(!team.store.pauses.holds(mission))
+  }
+
+  @Test func failedWritesCannotPublishOrForgetThePause() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission.id
+    func wake() throws { try team.store.recordWake(in: mission, obligations: ["item"], at: .now) }
+    for _ in 1...19 { try wake() }
+    func refuse(_ kind: String) throws {
+      try team.store.database.run(
+        """
+        CREATE TRIGGER refuse BEFORE INSERT ON events WHEN NEW.kind='\(kind)'
+        BEGIN SELECT RAISE(ABORT, 'test'); END
+        """)
+    }
+    try refuse("mission.paused")
+    #expect(throws: SQLiteFailure.self) { try wake() }
+    #expect(!team.store.pauses.holds(mission))
+    try team.store.database.run("DROP TRIGGER refuse")
+    try wake()
+    try refuse("mission.continued")
+    #expect(throws: SQLiteFailure.self) { try team.store.setPaused(false, missionID: mission) }
+    #expect(team.store.pauses.holds(mission))
+    try team.restart()
+    #expect(team.store.pauses.automatic.contains(mission))
+  }
+
+  @Test(arguments: [false, true])
+  func aTaskSubmissionOrAnAnswerStartsANewWindow(answer: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person, brief: "Work").mission.id
+    let lead = try team.pane(of: "lead", in: mission)
+    if answer {
+      _ = try team.store.reportQuestion(id: "q", kind: .approval, from: (lead, "lead"), taskID: nil, text: "OK?")
+    }
+    for _ in 1...18 { try team.store.recordWake(in: mission, obligations: ["old"], at: .now) }
+    if answer {
+      _ = try team.store.replyToQuestion(id: "q", by: CoordinationStore.personID, sender: "Person", text: "Yes")
+    } else {
+      _ = try await team.report("Done", from: lead)
+    }
+    for _ in 1...2 { try team.store.recordWake(in: mission, obligations: ["new"], at: .now) }
+    #expect(!team.store.pauses.holds(mission))
+  }
+
+  @Test func theTaskLineCountsOnceButReadingItDoesNotResetTheWindow() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person, brief: "Work").mission.id
+    let lead = try team.pane(of: "lead", in: mission)
+    let brief = try #require(try team.tasks(mission).first?.id)
+    for _ in 1...18 { try team.store.recordWake(in: mission, obligations: ["old"], at: .now) }
+    _ = try await team.read(brief, from: lead)
+    #expect(!team.store.pauses.holds(mission))
+    try team.store.recordWake(in: mission, obligations: ["last"], at: .now)
+    #expect(team.store.pauses.automatic.contains(mission))
+  }
+}

@@ -1,19 +1,52 @@
 import Foundation
 import ProwlCLIShared
 
+/// One line can contain several obligations. Retain their IDs, never the text of the work.
+nonisolated struct MissionWakes: Codable, Equatable {
+  static let limit = 20
+  static let minutes = 60
+
+  private struct Wake: Codable, Equatable {
+    let time: Date
+    let obligations: [String]
+    var progress = false
+  }
+
+  private var recent: [Wake] = []
+
+  mutating func madeProgress() {
+    guard !recent.isEmpty else { return }
+    recent[recent.count - 1].progress = true
+  }
+
+  mutating func append(_ obligations: [String], at time: Date) -> Bool {
+    let cutoff = time.addingTimeInterval(-Double(Self.minutes * 60))
+    recent.removeAll { $0.time < cutoff }
+    recent.append(Wake(time: time, obligations: obligations))
+    if recent.count > Self.limit { recent.removeFirst(recent.count - Self.limit) }
+    return recent.count == Self.limit && !recent.contains(where: \.progress)
+  }
+}
+
 /// The two holds are independent of the lifecycle. Closing or resuming a Mission is not permission to work.
 nonisolated struct MissionPauses: Equatable {
   private(set) var all = false
   private(set) var individual: Set<String> = []
 
+  private(set) var automatic: Set<String> = []
+
   var isEmpty: Bool { !all && individual.isEmpty }
 
-  mutating func apply(_ kind: String, id: String) {
+  mutating func apply(_ kind: String, id: String, automatic: Bool = false) {
     switch kind {
     case "missions.paused": all = true
     case "missions.continued": all = false
-    case "mission.paused": individual.insert(id)
-    case "mission.continued": individual.remove(id)
+    case "mission.paused":
+      individual.insert(id)
+      if automatic { self.automatic.insert(id) }
+    case "mission.continued":
+      individual.remove(id)
+      self.automatic.remove(id)
     default: break
     }
   }
@@ -37,12 +70,12 @@ extension CoordinationStore {
   func restorePauses() throws {
     for row in try database.run(
       """
-      SELECT kind, record_id FROM events
+      SELECT kind, record_id, actor FROM events
       WHERE kind IN ('missions.paused', 'missions.continued', 'mission.paused', 'mission.continued')
       ORDER BY sequence
       """)
     {
-      pauses.apply(row[0], id: row[1])
+      pauses.apply(row[0], id: row[1], automatic: row[2] == "app")
     }
   }
 
@@ -57,7 +90,10 @@ extension CoordinationStore {
     }
     let kind = (missionID == nil ? "missions." : "mission.") + (paused ? "paused" : "continued")
     let id = missionID ?? ""
-    try database.transaction { try event(kind, id: id, actor: "person") }
+    try database.transaction {
+      if !paused && pauses.automatic.contains(id) { try resetWakes(in: id) }
+      try event(kind, id: id, actor: "person")
+    }
     pauses.apply(kind, id: id)
     pausesChanged()
   }
@@ -103,7 +139,16 @@ extension CoordinationStore {
     let count = try waitingReports(of: mission)
     var parts: [String] = []
     if pauses.all { parts.append(String(localized: "All Missions are paused.")) }
-    if individual { parts.append(String(localized: "The person paused this Mission.")) }
+    let automatic = pauses.automatic.contains(mission.id)
+    if automatic {
+      let count = MissionWakes.limit
+      let minutes = MissionWakes.minutes
+      parts.append(String(localized: "Prowl paused “\(mission.name)”."))
+      parts.append(String(localized: "Prowl woke its agents \(count) times in \(minutes) minutes without progress."))
+      parts.append(String(localized: "Check the open tasks before you resume the Mission."))
+    } else if individual {
+      parts.append(String(localized: "The person paused this Mission."))
+    }
     if count == 1 { parts.append(String(localized: "One report is waiting for delivery.")) }
     if count > 1 { parts.append(String(localized: "\(count) reports are waiting for delivery.")) }
     parts.append(
@@ -111,7 +156,7 @@ extension CoordinationStore {
         ? String(localized: "Only the person can end both pauses in Active Agents or the Command Palette.")
         : String(localized: "Only the person can end the pause in Active Agents or the Command Palette."))
     return .init(
-      all: pauses.all, individual: individual ? .person : nil, waitingReports: count,
+      all: pauses.all, individual: automatic ? .automatic : (individual ? .person : nil), waitingReports: count,
       reason: parts.joined(separator: " "))
   }
 

@@ -436,9 +436,10 @@ final class HeldMessageQueue {
   }
 
   /// The agent has the line of a task. The line is not an inbox item, so nothing records a read.
-  func taskDelivered(_ id: String, to target: String) {
+  func taskDelivered(_ id: String, to target: String, recovered: Bool = false) {
     turns[target]?.delivered(id, at: .now)
     guard let task = tasks?.snapshot(dispatchID: id)?.binding?.task, task.mission != nil else { return }
+    if !recovered { recordWake(in: target, obligations: [id]) }
     tasks?.recordTaskEvent("task.delivered", of: id, actor: "app")
   }
 
@@ -637,7 +638,7 @@ final class HeldMessageQueue {
   private func taskSubmitted(_ message: Message) {
     tasks?.submittedResumedPointer(message.id, assignment: message.assignment)
     if message.isRedelivery { recordRedelivery(message.target) }
-    taskDelivered(message.id, to: message.target)
+    taskDelivered(message.id, to: message.target, recovered: message.isRedelivery)
   }
 
   /// nil means the target is still busy. A discarded paste stays unread and is
@@ -665,9 +666,19 @@ final class HeldMessageQueue {
         finishSilent(silent, submitted: false)
         return []
       }
+      recordWake(in: target, obligations: ids)
       recordBatch(batch)
       finishSilent(silent, submitted: true)
       return ids
+    }
+  }
+
+  private func recordWake(in target: String, obligations: [String]) {
+    guard let store, let pane = UUID(uuidString: target) else { return }
+    let time = Date.now
+    pendingWrites.save(id: "wake:" + UUID().uuidString, onFailure: "Could not record an automatic wake.") {
+      guard case .member(let member) = try store.missionPane(at: pane) else { return }
+      try store.recordWake(in: member.missionID, obligations: obligations, at: time)
     }
   }
 
