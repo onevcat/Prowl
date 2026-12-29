@@ -4044,7 +4044,8 @@
             "progress",
             "mission_paused",
             "mission_closed",
-            "mission_adopted"
+            "mission_adopted",
+            "mission_reassigned"
           ]
         },
         "sender": {

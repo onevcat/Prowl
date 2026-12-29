@@ -92,6 +92,13 @@ extension MissionAdoptionOffer {
   /// One line for each thing that moves.
   var moves: [String] {
     var lines = [String(localized: "The Mission “\(missionName)”, with its team and its worktree")]
+    if !handover.childMissions.isEmpty {
+      let names = handover.childMissions.map { "“\($0)”" }.formatted(.list(type: .and))
+      lines.append(
+        handover.childMissions.count == 1
+          ? String(localized: "Its child Mission \(names)")
+          : String(localized: "\(handover.childMissions.count) child Missions: \(names)"))
+    }
     if handover.brief == nil {
       lines.append(String(localized: "No brief: it has no open work"))
     } else if let brief {

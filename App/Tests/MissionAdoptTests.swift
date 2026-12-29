@@ -84,7 +84,8 @@ struct MissionAdoptTests {
     #expect(items.filter { $0.kind == .missionAdopted }.count == 1 && notice.missionID == mission)
     let body = try #require(try team.store.readInbox(id: notice.id, for: "next")?.body)
     for part in [mission, brief, question, "assignment 1, submission 1"] { #expect(body.contains(part)) }
-    #expect(try team.store.unreadInbox(for: "root").isEmpty)
+    #expect(!body.contains("your own Mission"))
+    #expect(try team.store.unreadInbox(for: "root").map(\.kind) == [.missionReassigned])
     #expect(try team.log(mission) == log + ["mission.adopted"])
 
     #expect(try await reply(question, from: next) == nil)
@@ -162,8 +163,64 @@ struct MissionAdoptTests {
     try await adopt(by: "next")
     _ = try team.store.replyToQuestion(id: passed, by: CoordinationStore.personID, sender: "The person", text: "Blue")
     #expect(try team.store.unreadInbox(for: "next").contains { $0.kind == .reply })
-    #expect(try team.store.unreadInbox(for: "root").isEmpty)
+    #expect(try team.store.unreadInbox(for: "root").map(\.kind) == [.missionReassigned])
     #expect(try await reply(question, from: next) == nil)
+  }
+
+  /// It read nothing about the change before, so its next command was the first to say so.
+  @Test(arguments: [false, true])
+  func theFormerParentGetsOneLineWhenItIsBack(isPaused: Bool) async throws {
+    team.close(root)
+    let next = try team.openAgent("next")
+    let needed = try team.store.needsYou().map(\.id)
+    try await adopt(by: "next")
+    if isPaused { try team.store.setPaused(true, missionID: mission) }
+    // Nobody else hears about it.
+    #expect(try team.store.unreadInbox(for: "next").map(\.kind) == [.missionAdopted])
+    #expect(try team.store.needsYou().map(\.id) == needed && lines(in: next).count == 1)
+
+    let former = try team.resumeOutside("root")
+    try team.queue.restoreInbox("root", at: former, moved: [])
+    await team.queue.flushAll()
+    let item = try #require(try team.store.unreadInbox(for: "root").first)
+    #expect(item.kind == .missionReassigned && item.missionID == mission)
+    #expect(lines(in: former).count == 1 && lines(in: former)[0].contains(item.id))
+    #expect(try team.store.readInbox(id: item.id, for: "root") != nil)
+
+    team.close(former)
+    let again = try team.resumeOutside("root")
+    try team.queue.restoreInbox("root", at: again, moved: [])
+    await team.queue.flushAll()
+    #expect(lines(in: again).isEmpty)
+  }
+
+  /// Each of them was away for the change that its notice is about.
+  @Test func aLaterChangeRetiresTheUnreadNotices() async throws {
+    team.close(root)
+    let next = try team.openAgent("next")
+    try await adopt(by: "next")
+    let adopted = try #require(try team.store.unreadInbox(for: "next").first)
+    let reassigned = try #require(try team.store.unreadInbox(for: "root").first)
+    team.close(next)
+    _ = try team.resumeOutside("root")
+    try await adopt(by: "root")
+    #expect(try team.store.unreadInbox(for: "root").map(\.kind) == [.missionAdopted])
+    #expect(try team.store.unreadInbox(for: "next").map(\.kind) == [.missionReassigned])
+    for (item, agent) in [(adopted, "next"), (reassigned, "root")] {
+      let read = try #require(try team.store.readInbox(id: item.id, for: agent))
+      #expect(read.item.historical == true && read.body.contains("new parent again"))
+    }
+  }
+
+  @Test func theBriefIsOpenWorkOfTheMissionOfTheNewParent() async throws {
+    let other = try await team.start(from: team.person, place: .new(.init(repository: "repo"))).mission.id
+    let next = try #require(team.agentID(try team.pane(of: "lead", in: other)))
+    team.close(root)
+    try await adopt(by: next)
+    #expect(try team.store.openWorkItems(of: other).contains { $0.id == brief })
+    let notice = try #require(try team.store.unreadInbox(for: next).first { $0.kind == .missionAdopted })
+    let body = try #require(try team.store.readInbox(id: notice.id, for: next)?.body)
+    #expect(body.contains("open work of your own Mission \(other)"))
   }
 
   @Test func aMissionWithoutABriefMovesToo() async throws {
@@ -312,7 +369,7 @@ struct MissionAdoptTests {
     #expect(reply.error?.code == CLIErrorCode.missionStateConflict)
     #expect(reply.error?.message.contains("got a new parent") == true)
     #expect(try team.tasks(mission).count == tasks)
-    #expect(try team.store.unreadInbox(for: "root") == old)
+    #expect(try team.store.unreadInbox(for: "root").filter { $0.kind != .missionReassigned } == old)
     // A new session starts with its brief. A resumed one runs already, and only the brief is refused.
     #expect(try team.store.missionPanesInUse() == places + (session == .resume ? 1 : 0))
 
@@ -415,6 +472,19 @@ struct MissionAdoptTests {
     #expect(desk.adopt(offer, by: "next") == nil)
     #expect(try parent() == .agent(agentID: "next"))
     #expect(try team.log(mission).last == "mission.adopted")
+  }
+
+  @Test func theSheetNamesTheMissionsBelow() async throws {
+    let child = try await team.start(from: lead, place: .new(.init(repository: "repo"))).mission
+    team.close(root)
+    _ = try team.openAgent("next")
+    let offer = try #require(desk.offer(for: mission))
+    #expect(offer.handover.childMissions == [child.name])
+    #expect(offer.moves.count == 5 && offer.moves[1].contains(child.name))
+    try team.store.closeMissions([child.id], actor: "app")
+    // The person confirmed a different tree.
+    #expect(desk.adopt(offer, by: "next")?.contains("changed") == true)
+    #expect(desk.offer(for: mission)?.moves.count == 4)
   }
 
   /// The person decided about other work than the one that would move now.

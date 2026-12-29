@@ -738,6 +738,12 @@ enum OutputRenderer {
     if item.kind == .missionClosed, let mission = item.missionID {
       lines.append("The person closed the Mission \(mission). Its open work is cancelled.")
     }
+    if item.kind == .missionReassigned, item.historical != true, let mission = item.missionID {
+      lines.append(
+        "While you were gone, the person made a different agent the parent of the Mission \(mission). Do not give it "
+          + "work, answer its lead or decide about its results: all that waited for you is with the new parent. "
+          + "You do not have to do anything.")
+    }
     if item.kind == .resultVoid {
       lines.append("The Mission got new work after this result. It needs no decision. A new result follows.")
     }

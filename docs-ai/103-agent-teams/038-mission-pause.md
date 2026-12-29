@@ -57,7 +57,8 @@ end of the pause does not bring the lead back: the Mission would stand still wit
 For an agent, `member_gone` and `member_new_session` carry the Mission of the member, and
 `mission_adopted` carries the Mission that has a new parent. They wait
 until neither the source nor the recipient is paused. In contrast,
-`mission_closed` reports a decision that already took effect. Only a hold on the recipient can delay it.
+`mission_closed` and `mission_reassigned` report a decision that already took effect. Only a hold on the recipient can
+delay them.
 Closing a Mission does not end its pause. A closed Mission has no active reminder. If reopened, it
 keeps its own pause and obeys the current global switch. Reopening can restore members but cannot
 make them start work. Only the person can release the hold.

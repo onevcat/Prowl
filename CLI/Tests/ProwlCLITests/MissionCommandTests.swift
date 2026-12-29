@@ -215,6 +215,12 @@ final class MissionCommandTests: XCTestCase {
     XCTAssertTrue(
       OutputRenderer.inboxReadText(.init(item: item, body: ""))
         .contains("The person closed the Mission m1. Its open work is cancelled."))
+    var moved = InboxItem(id: "i", kind: .missionReassigned, sender: "Prowl", wake: true)
+    moved.missionID = "m1"
+    let current = "a different agent the parent of the Mission m1"
+    XCTAssertTrue(OutputRenderer.inboxReadText(.init(item: moved, body: "")).contains(current))
+    moved.historical = true
+    XCTAssertFalse(OutputRenderer.inboxReadText(.init(item: moved, body: "")).contains(current))
   }
 
   func testAResumedTreeIsReadable() {

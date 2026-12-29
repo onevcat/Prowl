@@ -124,8 +124,9 @@ When the parent is gone, the person can make a different agent the parent. This 
 command, because an agent must not take a Mission.
 
 - **Nothing moves before the click.** "Choose a New Parent…" in the open row shows a sheet with the agents that can be
-  the parent now, and with all that moves: the Mission, its brief, the result and the number of the questions. When this
-  is different at the click, nothing moves, and the sheet shows the new state.
+  the parent now, and with all that moves: the Mission, the names of the open Missions below it, its brief, the result
+  and the number of the questions. When this is different at the click, nothing moves, and the sheet shows the new
+  state.
 - **One Mission moves at a time.** A former parent can have more of them, and they can need different agents.
 - **One transaction moves all that waits for the parent**: the brief with its undecided result, the open questions, and
   the unread items about the Mission. When one write fails, nothing changes. The log and the old answers stay.
@@ -139,6 +140,13 @@ command, because an agent must not take a Mission.
   Mission runs. The list that the person looked at can be old.
 - **The new parent gets one item, `mission_adopted`.** It names the brief, the result and the questions. The items that
   moved are not typed again. While the Mission or the new parent is paused, the item waits.
+- **The brief is open work of the Mission of the new parent.** A member that gives a brief to a child Mission has the
+  same rule: its own Mission cannot report a result before the brief has a decision. The item says so and names that
+  Mission. A new parent that is in no Mission does not get this line.
+- **The former parent gets one item, `mission_reassigned`.** It reads the item when it is back, and not from the first
+  command that fails. Nobody else gets a line, and Needs You has no entry. A pause of the Mission does not hold the
+  item, because the change already took effect. When the parent changes again before an agent read its notice, that
+  notice is historical: a parent that got the Mission back does not read that it lost it.
 - **The former parent has no authority over the Mission after that.** Each command that needs it says that the person
   gave the Mission to a different agent, and in which pane that agent is. This includes a late reply to a closed
   question, which Prowl otherwise sends to the lead as a message.

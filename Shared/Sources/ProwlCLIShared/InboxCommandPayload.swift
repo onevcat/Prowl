@@ -62,6 +62,8 @@ public struct InboxItem: Codable, Sendable, Equatable {
     case missionClosed = "mission_closed"
     /// To the new parent agent: the person gave it a Mission whose parent is gone.
     case missionAdopted = "mission_adopted"
+    /// To the former parent agent: the person gave its Mission to a different agent.
+    case missionReassigned = "mission_reassigned"
     /// Prowl paused a child Mission. Only the person can resume it.
     case missionPaused = "mission_paused"
   }
