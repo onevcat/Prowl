@@ -119,6 +119,11 @@ final class AgentRecordBook {
         id: id, profileID: record.profileID, runtime: record.runtime, worktreePath: record.worktree.path,
         branch: record.worktree.branch, started: record.created)
     }.sorted { $0.started > $1.started }
+    store?.isResumingGateMember = { [weak self] id in
+      guard let self else { return false }
+      // A session hook can confirm the record before the roster sees the agent.
+      return isResuming(id) || live.values.contains { $0.id == id && $0.awaitingDelivery }
+    }
   }
 
   /// False in a second instance: it keeps no records.
@@ -164,6 +169,38 @@ final class AgentRecordBook {
       if self?.live[surfaceID] === launch {
         store.locateInbox(agentID: record.id, at: surfaceID)
       }
+    }
+  }
+
+  /// A member of a Mission starts a new session in a new pane (docs-ai 103.034). Its record keeps the ID, so its
+  /// tasks and its inbox stay. The launch itself is the agent: there is no earlier session to wait for.
+  /// The pane has no agent ID when this fails.
+  func restarted(_ agentID: String, _ plan: AgentProfileLaunchPlan, surfaceID: UUID, in worktree: Worktree) {
+    guard let store, resuming[agentID] == nil else { return }
+    do {
+      try store.resumeAgent(
+        id: agentID, lastPane: surfaceID.uuidString,
+        worktree: Record.Worktree(
+          id: worktree.id, path: worktree.location.path, root: worktree.repositoryLocation.path,
+          branch: worktree.name),
+        newRuntime: plan.runtime.rawValue, actor: CoordinationStore.actor, at: now())
+    } catch {
+      agentRecordLogger.warning("Could not store the new session of an agent.", error: error)
+      return
+    }
+    let record = Live(id: agentID, agent: plan.runtime.agent, started: true)
+    record.awaitingDelivery = true
+    record.awaitingDispatches = true
+    live[surfaceID] = record
+    store.locateInbox(agentID: agentID, at: surfaceID)
+    runsAgain(agentID)
+  }
+
+  private func runsAgain(_ agentID: String) {
+    lastProcesses.removeValue(forKey: agentID)
+    if let index = stoppedAgents.firstIndex(where: { $0.id == agentID }) {
+      stoppedAgents.remove(at: index)
+      stoppedAgentsChanged(stoppedAgents)
     }
   }
 
@@ -323,19 +360,35 @@ final class AgentRecordBook {
   /// True when `agents resume` could start the agent of the record `id` again: its runtime has a resume
   /// form and Prowl knows its session. A dispatch of such an agent is interrupted, not gone, when it is lost.
   func canResume(_ id: String) -> Bool {
-    let record: Record?
     do {
-      record = try store?.agent(id: id)
+      return try checkResume(id)
     } catch {
       agentRecordLogger.warning("Could not read the record of an agent.", error: error)
       return false
     }
-    guard let record, record.sessionID != nil || pendingWrites.hasWrite(withPrefix: "session:" + id + ":"),
+  }
+
+  /// As `canResume`, for a caller that must not take a failed read for a session that cannot continue.
+  func checkResume(_ id: String) throws -> Bool {
+    guard let record = try store?.agent(id: id),
+      record.sessionID != nil || pendingWrites.hasWrite(withPrefix: "session:" + id + ":"),
       let runtime = AgentProfileRuntime(rawValue: record.runtime)
     else {
       return false
     }
     return AgentRuntimeAdapterRegistry.canResume(runtime)
+  }
+
+  /// A lost dispatch of this agent is interrupted and not gone. A member of a Mission can always get a new
+  /// session, also when its own one cannot continue.
+  func keepsDispatches(_ id: String) -> Bool {
+    if canResume(id) { return true }
+    do {
+      return try store?.openMissionMember(agentID: id) != nil
+    } catch {
+      agentRecordLogger.warning("Could not read the Mission of an agent.", error: error)
+      return false
+    }
   }
 
   /// A record that is live while its pane hosts no agent: the agent ended before the detector
@@ -373,8 +426,10 @@ final class AgentRecordBook {
   /// Releases the record after a resume succeeded or failed. The process of a pane that did not host
   /// the agent can still open the session, so the next resume waits for its exit.
   func endResume(agentID: String) {
-    guard let resume = resuming.removeValue(forKey: agentID), !resume.processes.isEmpty else { return }
-    lastProcesses[agentID] = resume.processes
+    guard let resume = resuming.removeValue(forKey: agentID) else { return }
+    if !resume.processes.isEmpty { lastProcesses[agentID] = resume.processes }
+    // Binding a pane happens before its native session is known. Recheck on success and failure.
+    store?.gatesChanged()
   }
 
   private func waitingAgentID(in surfaceID: UUID) -> String? {
@@ -405,11 +460,7 @@ final class AgentRecordBook {
     record.awaitingDelivery = true
     record.awaitingDispatches = true
     live[surfaceID] = record
-    lastProcesses.removeValue(forKey: agentID)
-    if let index = stoppedAgents.firstIndex(where: { $0.id == agentID }) {
-      stoppedAgents.remove(at: index)
-      stoppedAgentsChanged(stoppedAgents)
-    }
+    runsAgain(agentID)
     resuming[agentID]?.processes = []
     resuming[agentID]?.progress = .hosted(surfaceID: surfaceID)
     resumeSettled(agentID)
@@ -417,8 +468,12 @@ final class AgentRecordBook {
 
   /// Even when retries ran out, the tasks that committed belong in the new pane.
   func dispatchesResumed(agentID: String, moved: [InboxItem.TaskVersion]) {
-    guard case .hosted(let pane) = resuming[agentID]?.progress, let record = live[pane], record.id == agentID
-    else { return }
+    guard case .hosted(let pane) = resuming[agentID]?.progress else { return }
+    dispatchesMoved(to: pane, agentID: agentID, moved)
+  }
+
+  func dispatchesMoved(to pane: UUID, agentID: String, _ moved: [InboxItem.TaskVersion]) {
+    guard let record = live[pane], record.id == agentID else { return }
     // A session switch during a partial resume may already have renewed an earlier move.
     record.awaitingDispatches = false
     record.moved += moved
@@ -441,6 +496,7 @@ final class AgentRecordBook {
       try restoreInbox(record.id, pane, record.moved)
       record.awaitingDelivery = false
       record.moved = []
+      store?.gatesChanged()
     }
   }
 
@@ -451,13 +507,14 @@ final class AgentRecordBook {
     }.count
     record.awaitingDelivery = false
     record.moved = []
+    store.gatesChanged()
     pendingWrites.save(id: "drop:" + UUID().uuidString, onFailure: "Could not record a dropped redelivery.") {
       // Even before the roster appears, count the same units as an actual delivery.
       let hasInbox = try store.unreadInbox(for: record.id, forDelivery: true).contains(where: \.wake)
       let count = taskCount + (hasInbox ? 1 : 0)
       if count == 0 {
         let owed = try store.obligations(of: record.id, hasBackgroundWork: false)
-        let interrupted = try store.interruptedTasks(givenBy: record.id)
+        let interrupted = try store.interruptedTasks(givenBy: record.id).filter { $0.startingMember == nil }
         guard !interrupted.isEmpty || owed.contains(where: { $0.kind != .held && !$0.isExcused }) else { return }
       }
       try store.database.transaction {

@@ -3,6 +3,27 @@ import ProwlCLIShared
 
 nonisolated enum QuestionFailure: Error, Equatable {
   case notFound, conflict, invalidTask, noGiver
+  /// A text cannot answer a question about the return limit.
+  case needsDecision(taskID: String)
+
+  var commandError: CommandError {
+    switch self {
+    case .notFound:
+      .init(code: CLIErrorCode.inboxNotFound, message: "No such question for this action in your inbox.")
+    case .noGiver:
+      .init(
+        code: CLIErrorCode.invalidArgument,
+        message: "Forwarding needs a linked task with a live giver outside the question chain.")
+    case .invalidTask:
+      .init(code: CLIErrorCode.invalidArgument, message: "Name an unsettled task you hold or gave.")
+    case .conflict:
+      .init(code: CLIErrorCode.invalidArgument, message: "This question is already closed.")
+    case .needsDecision(let id):
+      .init(
+        code: CLIErrorCode.invalidArgument,
+        message: "Answer this question with a decision about the task: prowl task return, accept or cancel \(id).")
+    }
+  }
 }
 
 extension CoordinationMachine {
@@ -60,18 +81,29 @@ extension CoordinationStore {
     guard let asker = inboxOwner(at: sender.pane), asker != receiver, inboxPane(for: receiver) != nil else {
       throw QuestionFailure.notFound
     }
-    let version = try taskID.map { key in
+    let task = try questionTask(taskID, askedBy: sender.pane, agentID: asker)
+    let item = InboxItem(id: id, kind: .question, sender: sender.label, senderAgentID: asker, wake: true, task: task)
+    return try openQuestion(item, from: asker, to: receiver, text: text)
+  }
+
+  func questionTask(_ id: String?, askedBy pane: UUID, agentID: String) throws -> InboxItem.TaskVersion? {
+    try id.map { key in
       guard let task = try dispatch(id: key) else { throw QuestionFailure.invalidTask }
-      return try CoordinationMachine(snapshot: task).questionTask(askedBy: sender.pane, agentID: asker)
+      return try CoordinationMachine(snapshot: task).questionTask(askedBy: pane, agentID: agentID)
     }
-    let receipt = QuestionReceipt(id: id, state: .open)
-    var item = InboxItem(id: id, kind: .question, sender: sender.label, senderAgentID: asker, wake: true, task: version)
+  }
+
+  func openQuestion(
+    _ item: InboxItem, from asker: String, to receiver: String, text: String
+  ) throws -> QuestionReceipt {
+    let receipt = QuestionReceipt(id: item.id, state: .open)
+    var item = item
     item.question = receipt
     try writeBody(text) { name in
       try database.run(
         "INSERT INTO questions(id, asker, receiver, task_id, state, reply_id) VALUES (?, ?, ?, ?, 'open', '')",
-        [id, asker, receiver, taskID ?? ""])
-      try event("question.asked", id: id, actor: Self.actor)
+        [item.id, asker, receiver, item.task?.id ?? ""])
+      try event("question.asked", id: item.id, actor: Self.actor)
       try insertInbox(item, for: receiver, name: name, actor: Self.actor)
     }
     offerQuestion(TaskNotice(recipient: receiver, item: item, body: text))
@@ -83,9 +115,18 @@ extension CoordinationStore {
     return try row.map { try question(id: $0[0]) }
   }
 
-  /// Only the first hop uses the named task. Every further hop must follow a
+  private func requireNewParty(_ receiver: String, for original: CoordinationMachine.Question) throws {
+    guard receiver != original.receiver else { throw QuestionFailure.noGiver }
+    var ancestor: CoordinationMachine.Question? = original
+    while let current = ancestor {
+      guard current.asker != receiver else { throw QuestionFailure.noGiver }
+      ancestor = try current.parentID.map { try question(id: $0) }
+    }
+  }
+
+  /// With no Mission, only the first hop uses the named task. Every further hop must follow a
   /// real delegation link to a task still held by the previous giver.
-  private func destination(
+  private func giver(
     for original: CoordinationMachine.Question, item: InboxItem
   ) throws -> (String, InboxItem.TaskVersion) {
     guard let version = item.task, let snapshot = try dispatch(id: version.id),
@@ -103,14 +144,7 @@ extension CoordinationStore {
       target = .init(id: key, assignment: upstream.assignment, submission: upstream.number)
       giver = upstream.giverAgentID
     }
-    guard let giver, inboxPane(for: giver) != nil, giver != original.receiver else {
-      throw QuestionFailure.noGiver
-    }
-    var ancestor: CoordinationMachine.Question? = original
-    while let current = ancestor {
-      guard current.asker != giver else { throw QuestionFailure.noGiver }
-      ancestor = try current.parentID.map { try question(id: $0) }
-    }
+    guard let giver, inboxPane(for: giver) != nil else { throw QuestionFailure.noGiver }
     return (giver, target)
   }
 
@@ -120,31 +154,45 @@ extension CoordinationStore {
     if let existing = try child(of: id) { return existing.receipt }
     guard original.state == .open else { throw QuestionFailure.conflict }
     guard let (header, file) = try inboxEntry(id: id, for: agent) else { throw Failure.invalidRecord }
-    let (giver, version) = try destination(for: original, item: header)
+    let above = try partyAbove(agent, isReport: header.questionKind != nil)
+    let receiver: String
+    let version: InboxItem.TaskVersion?
+    if let above {
+      (receiver, version) = (above.receiver, header.task)
+    } else {
+      (receiver, version) = try giver(for: original, item: header)
+    }
+    try requireNewParty(receiver, for: original)
     let receipt = QuestionReceipt(id: UUID().uuidString, state: .open, parentID: id)
     var item = InboxItem(
       id: receipt.id, kind: .question, sender: sender, senderAgentID: agent, wake: true, task: version)
     item.question = receipt
+    if let above {
+      item.missionID = above.missionID ?? header.missionID
+      item.questionKind = header.questionKind == .returnLimit ? .returnLimit : .judgment
+    }
     let body = try readBody(file)
     try database.transaction {
       try database.run(
         """
         INSERT INTO questions(id, asker, receiver, task_id, state, reply_id, parent_id)
         VALUES (?, ?, ?, ?, 'open', '', ?)
-        """, [item.id, agent, giver, version.id, id])
+        """, [item.id, agent, receiver, version?.id ?? "", id])
       try clearNudge(id)
       try event("question.forwarded", id: item.id, actor: Self.actor)
-      try insertInbox(item, for: giver, name: file, actor: Self.actor)
+      try insertInbox(item, for: receiver, name: file, actor: Self.actor)
     }
-    offerQuestion(.init(recipient: giver, item: item, body: body))
+    offerQuestion(.init(recipient: receiver, item: item, body: body))
     return receipt
   }
 
   func remindQuestion(_ id: String, _ save: (_ item: String) throws -> Void) throws -> TaskNotice {
     let original = try question(id: id)
-    guard let (_, file) = try inboxEntry(id: id, for: original.receiver) else { throw Failure.invalidRecord }
+    guard let (header, file) = try inboxEntry(id: id, for: original.receiver) else { throw Failure.invalidRecord }
     var item = InboxItem(id: UUID().uuidString, kind: .reminder, sender: "Prowl", wake: true)
     item.question = original.receipt
+    item.missionID = header.missionID
+    item.questionKind = header.questionKind
     let body = try readBody(file)
     try database.transaction {
       try save(item.id)
@@ -156,14 +204,41 @@ extension CoordinationStore {
 
   func expireQuestion(_ id: String) throws -> TaskNotice {
     let original = try question(id: id)
+    var notice: TaskNotice?
+    try database.transaction { notice = try setUnanswered(original, actor: "app") }
+    guard let notice else { throw Failure.invalidRecord }
+    return notice
+  }
+
+  private func setUnanswered(_ original: CoordinationMachine.Question, actor: String) throws -> TaskNotice {
     var item = InboxItem(id: UUID().uuidString, kind: .noAnswer, sender: "Prowl", wake: true)
-    item.question = .init(id: id, state: .noAnswer, parentID: original.parentID)
-    try database.transaction {
-      try database.run("UPDATE questions SET state = 'no_answer' WHERE id = ?", [id])
-      try event("question.no_answer", id: id, actor: "app")
-      try insertInbox(item, for: original.asker, name: "", actor: "app")
-    }
+    item.question = .init(id: original.id, state: .noAnswer, parentID: original.parentID)
+    try database.run("UPDATE questions SET state = 'no_answer' WHERE id = ?", [original.id])
+    try event("question.no_answer", id: original.id, actor: actor)
+    try insertInbox(item, for: original.asker, name: "", actor: actor)
     return TaskNotice(recipient: original.asker, item: item, body: "")
+  }
+
+  func openQuestions(to agentID: String) throws -> [String] {
+    try database.run("SELECT id FROM questions WHERE receiver = ? AND state = 'open' ORDER BY rowid", [agentID])
+      .map { $0[0] }
+  }
+
+  /// The agent is dismissed: it answers nothing, and it needs no answer. The result has the questions to it.
+  func endQuestions(of agentID: String) throws -> [String] {
+    let unanswered = try openQuestions(to: agentID)
+    var notices: [TaskNotice] = []
+    try database.transaction {
+      notices = try unanswered.map { try setUnanswered(question(id: $0), actor: Self.actor) }
+      // Its forwarded questions are here too.
+      for row in try database.run(
+        "SELECT id FROM questions WHERE asker = ? AND state = 'open' ORDER BY rowid", [agentID])
+      {
+        notices += try withdrawChain(from: question(id: row[0]), actor: Self.actor, caller: agentID)
+      }
+    }
+    notices.forEach(offerQuestion)
+    return unanswered
   }
 
   func replyToQuestion(id: String, by agent: String, sender: String, text: String) throws -> QuestionReceipt {
@@ -175,9 +250,15 @@ extension CoordinationStore {
       else { throw QuestionFailure.conflict }
       return receipt
     }
+    if original.state == .open, let (header, _) = try inboxEntry(id: id, for: agent),
+      header.questionKind == .returnLimit
+    {
+      throw QuestionFailure.needsDecision(taskID: header.task?.id ?? "")
+    }
     let late = receipt.sentAsMessage == true
     var item = InboxItem(
-      id: UUID().uuidString, kind: late ? .message : .reply, sender: sender, senderAgentID: agent, wake: true)
+      id: UUID().uuidString, kind: late ? .message : .reply, sender: sender,
+      senderAgentID: agent == Self.personID ? nil : agent, wake: true)
     item.question = receipt
     var withdrawals: [TaskNotice] = []
     try writeBody(text) { name in
@@ -211,7 +292,7 @@ extension CoordinationStore {
     return receipt
   }
 
-  private func withdrawChain(
+  func withdrawChain(
     from root: CoordinationMachine.Question, actor: String, caller: String?
   ) throws -> [TaskNotice] {
     var notices: [TaskNotice] = []

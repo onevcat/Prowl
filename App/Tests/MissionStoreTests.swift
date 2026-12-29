@@ -151,11 +151,11 @@ struct MissionStoreTests {
     #expect(try store.missions(using: PathPolicy.trimmingTrailingSlashes(worktree.id)).map(\.id) == ["m1"])
     for state in [MissionState.starting, .running, .interrupted, .completed] {
       try store.database.run("UPDATE missions SET state = ?", [state.rawValue])
-      #expect(throws: MissionRefusal.worktreeInUse(["m1"])) {
+      #expect(throws: MissionRefusal.worktreeInUse(try store.openMissions())) {
         try store.registerMission(registration("m2", worktree))
       }
     }
-    try store.closeMission(id: "m1", actor: "app")
+    try store.closeMissions(["m1"], actor: "app")
     #expect(try store.missions(using: worktree.id).isEmpty)
     _ = try store.registerMission(registration("m2", worktree))
   }
@@ -187,7 +187,7 @@ struct MissionStoreTests {
     let worktree = try makeWorktree("one")
     let old = try store.registerMission(registration("m1", worktree)).mission.worktree
     #expect(try store.mission(id: "m1")?.worktree == old)
-    try store.closeMission(id: "m1", actor: "app")
+    try store.closeMissions(["m1"], actor: "app")
     try FileManager.default.removeItem(at: #require(worktree.location.localURL))
     _ = try makeWorktree("one", created: Date(timeIntervalSince1970: 1_000))
     let new = try store.registerMission(registration("m2", worktree)).mission.worktree
@@ -246,6 +246,19 @@ struct MissionStoreTests {
     }
   }
 
+  @Test func onlyALaunchWithNoPaneGivesItsPlaceBack() throws {
+    defer { cleanUp() }
+    let store = try CoordinationStore(baseDirectory: root)
+    try launch(registration("m1", makeWorktree("one")), in: store) { ("a0", UUID()) }
+    let place = MissionPlace.pane(detail: "")
+    let launches = try store.reserve([place, place], in: "m1")
+    try store.bind(launches[0], to: UUID(), agentID: nil)
+    for launch in launches { store.release(launch, onlyUnstarted: true, pendingWrites: writes) }
+    #expect(try livePlaces(store) == 2)
+    store.release(launches[0], pendingWrites: writes)
+    #expect(try livePlaces(store) == 1)
+  }
+
   @Test func theTwentyFirstLivePlaceIsRefusedUntilOneEnds() throws {
     defer { cleanUp() }
     let store = try CoordinationStore(baseDirectory: root)
@@ -285,14 +298,28 @@ struct MissionStoreTests {
       Issue.record("The pane is not in the Mission.")
       return
     }
-    #expect(MissionWorkflowPane(detail: detail) == pane)
-    #expect(MissionWorkflowPane(detail: "gate \(UUID()) lead") == nil)
+    var saved = pane
+    saved.startedBy = "a-lead"
+    #expect(MissionWorkflowPane(detail: detail) == saved)
+    #expect(MissionWorkflowPane(detail: "gate \(UUID()) a-lead lead") == nil)
+    func panes() throws -> [MissionStatusWorkflowPane] {
+      try MissionCommandHandler.status(of: #require(try store.mission(id: "m1")), in: store).workflowPanes
+    }
+    #expect(
+      try panes() == [
+        .init(
+          runID: pane.runID.uuidString, role: "second reviewer", member: "lead", state: .live,
+          paneID: reviewer.uuidString)
+      ])
 
     _ = try store.reserve(Array(repeating: .pane(detail: ""), count: 18), in: "m1")
     #expect(throws: MissionRefusal.liveLimit) { try store.reserve(pane, startedBy: maker) }
     // A start that fails, or a pane that closes, gives the place back.
     store.release(place, pendingWrites: writes)
+    #expect(try panes().isEmpty)
     let next = try #require(try store.reserve(pane, startedBy: maker))
+    #expect(try panes().map(\.state) == [.starting])
+    #expect(try panes().map(\.paneID) == [nil])
     // The same after a bind that fails: the pane of the lead has a record already.
     #expect(throws: (any Error).self) { try store.bind(next, to: lead, agentID: nil) }
     store.release(next, pendingWrites: writes)
@@ -396,11 +423,11 @@ struct MissionStoreTests {
     try launch(registration("m1", makeWorktree("one")), in: store) { ("a0", pane) }
     try launch(registration("m2", makeWorktree("two"), parent: .agent(agentID: "a0")), in: store) { ("a1", UUID()) }
     let waiting = try store.reserve([.member(seat: "dev")], in: "m1")[0]
-    #expect(throws: MissionRefusal.openChildren(["m2"])) { try store.closeMission(id: "m1", actor: "app") }
-    #expect(throws: MissionRefusal.notFound) { try store.closeMission(id: "none", actor: "app") }
-    try store.closeMission(id: "m2", actor: "app")
-    try store.closeMission(id: "m1", actor: "pane:x")
-    try store.closeMission(id: "m1", actor: "pane:x")
+    #expect(throws: MissionRefusal.openChildren(["m2"])) { try store.closeMissions(["m1"], actor: "app") }
+    #expect(throws: MissionRefusal.notFound) { try store.closeMissions(["none"], actor: "app") }
+    try store.closeMissions(["m2"], actor: "app")
+    try store.closeMissions(["m1"], actor: "pane:x")
+    try store.closeMissions(["m1"], actor: "pane:x")
     #expect(try livePlaces(store) == 0)
     #expect(throws: MissionRefusal.launchEnded) { try store.bind(waiting, to: UUID(), agentID: "a2") }
     store.release(waiting, pendingWrites: writes)
@@ -424,7 +451,7 @@ struct MissionStoreTests {
     defer { cleanUp() }
     let store = try CoordinationStore(baseDirectory: root)
     let lead = try #require(try store.registerMission(registration("m1", makeWorktree("one"))).lead)
-    try store.closeMission(id: "m1", actor: "app")
+    try store.closeMissions(["m1"], actor: "app")
     #expect(throws: MissionRefusal.launchEnded) { try store.bind(lead, to: UUID(), agentID: "a0") }
     store.release(lead, pendingWrites: writes)
     #expect(try store.mission(id: "m1")?.state == .closed)
@@ -485,7 +512,7 @@ struct MissionStoreTests {
         let lead = try #require(try store.missionMember(agentID: "a0"))
         let launch = try store.reserve([.relaunch(memberID: lead.id)], in: "m1")[0]
         try store.bind(launch, to: UUID(), agentID: "a0")
-        #expect(try store.mission(id: "m1")?.state == .interrupted)
+        #expect(try store.mission(id: "m1")?.state == .running)
       }
     }
   }
@@ -499,9 +526,107 @@ struct MissionStoreTests {
       try store.database.run("PRAGMA user_version = 8")
     }
     let store = try CoordinationStore(baseDirectory: root)
-    #expect(try store.database.run("PRAGMA user_version") == [["9"]])
+    #expect(try store.database.run("PRAGMA user_version") == [["10"]])
     #expect(try store.agent(id: "a")?.state == .gone)
     _ = try store.registerMission(registration("m1", makeWorktree("one")))
+  }
+
+  @Test func bothPauseMenusUseTheSameOpenMissionsAndDisappearWithoutTheFeature() throws {
+    defer { cleanUp() }
+    let store = try CoordinationStore(baseDirectory: root)
+    var state = RepositoriesFeature.State()
+    func commands(_ source: CoordinationStore?) -> [MissionPauseCommand] {
+      let menu = MissionPauseCommand.commands(in: source)
+      state.activeAgents.missionPauseCommands = menu
+      let palette = CommandPaletteFeature.commandPaletteItems(from: state).filter { $0.id.hasPrefix("mission.") }
+      #expect(palette.map(\.id) == menu.map(\.id))
+      #expect(palette.map(\.title) == menu.map(\.title))
+      return menu
+    }
+    #expect(commands(nil).isEmpty)
+    #expect(commands(store).map(\.id) == ["mission.pause.all"])
+    try launch(registration("m1", makeWorktree("one")), in: store) { ("a0", UUID()) }
+    try launch(registration("m2", makeWorktree("two")), in: store) { ("a1", UUID()) }
+    try store.closeMissions(["m2"], actor: "person")
+    try store.setPaused(true, missionID: "m1")
+    try store.setPaused(true)
+    #expect(commands(store).map(\.id) == ["mission.continue.all", "mission.continue.one.m1"])
+    try store.setPaused(false)
+    #expect(commands(store).map(\.id) == ["mission.pause.all", "mission.continue.one.m1"])
+    #expect(commands(nil).isEmpty)
+  }
+
+  @Test func anUnreadableTeamCannotHideOrReverseTheGlobalPause() throws {
+    defer { cleanUp() }
+    let store = try CoordinationStore(baseDirectory: root)
+    try launch(registration("m1", makeWorktree("one")), in: store) { ("a0", UUID()) }
+    let body = try #require(try store.database.run("SELECT body FROM missions WHERE id = 'm1'").first?.first)
+    try store.setPaused(true, missionID: "m1")
+    try store.setPaused(true)
+    try store.database.run("UPDATE missions SET body = '{}' WHERE id = 'm1'")
+    #expect(throws: DecodingError.self) { try store.openMissions() }
+    let commands = MissionPauseCommand.commands(in: store)
+    #expect(commands.map(\.id) == ["mission.continue.all"])
+    let resume = try #require(commands.first)
+    try store.setPaused(resume.paused, missionID: resume.missionID)
+    #expect(!store.pauses.all)
+    #expect(store.pauses.holds("m1"))
+    try store.database.run("UPDATE missions SET body = ? WHERE id = 'm1'", [body])
+    #expect(MissionPauseCommand.commands(in: store).map(\.id) == ["mission.pause.all", "mission.continue.one.m1"])
+  }
+
+  @Test func onlyACommittedChangePublishesTheNewPause() throws {
+    defer { cleanUp() }
+    let store = try CoordinationStore(baseDirectory: root)
+    var changes: [Bool] = []
+    store.pausesChanged = { [unowned store] in changes.append(store.pauses.all) }
+    try store.setPaused(true)
+    try store.setPaused(true)
+    try store.database.run("CREATE TRIGGER refuse BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'test'); END")
+    #expect(throws: SQLiteFailure.self) { try store.setPaused(false) }
+    #expect(store.pauses.all)
+    #expect(changes == [true])
+    try store.database.run("DROP TRIGGER refuse")
+    try store.setPaused(false)
+    #expect(changes == [true, false])
+    #expect(try events(store) == ["missions.paused", "missions.continued"])
+  }
+
+  @Test func aGlobalPauseSurvivesRestartAndRefusesANewMissionBeforeItTakesAPlace() throws {
+    defer { cleanUp() }
+    do {
+      let store = try CoordinationStore(baseDirectory: root)
+      try store.setPaused(true)
+    }
+    let store = try CoordinationStore(baseDirectory: root)
+    let request = registration("m1", try makeWorktree("one"))
+    #expect(throws: MissionRefusal.allPaused) { try store.checkStart(parent: .person) }
+    #expect(throws: MissionRefusal.allPaused) { try store.registerMission(request) }
+    #expect(try store.openMissions().isEmpty)
+    #expect(try livePlaces(store) == 0)
+  }
+
+  @Test func endingTheGlobalPauseDoesNotLetAPausedTeamLaunchOrBlockItsRecovery() throws {
+    defer { cleanUp() }
+    do {
+      let store = try CoordinationStore(baseDirectory: root)
+      try launch(registration("m1", makeWorktree("one")), in: store) { ("a0", UUID()) }
+      try store.setPaused(true, missionID: "m1")
+      try store.setPaused(true)
+      try store.setPaused(false)
+    }
+    let store = try CoordinationStore(baseDirectory: root)
+    try store.checkStart(parent: .person)
+    let lead = try #require(try store.missionMember(agentID: "a0"))
+    let place = try store.reserve([.relaunch(memberID: lead.id)], in: "m1")[0]
+    try store.bind(place, to: UUID(), agentID: "a0")
+    #expect(try store.mission(id: "m1")?.state == .running)
+    #expect(throws: MissionRefusal.paused("m1")) { try store.reserve([.member(seat: "dev")], in: "m1") }
+    #expect(throws: MissionRefusal.paused("m1")) { try store.reserve([.pane(detail: "run")], in: "m1") }
+    #expect(throws: MissionRefusal.paused("m1")) { try store.checkStart(parent: .agent(agentID: "a0")) }
+    #expect(try livePlaces(store) == 1)
+    try store.closeMissions(["m1"], actor: "person")
+    #expect(try store.openMissions().isEmpty)
   }
 
   // MARK: - Commands
@@ -514,7 +639,7 @@ struct MissionStoreTests {
     try launch(registration("m1", worktree), in: store) { ("a0", pane) }
     try launch(registration("m2", makeWorktree("two")), in: store) { ("a1", UUID()) }
     _ = try store.reserve([.member(seat: "dev")], in: "m1")
-    try store.closeMission(id: "m2", actor: "app")
+    try store.closeMissions(["m2"], actor: "app")
 
     let all = try #require(await run(.status(id: nil), store).data).decode(as: MissionStatusPayload.self)
     let mission = try #require(all.missions.first)

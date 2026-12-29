@@ -28,7 +28,7 @@ extension CoordinationStore {
     ).last
   }
 
-  private func dispatches(where condition: String, _ values: [String]) throws -> [AgentDispatchSnapshot] {
+  func dispatches(where condition: String, _ values: [String]) throws -> [AgentDispatchSnapshot] {
     try database.run("SELECT id FROM dispatches WHERE \(condition) ORDER BY rowid", values)
       .compactMap { try dispatch(id: $0[0]) }
   }
@@ -45,6 +45,8 @@ extension CoordinationStore {
     guard let mission = try mission(id: id) else { throw MissionRefusal.notFound }
     guard let state = try MissionMachine(state: mission.state).apply(event) else { return }
     try setState(state, of: id, actor: actor)
+    // The person that accepts the result knows that the Mission is completed.
+    if event == .accepted { try setSeen(actor == TaskParty.person.stored, of: id) }
   }
 
   /// A task that never reached its member goes away. When it had started a completed Mission again, the Mission is
@@ -56,8 +58,34 @@ extension CoordinationStore {
     try setState(.completed, of: missionID, actor: actor)
   }
 
-  /// Records the first delivery or the first read of each assignment.
-  func missionTaskEvent(_ kind: String, id: String, actor: String) throws {
+  /// Records the first delivery or the first read of each assignment. A result that is older than the task becomes
+  /// void only here: a task that does not reach its member goes away, and the result then stays as it was.
+  func missionTaskEvent(_ kind: String, id: String, actor: String, at time: Date) throws -> VoidResult? {
+    var void: VoidResult?
+    var withdrawals: [TaskNotice] = []
+    try database.transaction {
+      try addTaskEvent(kind, id: id, actor: actor)
+      void = try resultBefore(taskID: id).flatMap { VoidResult(of: $0, at: time) }
+      if let void { withdrawals = try self.void(void) }
+    }
+    withdrawals.forEach(offerQuestion)
+    return void
+  }
+
+  /// The brief of the Mission, when it had its result before this task of a member.
+  private func resultBefore(taskID: String) throws -> AgentDispatchSnapshot? {
+    guard let task = try dispatch(id: taskID)?.binding?.task, let mission = task.mission, task.isBrief != true,
+      let brief = try currentBrief(of: mission), brief.record.state == .completed
+    else { return nil }
+    let isNewer = try database.run(
+      """
+      SELECT 1 FROM events WHERE record_id = ? AND kind = 'dispatch.bound' AND sequence >
+        (SELECT max(sequence) FROM events WHERE record_id = ? AND kind = 'dispatch.completed')
+      """, [taskID, brief.record.id])
+    return isNewer.isEmpty ? nil : brief
+  }
+
+  private func addTaskEvent(_ kind: String, id: String, actor: String) throws {
     let last = try database.run(
       """
       SELECT kind FROM events WHERE record_id = ?1 AND (kind = ?2 OR kind IN
@@ -71,43 +99,76 @@ extension CoordinationStore {
 
   // MARK: - A member is gone
 
-  /// One notice for each agent that gave this member a task without a result. The person has no inbox:
-  /// the log and the status show it.
+  /// The agent is a member of a Mission that is not closed. Its session can always start again, so it keeps its
+  /// tasks when it is gone.
+  func openMissionMember(agentID: String) throws -> MissionMember? {
+    guard let member = try missionMember(agentID: agentID), let mission = try mission(id: member.missionID),
+      mission.state != .closed
+    else { return nil }
+    return member
+  }
+
+  /// Something waits for this agent, so a new session of it has something to do.
+  func hasOpenWork(agentID: String) throws -> Bool {
+    try !interruptedDispatches(agentID: agentID).isEmpty
+      || !obligations(of: agentID, hasBackgroundWork: false).isEmpty
+  }
+
+  /// One notice for each agent that gave this member a task without a result, and for the parent when the lead is
+  /// gone. The person has no inbox: the log and the status show it.
   func memberGoneNotices(memberID: String, reason: AgentRecord.GoneReason) throws -> [TaskNotice] {
     guard
-      let member = try database.run(
-        "SELECT mission_id, name, agent_id FROM mission_members WHERE id = ?", [memberID]
-      ).first, !member[2].isEmpty
+      let row = try database.run("SELECT agent_id FROM mission_members WHERE id = ?", [memberID]).first,
+      !row[0].isEmpty,
+      let member = try missionMember(agentID: row[0]), let mission = try mission(id: member.missionID)
     else { return [] }
     let tasks = try dispatches(
       where: """
         json_extract(binding, '$.task.mission') = ? AND json_extract(binding, '$.agent_id') = ?
           AND json_extract(binding, '$.task.giverAgentID') IS NOT NULL
           AND json_extract(binding, '$.task.decision') IS NULL AND state IN ('pending', 'interrupted', 'gone')
-        """, [member[0], member[2]])
-    var givers: [String] = []
-    for giver in tasks.compactMap({ $0.binding?.task?.giverAgentID }) where !givers.contains(giver) {
-      givers.append(giver)
-    }
-    return givers.map { giver in
-      TaskNotice(
-        recipient: giver, item: InboxItem(id: UUID().uuidString, kind: .memberGone, sender: "Prowl", wake: true),
+        """, [mission.id, row[0]])
+    var parent: String?
+    // Without its lead a Mission stands still, also when the brief is submitted. A completed one has nothing to do.
+    if member.isLead, mission.state != .completed, case .agent(let id) = mission.parent { parent = id }
+    return givers(of: tasks, startingWith: parent).map { giver in
+      var item = InboxItem(id: UUID().uuidString, kind: .memberGone, sender: "Prowl", wake: true)
+      item.missionID = mission.id
+      return TaskNotice(
+        recipient: giver, item: item,
         body: Self.memberGoneText(
-          member: member[1], mission: member[0], reason: reason,
+          member, reason: reason,
           tasks: tasks.filter { $0.binding?.task?.giverAgentID == giver }))
     }
   }
 
+  func givers(of tasks: [AgentDispatchSnapshot], startingWith first: String?) -> [String] {
+    tasks.compactMap { $0.binding?.task?.giverAgentID }.reduce(into: first.map { [$0] } ?? []) { givers, giver in
+      if !givers.contains(giver) { givers.append(giver) }
+    }
+  }
+
   private static func memberGoneText(
-    member: String, mission: String, reason: AgentRecord.GoneReason, tasks: [AgentDispatchSnapshot]
+    _ member: MissionMember, reason: AgentRecord.GoneReason, tasks: [AgentDispatchSnapshot]
   ) -> String {
-    let cause = reason == .paneClosed ? "Its pane closed." : "Its agent ended."
-    var lines = ["Member \(member) of Mission \(mission) is gone. \(cause)", "These tasks have no result:"]
+    let cause =
+      switch reason {
+      case .paneClosed: "Its pane closed."
+      case .agentExit: "Its agent ended."
+      case .restart: "Prowl could not start it after the restart."
+      }
+    var lines = [
+      "Member \(member.name) of Mission \(member.missionID) is gone. \(cause)",
+      "It keeps its open tasks. To continue its session: \(member.assignCommand) --resume",
+      "To give it a new session: \(member.assignCommand) --new",
+    ]
+    guard !tasks.isEmpty else { return lines.joined(separator: "\n") }
+    lines.append("These tasks have no result:")
     for item in tasks {
       guard let task = item.binding?.task else { continue }
       let version = "\(item.record.id) --assignment \(task.assignment)"
       // A brief belongs to the lead, so it cannot move.
-      if task.isBrief != true { lines.append("prowl task move \(version) --to <pane>") }
+      if task.isBrief != true { lines.append("prowl task move \(version) --to <member>") }
       lines.append("prowl task cancel \(version)")
     }
     lines.append("Examine the worktree before you give the work to a different agent: a part of it can be there.")

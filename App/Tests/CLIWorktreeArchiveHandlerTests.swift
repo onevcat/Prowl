@@ -339,6 +339,11 @@ struct CLIWorktreeArchiveHandlerTests {
       .creating, CLIErrorCode.worktreeBusy, .creating, "topic is being created: its creation has not ended yet."),
     FailureCase(
       .repositoryBeingRemoved, CLIErrorCode.worktreeBusy, .repositoryRemoving, "The repository app is being removed."),
+    FailureCase(
+      .missionInUse(["m2", "m1"]), CLIErrorCode.worktreeBusy, .mission,
+      "Open Missions prevent the archive of topic: m2, m1. The list includes child Missions in other worktrees. Close "
+        + "them in this order: the parent of a Mission uses prowl mission close <id>. The person can close all of them "
+        + "with Close Missions… in the context menu of the worktree in Prowl."),
     FailureCase(.worktreeNotFound, CLIErrorCode.targetNotFound, nil, "The worktree topic is not in Prowl any more."),
     FailureCase(
       .interrupted, CLIErrorCode.worktreeArchiveFailed, nil,

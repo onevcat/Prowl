@@ -99,6 +99,12 @@ final class DispatchSchemaTests: XCTestCase {
     let waiting = read.replacingOccurrences(
       of: #""state":"pending""#, with: #""state":"completed","viewer":"giver","submission":1,"awaiting_decision":true"#)
     try assertValid(waiting)
+    let gated = waiting.replacingOccurrences(of: "task.read", with: "task.gate").replacingOccurrences(
+      of: #""awaiting_decision":true"#,
+      with: #""awaiting_decision":false,"gate":{"workflow":"review","attempt":1,"state":"queued"}"#)
+    try assertValid(gated)
+    try assertInvalid(gated.replacingOccurrences(of: #""attempt":1"#, with: #""attempt":0"#))
+    try assertInvalid(gated.replacingOccurrences(of: "queued", with: "approved"))
     try assertInvalid(waiting.replacingOccurrences(of: #""viewer":"giver""#, with: #""viewer":"guest""#))
     let moved = read.replacingOccurrences(of: "task.read", with: "task.move").replacingOccurrences(
       of: #""assignment":1"#, with: #""assignment":2,"status":"queued","queue_reason":"unconfirmed_input","serves":"j2""#)

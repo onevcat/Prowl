@@ -50,6 +50,14 @@ public struct InboxItem: Codable, Sendable, Equatable {
     case moved
     /// A member of a Mission is gone, and it still held tasks of the recipient.
     case memberGone = "member_gone"
+    /// The last session of a member could not continue after a quit, so it works on in a new one.
+    case memberNewSession = "member_new_session"
+    /// The Mission got new work after its result, so the result needs no decision. A new one follows.
+    case resultVoid = "result_void"
+    /// From the lead of a Mission to its parent. It needs no action.
+    case progress
+    /// To the parent agent: the person closed the Mission in the app.
+    case missionClosed = "mission_closed"
   }
 
   public enum State: String, Codable, Sendable {
@@ -82,6 +90,9 @@ public struct InboxItem: Codable, Sendable, Equatable {
   /// Set on read or list when this notice no longer names a submission awaiting a decision.
   public var historical: Bool?
   public var question: QuestionReceipt?
+  /// The Mission whose lead sent this report or passed this question on.
+  public var missionID: String?
+  public var questionKind: MissionQuestionKind?
   public var state: State
 
   public init(
@@ -99,6 +110,8 @@ public struct InboxItem: Codable, Sendable, Equatable {
   enum CodingKeys: String, CodingKey {
     case id, kind, sender, wake, task, undecided, state, question, historical
     case senderAgentID = "sender_agent_id"
+    case missionID = "mission"
+    case questionKind = "question_kind"
   }
 }
 

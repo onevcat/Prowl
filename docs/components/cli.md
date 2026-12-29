@@ -192,7 +192,7 @@ with the corresponding explicit selector:
 ```bash
 prowl list
 prowl read p7 --last 120 --wait-stable
-prowl close t6 --force
+prowl close t6
 ```
 
 `task.status` is **running** when any pane in the worktree is busy — a terminal
@@ -574,6 +574,19 @@ printf '%s' 'Add a regression test' | prowl task return j0a23456789bc --assignme
 # After the next successful answer, read again before accepting.
 prowl task read j0a23456789bc --json
 prowl task accept j0a23456789bc --assignment 2 --submission 2
+```
+
+In a Mission a successful answer can have a submit gate.
+For a gated submission, pass the current `--attempt` from the gate to `task accept`, `return`,
+`move` or `cancel`. Omit it for a task without a gate or a pending assignment.
+Check `gate.state` in the
+task response. Wait for the gate to end before deciding. The giver or a person can
+stop a queued or running attempt without deciding the task. Use the three numbers
+from the latest task read. To run the workflow again after an attempt ends, replace
+`--cancel` with `--retry`. A restart never repeats interrupted steps automatically.
+
+```bash
+prowl task gate j0a23456789bc --assignment 2 --submission 2 --attempt 1 --cancel
 ```
 
 Use the exact assignment and submission you inspected. A return keeps the ID
@@ -1172,11 +1185,12 @@ prowl worktree archive "$id" --json     # the id from `worktree create` or `list
   archives nothing when a pane of the worktree has an agent that works or waits, a command
   that has reported progress for 10 seconds or more, or recent input: the error is
   `WORKTREE_PROTECTED`, and `.error.details.panes[]` names each pane (`id`, `tab_id`) with
-  its `reasons`. This is the rule of `prowl close`, with one difference: an agent that is
-  done does not stop the archive, also when nobody viewed its result in Prowl (`prowl read`
-  and `prowl agents wait` do not mark a result as seen). The archive closes that pane, and
-  the result has an `unseen_result` warning that names the pane ids. Read the result before
-  you archive.
+  its `reasons`. This is the rule of the close confirmation, with one difference: an agent
+  that is done does not stop the archive, also when nobody viewed its result in Prowl
+  (`prowl read` and `prowl agents wait` do not mark a result as seen). A
+  [`prowl close`](#prowl-close) from an agent has the same difference. The archive closes
+  that pane, and the result has an `unseen_result` warning that names the pane ids. Read
+  the result before you archive.
 - **A plain command is not protected.** A command that does not report progress to the
   terminal (a build or a test run without a progress report, a development server, a plain
   `sleep`) does not stop the archive, for how long it has run. The archive closes it, with
@@ -1840,19 +1854,31 @@ focus.
 ### `prowl close`
 Close one explicit tab or pane. The positional form uses a UUID, `pN`, or `tN`; the
 long forms are `--pane <uuid|pN|N>` and `--tab <uuid|tN|N>`. `close` rejects
-worktree targeting and has no focus fallback. Protected agent work or a long-running
-command may trigger GUI confirmation; `--force` skips it only after positive
-identification. The command waits until someone answers the prompt on the Mac; other
-CLI requests and Remote Mirror keep working meanwhile. It returns `CLOSE_FAILED` when
-the prompt is cancelled, when another close prompt is already open, or when the
-target went away, or a tab's panes changed, before the answer. The close is undoable in the GUI for Ghostty's `undo-timeout`
+worktree targeting and has no focus fallback. Protected agent work, a long-running
+command, or recent input (the last 10 seconds, or text that an input method still
+composes) stops a close without `--force`; use that flag only after positive
+identification. What happens depends on who runs the command:
+
+- **You, in a shell** (or a caller that Prowl cannot identify): Prowl asks on the Mac, and
+  the command waits until someone answers. Other CLI requests and Remote Mirror keep working
+  meanwhile. It returns `CLOSE_FAILED` when the prompt is cancelled, when another close
+  prompt is already open, or when the target went away, or a tab's panes changed, before
+  the answer. The message says which.
+- **An agent:** Prowl does not ask. The command fails at once with `CLOSE_PROTECTED`, and
+  nothing closes. An agent that is done does not stop the close, also when nobody viewed its
+  result in Prowl: the pane closes, and the result has an `unseen_result` warning. Read the
+  result before you close the pane. While a workflow run waits for a delivery from that
+  agent, the close fails too, also when you read its result: wait for the delivery
+  (`prowl workflow status <run>`), or cancel the run.
+
+The close is undoable in the GUI for Ghostty's `undo-timeout`
 (5 s by default): the pane's process keeps running until then, but the CLI treats
 the close as final — the old handle is dead, and a restored pane appears with a
 new handle.
 
 ```bash
 prowl close "$pane" --json
-prowl close --tab "$tab" --force --json
+prowl close --tab "$tab" --json
 ```
 
 > `prowl tab create`, `prowl tab close`, and `prowl pane close` are deprecated
@@ -1932,6 +1958,7 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `WORKTREE_IS_MAIN` | `worktree archive`: the target is the main worktree. It cannot be archived, also with `--force`. |
 | `WORKTREE_BUSY` | `worktree archive`: another operation holds the worktree. `.error.details.reason` is `archiving` (an archive runs: wait, then check with `list`), `creating` (a `worktree create` for it has not returned yet), `deleting`, or `repository_removing`. |
 | `WORKTREE_PROTECTED` | `worktree archive` without `--force`: the archive would close terminal work. `.error.details.panes[]` has `id`, `tab_id` and `reasons` (`agent_active`: an agent works or waits; `long_running_command`; `recent_input`). Nothing changed. Let the work end, or ask the user before you repeat with `--force`. |
+| `CLOSE_PROTECTED` | `close` from an agent without `--force`: the pane, or a pane of the tab, has terminal work. `.error.details.panes[]` has `id`, `tab_id` and `reasons`, as for `WORKTREE_PROTECTED`; `.error.details.workflow_steps[]` has `run_id`, `step`, `role` and `pane_id` when a workflow run waits for a delivery from an agent there. Nothing changed. Let the work end, or ask the user before you repeat with `--force`. |
 | `ARCHIVE_SCRIPT_FAILED` | `worktree archive`: the archive script of the repository failed. The worktree is not archived and its terminals stay. `.error.details.output_tail` has the last lines of the script, `.error.details.exit_code` its exit code. |
 | `WORKTREE_ARCHIVE_FAILED` | `worktree archive` failed for another reason. With `.error.details.archived`, Prowl archived the worktree, but did not save the list or close the terminals in 10 seconds: do not archive it again. Without details: the project list did not load, or the worktree was removed while its archive ran. |
 | `WORKTREE_LIST_FAILED` | `worktree list`: the project list did not load in 30 seconds after the launch of Prowl, or the command was cancelled. Try again. |

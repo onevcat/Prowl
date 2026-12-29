@@ -344,7 +344,8 @@ worktree that is busy. The meaning is that of `prowl close --force`.
   never archive the worktree of a finished agent without `--force`. The archive closes
   that pane, and the success has an `unseen_result` warning whose message names the pane
   ids. With recent input, the pane is protected (`recent_input`). The close confirmation of
-  the app and `prowl close` do not change.
+  the app does not change, also for a `prowl close` from a person or from a caller that
+  Prowl cannot identify. For a close from an agent, see [close.md](close.md).
 - **Work that is not protected.** The rule is that of `prowl close` and of the app, and the
   command adds nothing to it. A command that does not report progress is not protected, for
   how long it has run: a build or a test run without a progress report, a development
@@ -423,7 +424,7 @@ The app takes each code from the case of a structured failure, never from locali
 | `TARGET_NOT_UNIQUE` | The reference matches more than one worktree. `details.candidates[]` has `id`, `name` and `path` |
 | `NOT_GIT_REPOSITORY` | The target is a plain folder or a workspace |
 | `WORKTREE_IS_MAIN` | The target is the main worktree of its repository |
-| `WORKTREE_BUSY` | Another operation holds the worktree. `details.reason` is `archiving`, `creating`, `deleting`, `repository_removing` or `mission`. For `mission`, `details.mission_ids` lists the open Missions, including open children. `--force` does not override this refusal |
+| `WORKTREE_BUSY` | Another operation holds the worktree. `details.reason` is `archiving`, `creating`, `deleting`, `repository_removing` or `mission`. For `mission`, `details.mission_ids` lists the open Missions in the order to close them, including open children in other worktrees. `--force` does not override this refusal |
 | `WORKTREE_PROTECTED` | Without `--force`: the archive would close terminal work that Prowl protects. `details.panes[]` has `id`, `tab_id` and `reasons` (`agent_active`: an agent works or waits; `long_running_command`; `recent_input`) |
 | `ARCHIVE_SCRIPT_FAILED` | The archive script failed. The worktree is not archived, and its terminals stay. `details.output_tail` has the last lines of the script (at most 20, oldest first) and `details.exit_code` its exit code; `details` is absent when the script gave neither |
 | `WORKTREE_ARCHIVE_FAILED` | The archive failed for another reason; see below |

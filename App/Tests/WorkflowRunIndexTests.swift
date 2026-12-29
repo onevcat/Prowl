@@ -112,10 +112,35 @@ struct WorkflowRunIndexTests {
     #expect(try store.agents(state: .gone).map(\.id) == ["a1"])
     #expect(try store.workflowRuns().isEmpty)
     try store.saveWorkflowRun(row())
-    #expect(try store.database.run("PRAGMA user_version") == [["9"]])
+    #expect(try store.database.run("PRAGMA user_version") == [["10"]])
   }
 
   // MARK: - Folders and rows
+
+  @Test func historyProtectsUncollectedGateRuns() async throws {
+    let root = temporaryRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let storage = WorkflowHistoryStorage(baseURL: root.appending(path: "history"))
+    let store = try CoordinationStore(baseDirectory: root)
+    let expired = row("completed", age: 4 * 86400, storage: storage)
+    let folder = try write(expired, storage: storage)
+    let gate = GateAttempt(
+      task: "t", assignment: 1, submission: 1, mission: "m", member: "dev", giver: "lead", workflow: "pair")
+    try store.enqueueGate(gate)
+    try store.saveWorkflowRun(expired, gate: gate)
+    try await withDependencies {
+      $0[WorkflowHistoryStorageKey.self] = storage
+      $0[WorkflowRunIndexClient.self] = .store(store)
+      $0.date = .constant(Self.now)
+    } operation: {
+      let operations = WorkflowHistoryOperations.liveValue
+      try await operations.maintain()
+      #expect(try await operations.clear().removed.isEmpty)
+      await #expect(throws: WorkflowHistoryError.self) { try await operations.delete(folder) }
+      #expect(FileManager.default.fileExists(atPath: folder.path))
+      #expect(try store.workflowRuns() == [expired])
+    }
+  }
 
   @Test func cleanupDeletesFoldersThenRows() async throws {
     let root = temporaryRoot()

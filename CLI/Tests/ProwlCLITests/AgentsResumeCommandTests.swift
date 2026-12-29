@@ -93,6 +93,7 @@ final class AgentsResumeCommandTests: XCTestCase {
     try assert(failure + (try error("AGENT_RESUME_REFUSED", .init(reason: "live", pid: 0))), valid: false)
     try assert(failure + (try error("AGENT_RESUME_REFUSED", .init(reason: "pane-live"))), valid: true)
     try assert(failure + (try error("AGENT_RESUME_REFUSED", .init(reason: "busy"))), valid: false)
+    try assert(failure + (try error("AGENT_RESUME_UNSUPPORTED", .init(reason: "mission-member"))), valid: true)
     let pane = AgentsResumePane(id: "P", handle: 3)
     try assert(failure + (try error("AGENT_RESUME_FAILED", .init(pane: pane, cause: "agent-exit"))), valid: true)
     try assert(failure + (try error("AGENT_RESUME_FAILED", .init(cause: "launch-failed"))), valid: true)

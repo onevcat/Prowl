@@ -7,6 +7,15 @@ import Testing
 /// `sessionId` in `<root>/sessions/<pid>.json` follows `/clear` and an in-process
 /// `/resume` at once, so a delegated tick needs no screen text to track a rotation.
 struct ClaudeSessionRegistryTests {
+  /// The format of `ps`, which cuts off the part of a second. `DateFormatter` rounds the last 0.5 ms up.
+  private static func procStart(_ date: Date) -> String {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = TimeZone(secondsFromGMT: 0)
+    formatter.dateFormat = "EEE MMM d HH:mm:ss yyyy"
+    return formatter.string(from: Date(timeIntervalSince1970: floor(date.timeIntervalSince1970)))
+  }
+
   private let sessionA = "d5afa682-cb4a-4d23-95a0-16a4bb621be6"
   private let sessionB = "2ee704b0-df65-4bd5-a89e-5d947adad4d6"
   /// The registry stores `TZ=UTC ps -o lstart` (whole seconds); the live process start
@@ -177,11 +186,7 @@ struct ClaudeSessionRegistryTests {
   @Test func rotationReplacesTheSessionWithoutScreenText() async throws {
     let pid = getpid()
     let startedAt = try #require(ProcessDetection.processStartDate(pid: pid))
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.timeZone = TimeZone(secondsFromGMT: 0)
-    formatter.dateFormat = "EEE MMM d HH:mm:ss yyyy"
-    let procStart = formatter.string(from: startedAt)
+    let procStart = Self.procStart(startedAt)
     let home = FileManager.default.temporaryDirectory
       .appending(path: "prowl-claude-rotation-\(UUID().uuidString)", directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: home) }
@@ -224,11 +229,7 @@ struct ClaudeSessionRegistryTests {
   @Test func transientRegistryFailureHoldsTheExactSessionBeforeTheScanTakesOver() async throws {
     let pid = getpid()
     let startedAt = try #require(ProcessDetection.processStartDate(pid: pid))
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.timeZone = TimeZone(secondsFromGMT: 0)
-    formatter.dateFormat = "EEE MMM d HH:mm:ss yyyy"
-    let procStart = formatter.string(from: startedAt)
+    let procStart = Self.procStart(startedAt)
     let home = FileManager.default.temporaryDirectory
       .appending(path: "prowl-claude-hold-\(UUID().uuidString)", directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: home) }
@@ -284,11 +285,7 @@ struct ClaudeSessionRegistryTests {
   @Test func freshReadDuringARegistryOutageReportsCurrentEvidenceAndKeepsTheHold() async throws {
     let pid = getpid()
     let startedAt = try #require(ProcessDetection.processStartDate(pid: pid))
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.timeZone = TimeZone(secondsFromGMT: 0)
-    formatter.dateFormat = "EEE MMM d HH:mm:ss yyyy"
-    let procStart = formatter.string(from: startedAt)
+    let procStart = Self.procStart(startedAt)
     let home = FileManager.default.temporaryDirectory
       .appending(path: "prowl-claude-fresh-\(UUID().uuidString)", directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: home) }

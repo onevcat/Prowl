@@ -136,6 +136,9 @@ nonisolated public enum CLIErrorCode {
   public static let missionSeatNotFound = "MISSION_SEAT_NOT_FOUND"
   public static let missionMemberUnavailable = "MISSION_MEMBER_UNAVAILABLE"
   public static let missionBriefOpen = "MISSION_BRIEF_OPEN"
+  /// A Mission has work that is not settled, so its result cannot be sent or accepted. Or a member has such work,
+  /// so it cannot be dismissed.
+  public static let missionOpenWork = "MISSION_OPEN_WORK"
   public static let missionLimit = "MISSION_LIMIT"
   public static let missionWorktreeInUse = "MISSION_WORKTREE_IN_USE"
   public static let missionStateConflict = "MISSION_STATE_CONFLICT"
@@ -167,6 +170,9 @@ nonisolated public enum CLIErrorCode {
   // Lifecycle
   public static let createFailed = "CREATE_FAILED"
   public static let closeFailed = "CLOSE_FAILED"
+  /// `close` from an agent without `--force`: the target has work that Prowl protects, or
+  /// a workflow step waits for its agent. The details are `CloseProtectedDetails`. Nothing changed.
+  public static let closeProtected = "CLOSE_PROTECTED"
   public static let profileNotFound = "PROFILE_NOT_FOUND"
   public static let profileNotUnique = "PROFILE_NOT_UNIQUE"
 

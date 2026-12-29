@@ -15,7 +15,7 @@ extension WorktreeCommandHandler {
     let repository: RepositoryReference
   }
 
-  /// The terminal work of a worktree that an archive closes.
+  /// The terminal work of a worktree that an archive closes. A close from an agent also uses it.
   nonisolated struct ArchiveTerminalWork: Equatable, Sendable {
     /// The panes that Prowl does not close without a confirmation, or `--force`.
     var protectedPanes: [WorktreeProtectedPane] = []
@@ -275,8 +275,9 @@ extension WorktreeCommandHandler {
       return CommandError(
         code: CLIErrorCode.worktreeBusy,
         message: "Open Missions prevent the archive of \(name): \(ids.joined(separator: ", ")). "
-          + "Even with Missions off, the person can choose Close Missions in the app's archive dialog. "
-          + "This releases the worktree without archiving it.",
+          + "The list includes child Missions in other worktrees. Close them in this order: the parent of a Mission "
+          + "uses prowl mission close <id>. The person can close all of them with Close Missions… in the context menu "
+          + "of the worktree in Prowl.",
         details: try? RawJSON(encoding: WorktreeBusyDetails(reason: .mission, missionIDs: ids)))
     case .missionCheckFailed(let failure):
       let message: String =

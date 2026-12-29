@@ -1,5 +1,6 @@
 import copy
 import io
+import itertools
 from contextlib import redirect_stdout
 from pathlib import Path
 import tempfile
@@ -8,6 +9,43 @@ from unittest.mock import patch
 
 from acceptance import run
 from prowl_instance import ProwlInstance
+
+
+class MergeFixtureTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        (self.root / "logs").mkdir()
+        self.query = ["api", "graphql", 'query=r0_b0: pullRequests(headRefName: "team") '
+                      'r0_b1: pullRequests(headRefName: "control")']
+
+    def reply(self, *args):
+        with redirect_stdout(io.StringIO()) as output:
+            run.merged_worktree.respond(self.root, list(args))
+        return output.getvalue()
+
+    def test_slow_mission_preparation_finishes_before_the_first_query(self):
+        cue = self.root / "merge"
+        with patch.object(run.merged_worktree.time, "monotonic", side_effect=[0, 13, 14]), \
+             patch.object(run.merged_worktree.time, "sleep", side_effect=lambda _: cue.touch()):
+            self.assertIn("fixture", self.reply("repo", "view"))
+            self.assertTrue(cue.exists())
+            self.assertEqual(self.reply(*self.query).count('"MERGED"'), 2)
+        self.assertTrue((self.root / "logs/both").exists())
+
+    def test_missing_merge_signal_fails_repository_lookup_instead_of_reporting_no_pr(self):
+        with patch.object(run.merged_worktree.time, "monotonic", side_effect=[0, 999]), \
+             self.assertRaisesRegex(SystemExit, "repo view.*merge signal"):
+            self.reply("repo", "view")
+        self.assertIn("merge signal", (self.root / "logs/merge-error").read_text())
+
+    def test_before_a_deferred_restart_the_first_app_does_not_wait_or_merge(self):
+        (self.root / "defer").touch()
+        with patch.object(run.merged_worktree.time, "sleep", side_effect=AssertionError):
+            self.assertIn("fixture", self.reply("repo", "view"))
+            self.assertNotIn('"MERGED"', self.reply(*self.query))
+        self.assertFalse((self.root / "logs/both").exists())
 
 
 class TaskFactsTests(unittest.TestCase):
@@ -45,12 +83,14 @@ class TaskFactsTests(unittest.TestCase):
                 scenario.return_value = {}
                 run.run_pack(None, ["two-workers"])
                 self.assertFalse(summary.exists())
-                for counts in [{}, {"unknown": 1}]:
-                    scenario.return_value = counts
-                    with self.assertRaisesRegex(AssertionError, "complete"):
-                        run.run_pack(None, ["adjudicate"])
-                scenario.side_effect = [{}, {"unknown": 2}, {"unknown": 1, "complete": 1}]
-                run.run_pack(None, ["adjudicate"])
+                # Test aggregation across three runs independent of the current PR restart list.
+                with patch.object(run, "variants", return_value={None: None, "returned x": 3, "moved z": 9}):
+                    for counts in [{}, {"unknown": 1}]:
+                        scenario.return_value = counts
+                        with self.assertRaisesRegex(AssertionError, "complete"):
+                            run.run_pack(None, ["adjudicate"])
+                    scenario.side_effect = [{}, {"unknown": 2}, {"unknown": 1, "complete": 1}]
+                    run.run_pack(None, ["adjudicate"])
                 for text in (output.getvalue(), summary.read_text()):
                     self.assertIn("checked=4 unknown=3 complete=1", text)
                     self.assertIn("checked=3 unknown=3 complete=0", text)
@@ -59,6 +99,11 @@ class TaskFactsTests(unittest.TestCase):
 class ScenarioTests(unittest.TestCase):
     def test_shared_launcher(self):
         self.assertTrue(issubclass(run.Instance, ProwlInstance))
+
+    def test_gate_includes_recovery_on_pull_requests_and_force_close_daily(self):
+        names = run.scenario_names()
+        self.assertEqual(run.plan(names)["gate-run"], ["gate-run"])
+        self.assertEqual(run.plan(names, every=True)["gate-run"], ["gate-run (force close)", "gate-run (new session)", "gate-run"])
 
     def test_every_write_has_a_quit_point(self):
         for name, writes in [("adjudicate", 10), ("two-tasks", 4), ("task-and-workflow", 6), ("delivery-states", 5), ("two-workers", 10), ("message-states", 3), ("resume", 8)]:
@@ -107,9 +152,51 @@ class ScenarioTests(unittest.TestCase):
 
     def test_only_listed_restarts_run_by_default(self):
         self.assertEqual(run.variants(run.load_scenario("two-workers")), {None: None, "completed docs": 3})
-        self.assertEqual(run.variants(run.load_scenario("adjudicate")), {None: None, "returned x": 3, "moved z": 9})
+        self.assertEqual(run.variants(run.load_scenario("adjudicate")), {None: None})
         self.assertEqual(run.variants(run.load_scenario("inbox-states")), {
-            None: None, "inbox.queued ping": 1, "pasted": "pasted", "submitted": "submitted", "inbox.delivered one": 6})
+            None: None, "pasted": "pasted", "submitted": "submitted", "inbox.delivered one": 6})
+
+    def test_daily_restarts_once_after_each_step_of_a_mission(self):
+        for name in run.scenario_names():
+            case = run.load_scenario(name)
+            points, merged = run.stops(case), run.merged_stops(case)
+            daily = run.variants(case, every=True)
+            with self.subTest(name=name):
+                if case.get("trace") != "mission" or "mergeAfterRestart" in case:
+                    self.assertEqual(merged, {})
+                    continue
+                ends = set(itertools.accumulate(map(len, run.mission_effects(case["steps"])))) - {0}
+                self.assertEqual(set(daily.values()), {None} | ends)
+                self.assertEqual(len(daily), len(ends) + 1)
+                # Each other event names the end of its own step.
+                self.assertEqual(set(points), set(merged) | set(daily) - {None})
+                for event, stop in merged.items():
+                    self.assertEqual(points[stop], min(end for end in ends if end >= points[event]))
+                for stop in case.get("restarts", {}):
+                    self.assertIn(merged.get(stop, stop), daily)
+        case = run.load_scenario("member-sessions") | {"mergeAfterRestart": []}
+        self.assertEqual(run.merged_stops(case), {})
+
+    def test_daily_keeps_the_restarts_outside_the_default_pack(self):
+        daily_only = {
+            "adhoc-mission": ["completed one"],
+            "adjudicate": ["returned x", "moved z"],
+            "delivery-states": ["bound check"],
+            "forced-result": ["completed brief 2"],
+            "inbox-states": ["inbox.queued ping"],
+            "manual-start": ["returned first"],
+            "reports": ["mission.progress mission"],
+            "resume": ["interrupted fix", "resumed fix"],
+        }
+        for name, points in daily_only.items():
+            case = run.load_scenario(name)
+            default = run.variants(case)
+            daily = run.variants(case, every=True)
+            self.assertIn(None, default)
+            for point in points:
+                with self.subTest(name=name, point=point):
+                    self.assertNotIn(point, default)
+                    self.assertIn(run.merged_stops(case).get(point, point), daily)
 
     def test_a_repeated_event_has_its_own_name(self):
         points = run.stops(run.load_scenario("adjudicate"))

@@ -4,6 +4,7 @@ import ProwlCLIShared
 /// A decision for one immutable dispatch snapshot. The owner executes the effect
 /// before making a new snapshot visible. Replays never touch durable state.
 nonisolated struct CoordinationMachine {
+  /// The returns that an agent can make by itself. The person has no limit.
   static let returnLimit = 2
 
   enum Event {
@@ -141,7 +142,10 @@ nonisolated enum TaskReviewFailure: Error, Equatable {
   /// The brief of a Mission belongs to its lead.
   case brief
   case alreadyDecided(TaskDecision)
+  case gateOpen, noGate
   case failedAnswer
+  /// The question about the return limit is with the person. An agent could type a command.
+  case onlyInApp
 }
 
 nonisolated struct TaskNotice {
@@ -158,13 +162,16 @@ nonisolated struct TaskChange {
   var body: (name: String, text: String)?
 
   static func submissionBody(
-    id: String, submission: Int, returns: Int, answer: AgentDispatchBinding.Submission, summary: String
+    id: String, submission: Int, returns: Int, answer: AgentDispatchBinding.Submission, summary: String,
+    isMission: Bool = false, attempt: Int? = nil
   ) -> String {
     let assignment = answer.assignment
     let outcome = answer.outcome
     let facts = answer.facts
     let result = outcome == .succeeded ? "success" : "failure"
-    let version = "\(id) --assignment \(assignment) --submission \(submission)"
+    let version =
+      "\(id) --assignment \(assignment) --submission \(submission)"
+      + (attempt.map { " --attempt \($0)" } ?? "")
     var lines = [
       "Worker reports \(result) on task \(id). It awaits your decision.",
       "Read the task and verify the answer against the request:",
@@ -177,12 +184,26 @@ nonisolated struct TaskChange {
         "Decide yourself. Ask the user only if you still cannot verify the changes or required checks.",
       ]
     }
+    if let working = facts.working, !working.isEmpty {
+      lines.append("These members worked at the submission: \(working.joined(separator: ", ")).")
+    }
+    if let open = facts.openWork {
+      lines.append(
+        "The lead forced this report. The Mission had open work: \(open.map(\.text).joined(separator: "; ")).")
+      lines.append("Prowl refuses the accept until that work is settled or cancelled.")
+    }
     if outcome == .succeeded {
       lines += ["If correct, accept it:", "prowl task accept \(version)"]
     }
     if returns < CoordinationMachine.returnLimit {
       lines += [
         "If changes are needed, pipe your reason to this command:",
+        "prowl task return \(version) --reason -",
+      ]
+    } else if isMission {
+      lines += [
+        "The return limit is reached. If changes are needed, the party above you decides. Pipe your reason to this "
+          + "command, and Prowl asks it:",
         "prowl task return \(version) --reason -",
       ]
     } else {
@@ -212,7 +233,8 @@ nonisolated struct TaskChange {
       type = .submission
       submission = number
       text = Self.submissionBody(
-        id: id, submission: number, returns: task.returns, answer: current, summary: summary)
+        id: id, submission: number, returns: task.returns, answer: current, summary: summary,
+        isMission: task.mission != nil)
     case "accepted", "moved":
       guard let worker = previous.agentID else { return nil }
       recipient = worker
@@ -234,11 +256,14 @@ nonisolated struct TaskChange {
 }
 
 extension CoordinationMachine {
+  /// `isAsked` is true for a party that has an open question of the giver about the return limit. The question does
+  /// not let it choose a different holder.
   func review(
-    _ input: TaskInput, caller: TaskParty, previousReason: String?, at now: Date,
+    _ input: TaskInput, caller: TaskParty, isAsked: Bool = false, previousReason: String?, at now: Date,
     moveTarget: (String) throws -> AgentDispatchBinding = { _ in throw TaskReviewFailure.invalidTarget }
   ) throws -> TaskChange? {
-    guard var binding = snapshot.binding, var task = binding.task, caller.decides(on: task)
+    guard var binding = snapshot.binding, var task = binding.task,
+      (isAsked && input.action != .move) || caller.decides(on: task)
     else { throw AgentDispatchStoreError.sourceMismatch }
     guard input.action != .move || task.isBrief != true else { throw TaskReviewFailure.brief }
     let record = snapshot.record
@@ -264,30 +289,45 @@ extension CoordinationMachine {
       }
       throw TaskReviewFailure.alreadyDecided(decision)
     }
-    var next = record
-    let kind: String
-    var body: (name: String, text: String)?
     switch input.action {
     case .accept:
       guard case .completed(_, let outcome, _, _, _) = record else { throw TaskReviewFailure.invalid }
       guard outcome == .succeeded else { throw TaskReviewFailure.failedAnswer }
       task.decision = .accepted
-      kind = "accepted"
+      binding.task = task
+      return TaskChange(snapshot: .init(record: record, binding: binding), kind: "accepted", body: nil)
     case .return, .move:
+      try checkReturnLimit(of: task, caller: caller, isAsked: isAsked)
       return try reassign(input, binding: binding, task: task, now: now, moveTarget: moveTarget)
     case .cancel:
-      guard record.state != .abandoned else { throw TaskReviewFailure.invalid }
-      task.decision = .cancelled
-      if record.state != .completed {
-        let reason = "Task cancelled by its giver."
-        next = .abandoned(id: record.id, createdAt: record.createdAt, abandonedAt: now, reason: reason)
-        body = (UUID().uuidString, reason)
+      guard let change = cancelled(reason: (UUID().uuidString, "Task cancelled by its giver."), at: now) else {
+        throw TaskReviewFailure.invalid
       }
-      kind = "cancelled"
+      return change
     default: throw TaskReviewFailure.invalid
     }
-    binding.task = task
-    return TaskChange(snapshot: .init(record: next, binding: binding), kind: kind, body: body)
+  }
+
+  /// The cancel of a task with no decision. A result stays the record of the task. Nil for a task that ended.
+  func cancelled(reason: (name: String, text: String), at now: Date) -> TaskChange? {
+    let record = snapshot.record
+    guard var binding = snapshot.binding, binding.task != nil, binding.task?.decision == nil,
+      record.state != .abandoned
+    else { return nil }
+    binding.task?.decision = .cancelled
+    guard record.state != .completed else {
+      return TaskChange(snapshot: .init(record: record, binding: binding), kind: "cancelled", body: nil)
+    }
+    let next = AgentDispatchRecord.abandoned(
+      id: record.id, createdAt: record.createdAt, abandonedAt: now, reason: reason.text)
+    return TaskChange(snapshot: .init(record: next, binding: binding), kind: "cancelled", body: reason)
+  }
+
+  private func checkReturnLimit(
+    of task: AgentDispatchBinding.Assignment, caller: TaskParty, isAsked: Bool
+  ) throws {
+    guard snapshot.record.state == .completed, !isAsked, caller != .person else { return }
+    guard task.returns < Self.returnLimit else { throw TaskReviewFailure.limit }
   }
 
   private func reassign(
@@ -301,7 +341,6 @@ extension CoordinationMachine {
     guard record.state != .abandoned else { throw TaskReviewFailure.invalid }
     if case .completed = record {
       guard let number = task.number else { throw TaskReviewFailure.invalid }
-      guard task.returns < Self.returnLimit else { throw TaskReviewFailure.limit }
       let name = UUID().uuidString
       body = (name, input.reason ?? "Reassigned by the giver.")
       task.submissions?[number - 1].returnBody = name

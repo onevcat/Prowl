@@ -1,7 +1,7 @@
 import Foundation
 import ProwlCLIShared
 
-/// `mission start`, `assign`, `report` and `card` (docs-ai 103.029).
+/// `mission start`, `assign`, `report`, `close` and `card` (docs-ai 103.029). Extensions have the other commands.
 @MainActor
 final class MissionTeamCommands {
   struct Environment {
@@ -19,15 +19,18 @@ final class MissionTeamCommands {
       @MainActor (TabResolvedTarget, () -> Result<AgentDispatchSnapshot, any Error>) async -> Result<
         AgentDispatchCommandPayload, CommandFailure
       >
-    var report: @MainActor (TaskInput, CallerPane) async throws -> DispatchCompleteCommandPayload
+    var report: @MainActor (TaskInput, CallerPane, _ isForced: Bool) async throws -> DispatchCompleteCommandPayload
+    var closer: MissionCloser
+    var clock: any Clock<Duration> = ContinuousClock()
   }
 
   private typealias MissionTask = AgentDispatchStore.MissionTask
 
-  private let store: CoordinationStore
-  private let tasks: AgentDispatchStore
-  private let launcher: MissionLauncher
-  private let environment: Environment
+  let store: CoordinationStore
+  let tasks: AgentDispatchStore
+  let launcher: MissionLauncher
+  let environment: Environment
+  let sessions: Sessions
   /// Starts without an answer. Each of them can still fail and remove its Mission.
   private var starting: Set<String> = []
   /// The number of actions of a lead that need a brief now.
@@ -35,11 +38,15 @@ final class MissionTeamCommands {
   /// Briefs that an action opened, while no action with them succeeded.
   private var unusedBriefs: Set<String> = []
 
-  init(store: CoordinationStore, tasks: AgentDispatchStore, launcher: MissionLauncher, environment: Environment) {
+  init(
+    store: CoordinationStore, tasks: AgentDispatchStore, launcher: MissionLauncher, environment: Environment,
+    sessions: Sessions
+  ) {
     self.store = store
     self.tasks = tasks
     self.launcher = launcher
     self.environment = environment
+    self.sessions = sessions
   }
 
   // MARK: - Start
@@ -117,9 +124,9 @@ final class MissionTeamCommands {
     let mission = reservation.mission
     var request = MissionLauncher.Request(
       place: place, mission: mission, member: .init(name: MissionSeat.lead, seat: MissionSeat.lead), profile: profile,
-      worktree: target)
+      worktree: target, sourceMissionID: mission.parentMissionID)
     if let brief = input.brief {
-      request.task = { [unowned self] in (try self.brief(of: mission), body: brief) }
+      request.task = { [unowned self] in (try self.brief(of: mission, source: mission.parentMissionID), body: brief) }
     }
     // Before the launch, because the runtime can write its settings when it starts.
     var warnings = trustWarnings(seats, in: mission.worktree)
@@ -167,7 +174,7 @@ final class MissionTeamCommands {
 
   private func payload(_ mission: MissionRecord, warnings: [MissionWarning] = []) throws -> MissionStartPayload {
     MissionStartPayload(
-      mission: try MissionCommandHandler.status(of: mission, in: store),
+      mission: try MissionCommandHandler.status(of: mission, in: store, state: shownState),
       brief: try store.missionTasks(of: mission.id).first { $0.binding?.task?.isBrief == true }?.record.id,
       warnings: warnings)
   }
@@ -183,7 +190,7 @@ final class MissionTeamCommands {
           CLIErrorCode.missionNotPermitted, "Only the lead gives tasks. Send your result with prowl task done.")
       }
       guard let mission = try store.mission(id: member.missionID) else { throw MissionRefusal.notFound }
-      return try await assign(input, to: mission, lead: member, pane: pane.surfaceID)
+      return try await assign(input, to: mission, lead: member, pane: pane.surfaceID, context: context)
     }
     guard let id = input.mission else {
       throw CommandFailure(CLIErrorCode.missionContextRequired, "Name the Mission with --mission <id>.")
@@ -198,73 +205,118 @@ final class MissionTeamCommands {
       throw CommandFailure(
         CLIErrorCode.missionNotPermitted, "The parent gives work only to the lead. The lead gives it to its team.")
     }
-    return try await assignBrief(input.prompt, to: mission)
+    // Before the hints about the lead: none of them helps while the Mission is closed.
+    guard mission.state != .closed else {
+      throw CommandFailure(
+        CLIErrorCode.missionStateConflict,
+        "The Mission is closed. Continue its team with prowl mission reopen \(mission.id), then give the lead a brief.")
+    }
+    return try await assignBrief(input, to: mission, isPerson: parent == .person, context: context)
   }
 
-  /// The next brief, from the parent to the lead.
-  private func assignBrief(_ prompt: String, to mission: MissionRecord) async throws -> MissionAssignPayload {
-    let lead = try store.missionMembers(of: mission.id).first(where: \.isLead)
-    guard let lead, let target = livePane(of: lead) else {
-      throw unavailable(lead?.name ?? MissionSeat.lead, state: lead?.state ?? .gone)
+  /// The next brief, from the parent to the lead, or a new session of the lead.
+  private func assignBrief(
+    _ input: MissionAssignInput, to mission: MissionRecord, isPerson: Bool, context: CLICommandContext
+  ) async throws -> MissionAssignPayload {
+    guard let lead = try store.missionMembers(of: mission.id).first(where: \.isLead) else {
+      throw MissionRefusal.notFound
     }
-    return try await give(prompt, to: lead, at: target, in: mission) { [unowned self] in
-      try self.brief(of: mission)
+    let brief = { [unowned self] in try self.brief(of: mission, source: isPerson ? nil : mission.parentMissionID) }
+    if let session = input.session {
+      // The answer must come before a pane closes or opens.
+      if input.prompt != nil { _ = try brief() }
+      return try await reopen(
+        lead, session, of: mission, task: input.prompt.map { .init(prompt: $0, make: brief) }, isPerson: isPerson,
+        context: context)
     }
+    guard let target = livePane(of: lead) else { throw unavailable(lead) }
+    return try await give(input.prompt ?? "", to: lead, at: target, in: mission, task: brief)
   }
 
   private func assign(
-    _ input: MissionAssignInput, to mission: MissionRecord, lead: MissionMember, pane: UUID
+    _ input: MissionAssignInput, to mission: MissionRecord, lead: MissionMember, pane: UUID,
+    context: CLICommandContext
   ) async throws -> MissionAssignPayload {
     guard input.target != MissionSeat.lead else {
       throw CommandFailure(CLIErrorCode.missionNotPermitted, "The lead cannot give a task to itself.")
     }
-    let members = try store.missionMembers(of: mission.id)
-    let member = members.first { $0.name == input.target } ?? members.first { $0.seat == input.target }
-    let seat = mission.seats.first { $0.name == (member?.seat ?? input.target) }
-    guard let seat else { throw MissionRefusal.unknownSeat(input.target) }
-    try store.admitTask(in: mission.id)
-    let task = { [unowned self] brief in
-      { try self.memberTask(of: mission, brief: brief, lead: lead, pane: pane) }
-    }
-    if let member {
-      guard let target = livePane(of: member) else { throw unavailable(member.name, state: member.state) }
-      return try await withBrief(of: mission, lead: lead, pane: pane) { brief in
-        try await self.give(input.prompt, to: member, at: target, in: mission, task: task(brief))
+    let choice = try choose(input, in: mission)
+    guard let prompt = input.prompt else {
+      guard case .member(let member) = choice, let session = input.session else {
+        throw CommandFailure(CLIErrorCode.invalidArgument, "A new member needs its first task. Use --prompt.")
       }
+      return try await reopen(member, session, of: mission, task: nil, context: context)
     }
-    return try await withBrief(of: mission, lead: lead, pane: pane) { brief in
-      try await self.startMember(seat, of: mission, prompt: input.prompt, task: task(brief))
+    try store.admitTask(in: mission.id)
+    if input.session == nil, case .member(let member) = choice, livePane(of: member) == nil {
+      throw unavailable(member)
+    }
+    return try await withBrief(of: mission, lead: lead, pane: pane) { [unowned self] brief in
+      let task = NewTask(prompt: prompt) {
+        try self.memberTask(of: mission, brief: brief, lead: lead, pane: pane)
+      }
+      switch choice {
+      case .add(let seat, let gone):
+        return try await self.startMember(seat, of: mission, task: task, gone: gone)
+      case .member(let member):
+        if let session = input.session {
+          return try await self.reopen(member, session, of: mission, task: task, context: context)
+        }
+        guard let target = self.livePane(of: member) else { throw self.unavailable(member) }
+        return try await self.give(prompt, to: member, at: target, in: mission, task: task.make)
+      }
     }
   }
 
   private func startMember(
-    _ seat: MissionSeat, of mission: MissionRecord, prompt: String, task: @escaping () throws -> MissionTask
+    _ seat: MissionSeat, of mission: MissionRecord, task: NewTask, gone: [MissionMember]
   ) async throws -> MissionAssignPayload {
     let profile = try profile(seat.profileID)
-    let worktree = try environment.resolveWorktree(mission.worktree.id).get()
+    let worktree = try worktree(of: mission).target
     guard let place = try store.reserve([.member(seat: seat.name)], in: mission.id).first,
       let name = place.memberName
     else { throw MissionRefusal.launchEnded }
     let launched = try await launcher.launch(
       .init(
         place: place, mission: mission, member: .init(name: name, seat: seat.name), profile: profile,
-        worktree: worktree, task: { (try task(), body: prompt) }))
+        worktree: worktree, task: { (try task.make(), body: task.prompt) }))
     guard let id = launched.task?.record.id else { throw MissionRefusal.launchEnded }
+    let others = gone.map { member in
+      MissionWarning(
+        code: "MEMBER_GONE",
+        message: "\(name) is one more member. \(member.name) is still gone and keeps its open tasks. "
+          + "To give \(member.name) a new session, use its name: \(member.assignCommand) --new")
+    }
     return MissionAssignPayload(
-      mission: mission.id, member: name, started: true, target: TabTarget(from: launched.target), task: id,
-      status: .delivered, warnings: launched.warnings)
+      mission: mission.id, member: name, started: true, target: TabTarget(from: launched.target),
+      task: .init(id: id, status: .delivered), warnings: launched.warnings + others)
   }
 
-  private func give(
+  func give(
     _ prompt: String, to member: MissionMember, at target: TabResolvedTarget, in mission: MissionRecord,
-    task: @escaping () throws -> MissionTask
+    task: @escaping () throws -> AgentDispatchStore.MissionTask
   ) async throws -> MissionAssignPayload {
     let payload = try await environment.assign(target) { [unowned self] in
       Result { try self.issue(task(), body: prompt, at: target) }
     }.get()
     return MissionAssignPayload(
-      mission: mission.id, member: member.name, started: false, target: payload.target, task: payload.dispatch.id,
-      status: payload.status ?? .queued, queueReason: payload.queueReason)
+      mission: mission.id, member: member.name, target: payload.target,
+      task: .init(id: payload.dispatch.id, status: payload.status ?? .queued, queueReason: payload.queueReason),
+      warnings: payload.status == .delivered ? [] : pauseWarnings(in: mission.id, for: [payload.dispatch.id]))
+  }
+
+  func pauseWarnings(in mission: String, for ids: [String], resumed: Bool = false) -> [MissionWarning] {
+    let pauses = store.pauses
+    guard !pauses.isEmpty else { return [] }
+    let local = pauses.holds(mission)
+    guard local || ids.contains(where: { tasks.snapshot(dispatchID: $0)?.binding?.task.map(pauses.holds) == true })
+    else { return [] }
+    let reason = local ? "The Mission is paused." : "The parent Mission is paused."
+    let wait =
+      resumed
+      ? (local ? "The digest waits until the pause ends." : "The digest omits its tasks until the pause ends.")
+      : "The task stays queued until the pause ends. Do not send it again."
+    return [.init(code: "MISSION_PAUSED", message: reason + " " + wait)]
   }
 
   private func issue(_ task: MissionTask, body: String, at target: TabResolvedTarget) throws -> AgentDispatchSnapshot {
@@ -282,12 +334,20 @@ final class MissionTeamCommands {
   // MARK: - Briefs
 
   /// A brief from the parent. One brief is open at a time.
-  private func brief(of mission: MissionRecord) throws -> MissionTask {
+  private func brief(of mission: MissionRecord, source: String? = nil) throws -> MissionTask {
     if let open = try store.currentBrief(of: mission.id) {
+      let lead = try store.missionMembers(of: mission.id).first(where: \.isLead)
+      let change =
+        if let lead, lead.isAway {
+          "The lead is gone. To continue the brief, use \(lead.assignCommand) --resume, or --new, without --prompt."
+        } else {
+          "To change the work, send the lead a message."
+        }
       throw CommandFailure(
         CLIErrorCode.missionBriefOpen,
-        "The brief \(open.record.id) has no decision. Accept, return or cancel its result first "
-          + "(prowl task read \(open.record.id)). To change the work, send the lead a message.")
+        "The brief \(open.record.id) has no decision. "
+          + (open.record.state == .completed ? "Accept, return or cancel its result first" : "Cancel it first")
+          + " (prowl task read \(open.record.id)). \(change)")
     }
     let giver: TaskParty
     var giverID: String?
@@ -300,7 +360,8 @@ final class MissionTeamCommands {
       (giver, giverID) = (.pane(last), id)
     }
     return MissionTask(
-      missionID: mission.id, isBrief: true, giver: giver, giverAgentID: giverID, serves: try servedTask(by: giver))
+      missionID: mission.id, isBrief: true, giver: giver, giverAgentID: giverID, serves: try servedTask(by: giver),
+      sourceMissionID: source)
   }
 
   /// The task that the parent agent does with this Mission, when only one is possible.
@@ -332,7 +393,7 @@ final class MissionTeamCommands {
     if let open = try store.currentBrief(of: mission.id) {
       id = open.record.id
     } else {
-      guard let target = livePane(of: lead) else { throw unavailable(lead.name, state: lead.state) }
+      guard let target = livePane(of: lead) else { throw unavailable(lead) }
       id = try issue(try brief(of: mission), body: Self.emptyBrief, at: target).record.id
       unusedBriefs.insert(id)
     }
@@ -365,13 +426,18 @@ final class MissionTeamCommands {
     }
     guard let mission = try store.mission(id: lead.missionID) else { throw MissionRefusal.notFound }
     func answer(_ id: String, _ assignment: Int) async throws -> MissionReportPayload {
+      if !input.force, tasks.snapshot(dispatchID: id)?.record.state == .pending {
+        // The submission makes the check again, so the list of this wait has no use.
+        _ = try await MissionOpenWork.afterTurns(clock: environment.clock) { try store.openWork(of: mission.id) }
+      }
       let payload = try await environment.report(
         TaskInput(
           action: input.outcome == .succeeded ? .done : .fail, id: id, assignment: assignment, summary: input.summary),
-        pane)
+        pane, input.force)
       return MissionReportPayload(
         mission: mission.id, kind: input.kind, task: id, assignment: assignment, submission: payload.submission ?? 1,
-        outcome: input.outcome, replayed: payload.replayed)
+        outcome: input.outcome, replayed: payload.replayed,
+        openWork: tasks.snapshot(dispatchID: id)?.binding?.task?.current?.facts.openWork)
     }
     if let id = input.task, let assignment = input.assignment {
       guard let task = tasks.snapshot(dispatchID: id)?.binding?.task, task.mission == mission.id, task.isBrief == true
@@ -397,6 +463,13 @@ final class MissionTeamCommands {
     }
   }
 
+  // MARK: - Close
+
+  func close(_ id: String, context: CLICommandContext) async throws -> MissionClosePayload {
+    let (caller, pane) = try environment.caller(context)
+    return try await environment.closer.close(id, by: parent(caller, pane: pane), clock: environment.clock)
+  }
+
   // MARK: - Card
 
   func card(context: CLICommandContext) throws -> MissionCardPayload {
@@ -418,14 +491,14 @@ final class MissionTeamCommands {
   }
 
   /// The member whose agent runs in this pane now. It is nil in the shell that a member left.
-  private func member(at pane: CallerPane) throws -> MissionMember? {
+  func member(at pane: CallerPane) throws -> MissionMember? {
     guard case .member(let member) = try store.missionPane(at: pane.surfaceID),
       member.state == .live, member.pane == pane.surfaceID
     else { return nil }
     return member
   }
 
-  private func parent(_ caller: MissionCaller, pane: CallerPane?) throws -> MissionParent {
+  func parent(_ caller: MissionCaller, pane: CallerPane?) throws -> MissionParent {
     switch caller {
     case .person: return .person
     case .agent(let party, isItself: true):
@@ -441,20 +514,27 @@ final class MissionTeamCommands {
       "Run this command in the Prowl pane of the agent that gives the work, or in a pane that no agent made.")
   }
 
+  /// Nil also while a resumed pane does not host its agent yet: a task there would belong to no agent.
   private func livePane(of member: MissionMember) -> TabResolvedTarget? {
-    guard member.state == .live, let pane = member.pane else { return nil }
+    guard shownState(of: member) == .live, let pane = member.pane else { return nil }
     return environment.resolvePane(pane)
   }
 
-  private func unavailable(_ member: String, state: MissionMemberState) -> CommandFailure {
-    CommandFailure(
-      CLIErrorCode.missionMemberUnavailable,
-      state == .starting
-        ? "The member \(member) is starting. Try again in a moment."
-        : "The member \(member) is gone, and this version of Prowl cannot start it again.")
+  /// The store counts a resumed pane as live from its start. Here it is live when Prowl confirmed the session.
+  func shownState(of member: MissionMember) -> MissionMemberState {
+    guard member.state == .live else { return member.state }
+    guard let pane = member.pane, let agentID = member.agentID, sessions.agentID(pane) == agentID else {
+      return .unconfirmed
+    }
+    return .live
   }
 
-  private func profile(_ reference: String) throws -> AgentProfile {
+  /// The member starts now and continues its tasks. A member that failed is not one of these.
+  func isResuming(_ member: MissionMember) -> Bool {
+    member.state == .starting || member.state == .live && member.agentID.map(sessions.isResuming) == true
+  }
+
+  func profile(_ reference: String) throws -> AgentProfile {
     switch LifecycleCommandHandler.resolveProfile(reference, in: environment.profiles()) {
     case .success(let profile): return profile
     case .failure(.notFound(let message)): throw CommandFailure(CLIErrorCode.profileNotFound, message)

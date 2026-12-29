@@ -99,6 +99,7 @@ private struct Scenario: Decodable {
   let scripts: [String: [String: [[String]]]]
   let steps: [[String]]
   let events: [[String]]
+  let summary: [String]?
   let receipts: [String: String]
 
   static func files() throws -> [URL] {
@@ -111,7 +112,8 @@ private struct Scenario: Decodable {
       names.isSuperset(of: [
         "delivery-states", "two-workers", "message-states", "two-tasks", "task-and-workflow", "resume",
         "adjudicate", "inbox-states", "questions", "nudges", "adhoc-mission", "manual-start",
-        "boundaries", "merged-while-working",
+        "reports", "forced-result", "boundaries", "member-sessions", "merged-while-working", "close-reopen",
+        "restart-tree", "pause",
       ]))
     return files.sorted { $0.lastPathComponent < $1.lastPathComponent }
   }
@@ -700,7 +702,8 @@ extension CoordinationMachineTests {
       if scenario.trace == "mission" {
         for count in 1...scenario.events.count {
           try await MissionTrace.play(
-            role: #require(scenario.roles.first), steps: scenario.steps, events: scenario.events, count: count)
+            role: #require(scenario.roles.first), steps: scenario.steps, events: scenario.events, count: count,
+            summary: scenario.summary)
         }
         continue
       }

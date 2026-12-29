@@ -87,12 +87,22 @@ nonisolated struct AgentDispatchBinding: Codable, Equatable, Sendable {
     var mission: String?
     /// The parent of the Mission gave it to the lead. Only a `result` report submits it.
     var isBrief: Bool?
+    /// The Mission that sent this assignment. The person can act in place of the giver.
+    var sourceMissionID: String?
 
     var current: Submission? { submissions?.last.flatMap { $0.assignment == assignment ? $0 : nil } }
     var number: Int? { current == nil ? nil : submissions?.count }
     /// The submissions that the giver sent back, also with a move. A submission can also be replaced with
     /// no return, so the submission number does not give this count.
     var returns: Int { submissions?.count { $0.returnBody != nil } ?? 0 }
+
+    /// A brief cannot move, so only a return or a new task in its Mission ends an assignment.
+    func isVoidResult(of old: Int) -> Bool {
+      guard isBrief == true, old < assignment, let result = submissions?.last(where: { $0.assignment == old }) else {
+        return false
+      }
+      return result.returnBody == nil
+    }
   }
 
   var task: Assignment?
@@ -409,6 +419,7 @@ final class AgentDispatchStore {
     /// Nil when the giver is the person, who has no inbox.
     let giverAgentID: String?
     var serves: String?
+    var sourceMissionID: String?
   }
 
   func issue(_ mission: MissionTask, body: String) throws -> AgentDispatchSnapshot {
@@ -467,7 +478,8 @@ final class AgentDispatchStore {
       // Reminders and the wait for a decision follow only a task with notices.
       binding.task = .init(
         giver: mission.giver.stored, body: UUID().uuidString, assignment: 1, giverAgentID: mission.giverAgentID,
-        notify: true, serves: mission.serves, mission: mission.missionID, isBrief: mission.isBrief ? true : nil)
+        notify: true, serves: mission.serves, mission: mission.missionID, isBrief: mission.isBrief ? true : nil,
+        sourceMissionID: mission.sourceMissionID)
     } else if entry.prompt != nil {
       guard binding.purpose == .dispatch else { throw AgentDispatchStoreError.sourceMismatch }
       let giver = CoordinationStore.actor
@@ -494,6 +506,18 @@ final class AgentDispatchStore {
     if coordination != nil { entry.prompt = nil }
     entry.snapshot = AgentDispatchSnapshot(record: entry.snapshot.record, binding: binding)
     entries[dispatchID] = entry
+  }
+
+  /// The log of a Mission shows these. A lock must not stop the delivery or the read.
+  func recordTaskEvent(_ kind: String, of id: String, actor: String) {
+    guard let coordination else { return }
+    let time = now()
+    pendingWrites.save(id: kind + ":" + UUID().uuidString, onFailure: "Could not record the event of a task.") {
+      [weak self] in
+      guard let void = try coordination.missionTaskEvent(kind, id: id, actor: actor, at: time), let self else { return }
+      adopt(void.brief)
+      if let notice = void.notice { offerNotice(notice) }
+    }
   }
 
   func snapshot(dispatchID: String) -> AgentDispatchSnapshot? {
@@ -532,10 +556,22 @@ final class AgentDispatchStore {
   func readableTask(id: String, party: TaskParty) throws -> AgentDispatchSnapshot {
     guard let item = try lookup(id), let binding = item.binding, binding.purpose == .dispatch, let task = binding.task
     else { throw AgentDispatchStoreError.notFound }
-    guard party == .pane(binding.surfaceID) || party.decides(on: task) else {
+    if party == .person, task.mission != nil, try coordination?.latestGate(id) != nil { return item }
+    guard try party == .pane(binding.surfaceID) || party.decides(on: task) || isAsked(party, about: id) else {
       throw AgentDispatchStoreError.sourceMismatch
     }
     return item
+  }
+
+  /// The giver reached the return limit, and `party` got the question. The person answers it only in the app.
+  private func isAsked(_ party: TaskParty, about id: String, isInApp: Bool = false) throws -> Bool {
+    guard let coordination else { return false }
+    let receiver: String? =
+      switch party {
+      case .pane(let pane): coordination.inboxOwner(at: pane)
+      case .person: isInApp ? CoordinationStore.personID : nil
+      }
+    return try coordination.returnQuestions(about: id).contains { $0.receiver == receiver }
   }
 
   func taskBody(id: String, party: TaskParty) throws -> String {
@@ -546,7 +582,7 @@ final class AgentDispatchStore {
     try taskBody(id: id, party: .pane(caller))
   }
 
-  private func prompt(for item: AgentDispatchSnapshot) throws -> String {
+  func prompt(for item: AgentDispatchSnapshot) throws -> String {
     if let prompt = entries[item.record.id]?.prompt { return prompt }
     guard let name = item.binding?.task?.body, let coordination else { throw AgentDispatchStoreError.storageFailed }
     return try coordination.readBody(name)
@@ -563,6 +599,8 @@ final class AgentDispatchStore {
     let replayed: Bool
     let prompt: String
     let reason: String?
+    /// The return limit is reached, so the party above decides. The task did not change.
+    var question: QuestionReceipt?
   }
 
   func reviewTask(
@@ -573,68 +611,143 @@ final class AgentDispatchStore {
     try reviewTask(input, party: .pane(caller), moveTarget: moveTarget, checkReturn: checkReturn)
   }
 
+  /// `isInApp` is true for the answer of the person to a question. No command can give it. `holderPane` finds the
+  /// pane where the holder of a returned task is now.
   func reviewTask(
-    _ input: TaskInput, party: TaskParty,
+    _ input: TaskInput, party: TaskParty, sender: String? = nil, isInApp: Bool = false,
     moveTarget: (String) throws -> AgentDispatchBinding = { _ in throw TaskReviewFailure.invalidTarget },
+    holderPane: (AgentDispatchBinding) -> AgentDispatchBinding = { $0 },
     checkReturn: (AgentDispatchBinding) throws -> Void = { _ in throw TaskReviewFailure.holderGone }
   ) throws -> TaskReviewResult {
     guard deferred[input.id]?.releasesPane != true else { throw AgentDispatchStoreError.storageFailed }
-    let current = try readableTask(id: input.id, party: party)
+    let isAsked = try self.isAsked(party, about: input.id, isInApp: isInApp)
+    if party == .person, !isInApp, try self.isAsked(party, about: input.id, isInApp: true) {
+      throw TaskReviewFailure.onlyInApp
+    }
+    guard let current = try isAsked ? lookup(input.id) : readableTask(id: input.id, party: party) else {
+      throw AgentDispatchStoreError.notFound
+    }
+    let gate = try input.submission.flatMap { number in
+      try current.binding?.task?.mission.flatMap { _ in try coordination?.latestGate(input.id, submission: number) }
+    }
+    if gate?.isOpen == true {
+      guard isAsked || current.binding?.task.map(party.decides(on:)) == true else {
+        throw AgentDispatchStoreError.sourceMismatch
+      }
+      throw TaskReviewFailure.gateOpen
+    }
+    guard input.attempt == gate?.attempt else { throw TaskReviewFailure.stale }
     let previousReason = try returnReason(current)
-    let decision = try CoordinationMachine(snapshot: current).review(
-      input, caller: party, previousReason: previousReason, at: now(), moveTarget: moveTarget)
+    let decision: TaskChange?
+    do {
+      decision = try CoordinationMachine(snapshot: current).review(
+        input, caller: party, isAsked: isAsked, previousReason: previousReason, at: now(), moveTarget: moveTarget)
+    } catch TaskReviewFailure.limit {
+      return try askAboutReturn(of: current, input, party: party, sender: sender)
+    }
     // An evicted receipt may still have a readable summary but no readable prompt.
     // Resolve the response text before making any decision visible or queueing work.
     let prompt = try prompt(for: current)
-    guard let change = decision else {
+    guard var change = decision else {
       return .init(snapshot: current, replayed: true, prompt: prompt, reason: previousReason)
+    }
+    if change.kind == "returned", let binding = change.snapshot.binding {
+      var currentHolder = holderPane(binding)
+      if binding.task?.mission != nil {
+        if case .pane(let pane) = party {
+          currentHolder.task?.sourceMissionID = try coordination?.missionPlace(at: pane)?.party.membership?.missionID
+        } else {
+          currentHolder.task?.sourceMissionID = nil
+        }
+      }
+      change.snapshot = .init(record: change.snapshot.record, binding: currentHolder)
     }
     if change.snapshot.record.state == .pending, let binding = change.snapshot.binding {
       try checkReturn(binding)
     }
     if change.kind == "accepted", let task = current.binding?.task, task.isBrief == true, let mission = task.mission {
-      try coordination?.checkAccept(mission)
+      let open = try coordination?.openWorkItems(of: mission) ?? []
+      guard open.isEmpty else { throw MissionReportFailure.unsettled(open) }
     }
     let agentID: String? = if case .pane(let pane) = party { liveAgentID(pane) } else { nil }
-    let result = try applyTaskChange(change, from: current, actor: party.stored, agentID: agentID, prompt: prompt)
+    let answer = isAsked ? ReturnAnswer(change, by: agentID, sender: sender ?? party.stored, reason: input.reason) : nil
+    let result = try applyTaskChange(
+      change, from: current, actor: party.stored, agentID: agentID, prompt: prompt, answer: answer)
     return .init(
       snapshot: result.snapshot, replayed: false, prompt: prompt,
       reason: change.snapshot.record.state == .pending ? change.body?.text ?? previousReason : previousReason)
   }
 
+  /// The third return goes to the party above the giver, as a question does.
+  private func askAboutReturn(
+    of current: AgentDispatchSnapshot, _ input: TaskInput, party: TaskParty, sender: String?
+  ) throws -> TaskReviewResult {
+    guard case .pane(let pane) = party, current.binding?.task?.mission != nil, let coordination,
+      let giver = coordination.inboxOwner(at: pane)
+    else { throw TaskReviewFailure.limit }
+    let asked = try coordination.returnQuestions(about: input.id).first { $0.asker == giver }?.receipt
+    let question =
+      try asked
+      ?? coordination.askAboutReturn(
+        of: current, by: giver, sender: sender ?? party.stored, reason: input.reason)
+    return .init(
+      snapshot: current, replayed: asked != nil, prompt: try prompt(for: current), reason: try returnReason(current),
+      question: question)
+  }
+
   private func applyTaskChange(
     _ change: TaskChange, from current: AgentDispatchSnapshot, actor: String, agentID: String?,
-    sender: String? = nil, prompt: String? = nil
+    sender: String? = nil, prompt: String? = nil, answer: ReturnAnswer? = nil
   ) throws
     -> AgentDispatchMutationResult
   {
     let id = current.record.id
     // The binding names the recipient. Another agent or a shell may now be using the caller's pane.
-    let notice = current.binding.flatMap {
-      change.notice(previous: $0, sender: sender ?? actor, senderAgentID: agentID)
-    }
+    let gate = try coordination?.gateForSubmission(change)
+    let notice =
+      gate == nil
+      ? current.binding.flatMap {
+        change.notice(previous: $0, sender: sender ?? actor, senderAgentID: agentID)
+      } : nil
     try persist {
-      try $0.applyTaskChange(change, from: current.record.state, actor: actor, agentID: agentID, notice: notice)
+      try $0.applyTaskChange(
+        change, from: current.record.state, actor: actor, agentID: agentID, notice: notice, answer: answer, gate: gate)
     }
-    // A move can reactivate a detached receipt, including one evicted by a later answer.
-    if change.snapshot.record.state == .pending {
-      if entries[id] == nil { entries[id] = Entry(snapshot: change.snapshot, prompt: prompt) }
-      if !issuanceOrder.contains(id) { issuanceOrder.append(id) }
-      if coordination == nil, let body = change.body { fallbackReasons[id] = body.text }
+    if coordination == nil, change.snapshot.record.state == .pending, let body = change.body {
+      fallbackReasons[id] = body.text
     }
-    if var entry = entries[id] {
-      cancelCandidate(dispatchID: id)
-      entry.activeEvidence = nil
-      entry.snapshot = change.snapshot
-      entries[id] = entry
-      if change.snapshot.record.isTerminal {
-        publishTerminal(change.snapshot, dispatchID: id)
-      } else {
-        publish(.changed(change.snapshot), dispatchID: id)
-      }
-    }
+    adopt(change.snapshot, prompt: prompt)
     if let notice, coordination != nil { offerNotice(notice) }
+    if gate != nil { coordination?.gatesChanged() }
     return .init(snapshot: change.snapshot, replayed: false)
+  }
+
+  /// Closes the Missions in the store and shows the end of their tasks.
+  func closeMissions(_ ids: [String], by closer: MissionParent, actor: String) throws {
+    var closure = MissionClosure()
+    try persist { closure = try $0.closeMissions(ids, by: closer, actor: actor) }
+    for snapshot in closure.cancelled { adopt(snapshot) }
+    closure.notices.forEach(offerNotice)
+  }
+
+  /// Shows a task change that the store saved.
+  private func adopt(_ snapshot: AgentDispatchSnapshot, prompt: String? = nil) {
+    let id = snapshot.record.id
+    // A move can reactivate a detached receipt, including one evicted by a later answer.
+    if snapshot.record.state == .pending {
+      if entries[id] == nil { entries[id] = Entry(snapshot: snapshot, prompt: prompt) }
+      if !issuanceOrder.contains(id) { issuanceOrder.append(id) }
+    }
+    guard var entry = entries[id] else { return }
+    cancelCandidate(dispatchID: id)
+    entry.activeEvidence = nil
+    entry.snapshot = snapshot
+    entries[id] = entry
+    if snapshot.record.isTerminal {
+      publishTerminal(snapshot, dispatchID: id)
+    } else {
+      publish(.changed(snapshot), dispatchID: id)
+    }
   }
 
   func canMeasureFacts(for id: String) -> Bool {
@@ -665,7 +778,7 @@ final class AgentDispatchStore {
 
   func answerTask(
     id: String, submitter: TaskSubmitter, assignment: Int, outcome: DispatchCompletionOutcome, summary: String,
-    facts: TaskFacts = .init(), isReport: Bool = false
+    facts: TaskFacts = .init(), isReport: Bool = false, isForced: Bool = false
   ) throws -> AgentDispatchMutationResult {
     let caller = submitter.pane
     guard deferred[id]?.releasesPane != true else { throw AgentDispatchStoreError.storageFailed }
@@ -675,7 +788,16 @@ final class AgentDispatchStore {
     guard case .settle(let record) = effect, var binding = item.binding, var task = binding.task else {
       return .init(snapshot: item, replayed: true)
     }
-    if isReport, let mission = task.mission { try coordination?.checkResult(mission) }
+    var facts = facts
+    if let mission = task.mission, let coordination {
+      if isReport {
+        let open = try coordination.openWorkItems(of: mission)
+        guard open.isEmpty || isForced else { throw MissionReportFailure.openWork(open) }
+        if !open.isEmpty { facts.openWork = open }
+      }
+      // A fact that cannot be read does not stop a submission.
+      facts.working = try? coordination.workingMembers(of: mission, except: item.binding?.agentID)
+    }
     let name = UUID().uuidString
     task.submissions =
       (task.submissions ?? []) + [
@@ -925,6 +1047,15 @@ final class AgentDispatchStore {
         actor: cause)
       return
     }
+    // Losing the pane drops the queued line, not the work of a Mission member. Allow the same
+    // completion window as for an assignment that reached the pane before it closed.
+    if snapshot.binding?.task?.mission != nil,
+      cause == HeldMessageQueue.paneClosedCause || cause == HeldMessageQueue.agentGoneCause
+    {
+      scheduleCandidate(
+        dispatchID: id, kind: .lost(cause == HeldMessageQueue.paneClosedCause ? .paneClosed : .agentGone))
+      return
+    }
     let reason: DispatchGoneReason = cause == HeldMessageQueue.paneClosedCause ? .surfaceClosed : .sessionEnd
     settleAutomatically(snapshot, event: .gone(reason), actor: cause)
   }
@@ -1111,11 +1242,14 @@ final class AgentDispatchStore {
     return result
   }
 
-  /// True while a dispatch that the agent lost is not settled yet: its completion window is open, or the store
-  /// tries again. False after the last try, so a failing store does not hold a resume.
+  /// True while a lost dispatch that the agent held or gave is not settled yet: its completion window is open, or the
+  /// store tries again. The digest of a giver that comes back has only the settled ones. False after the
+  /// last try, so a failing store does not hold a resume.
   func isSettlingLoss(agentID: String) -> Bool {
     entries.contains { id, entry in
-      guard entry.snapshot.record.state == .pending, entry.snapshot.binding?.agentID == agentID else { return false }
+      guard entry.snapshot.record.state == .pending, let binding = entry.snapshot.binding,
+        binding.agentID == agentID || binding.task?.giverAgentID == agentID
+      else { return false }
       if deferred[id]?.retry != nil { return true }
       switch candidates[id]?.kind {
       case .gone, .lost: return true

@@ -79,8 +79,11 @@ ordinary launch waits 1 second), and stops with an error when Prowl cannot add `
 - The person and the member that started a run cancel it. Other agents do not.
 - Each role pane that a member opens takes a place in its Mission before the launch, also with Relaunch Role. The place
   counts for the limit of 20 live panes. A failed launch gives it back and closes the pane without undo. At the limit,
-  the step stops for the person with `launch_failed`. The record of the pane has the run and the role (`MissionWorkflowPane`), so a run leads back to
-  its Mission.
+  the step stops for the person with `launch_failed`. The record of the pane has the run, the role and the member
+  (`MissionWorkflowPane`), so a run leads back to its Mission. The record is valid only while the app runs: each start
+  of the app removes these records, so a new version never reads the format of an old one.
+- The place ends when the pane closes or its agent ends, not when the run ends: the agent can still work. `mission status`
+  lists these panes (`workflow_panes`), and each error at the limit names that command.
 - When the person starts the run, the role panes are panes of the person and take no place.
 
 ## Folder trust
@@ -106,7 +109,7 @@ command with the token of a different member, detached and in a new session.
 - **A member does not use `agents resume`.** The new pane would be outside the limits of its Mission.
 - **The person can settle a task from a Prowl pane.** An answer to a Needs You item, an approval, and the
   answer after a third return have no CLI command. They are only in the app and on the phone.
-- **`agents dispatch-abandon`** keeps its rule of today. B2 changes it for Missions.
+- **`agents dispatch-abandon`** works on a task of a Mission only for its giver and the person since [B2](032-reports-and-needs-you.md).
 
 ## Limits
 

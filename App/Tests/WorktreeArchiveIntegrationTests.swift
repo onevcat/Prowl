@@ -34,6 +34,7 @@ struct WorktreeArchiveIntegrationTests {
     let store: StoreOf<RepositoriesFeature>
     let coordination: CoordinationStore
     let closedPanes: LockIsolated<[UUID]>
+    let openPanes: LockIsolated<[MissionCloser.Pane]>
     let handler: WorktreeCommandHandler
     let repository: Repository
     let main: Worktree
@@ -84,10 +85,12 @@ struct WorktreeArchiveIntegrationTests {
     let scriptShell = shell
     let coordination = try CoordinationStore(baseDirectory: URL(filePath: home))
     let closedPanes = LockIsolated<[UUID]>([])
-    let dispatch = dispatch ?? AgentDispatchStore(coordination: coordination)
-    let guardClient = MissionWorktreeGuard(dispatch: dispatch, missionsEnabled: missionsEnabled) { pane in
-      closedPanes.withValue { $0.append(pane) }
-    }
+    let openPanes = LockIsolated<[MissionCloser.Pane]>([])
+    let guardClient = MissionWorktreeGuard(
+      closer: MissionCloser(
+        tasks: dispatch ?? AgentDispatchStore(coordination: coordination), panes: { openPanes.value },
+        closePane: { pane in closedPanes.withValue { $0.append(pane) } }),
+      missionsEnabled: missionsEnabled)
     let store = Store(initialState: RepositoriesFeature.State()) {
       RepositoriesFeature()
     } withDependencies: {
@@ -144,7 +147,7 @@ struct WorktreeArchiveIntegrationTests {
     }
     environment.isArchiveSaved = { worktreeID in savedLists.value.last?.contains { $0.id == worktreeID } == true }
     return Fixture(
-      store: store, coordination: coordination, closedPanes: closedPanes,
+      store: store, coordination: coordination, closedPanes: closedPanes, openPanes: openPanes,
       handler: WorktreeCommandHandler(environment: environment), repository: repository, main: main,
       savedLists: savedLists, terminalStates: terminalStates, protectedPanes: protectedPanes,
       holdsSave: holdsSave, holdsTerminals: holdsTerminals, polls: polls)
@@ -369,6 +372,8 @@ struct WorktreeArchiveIntegrationTests {
     let store = fixture.store
     let lead = UUID()
     let child = UUID()
+    let role = UUID()
+    fixture.openPanes.setValue([lead, child, role].map { MissionCloser.Pane(id: $0) })
     let parent = try fixture.coordination.registerMission(
       .init(
         id: "parent", name: "Parent", worktree: topic, parent: .person, seats: [.init(name: "lead", profileID: "p")]))
@@ -387,7 +392,7 @@ struct WorktreeArchiveIntegrationTests {
     #expect(fixture.closedPanes.value.isEmpty)
     let updated = try #require(store.state.missionProtection)
     #expect(updated.missions.map(\.id) == ["child", "parent"])
-    let role = UUID()
+    #expect(updated.isUpdated && !original.isUpdated)
     let launch = try #require(try fixture.coordination.reserve([.pane(detail: "review")], in: "child").first)
     try fixture.coordination.bind(launch, to: role, agentID: nil)
     store.send(.worktreeLifecycle(.closeWorktreeMissions(updated)))
@@ -446,7 +451,10 @@ struct WorktreeArchiveIntegrationTests {
     #expect(cleanup.items[id: other.id]?.outcome == .archived)
     #expect(!store.state.isWorktreeArchived(topic.id))
     #expect(store.state.missionProtection?.missions.map(\.id) == ["team"])
+    #expect(store.state.missionProtection?.isRequested == false)
     store.send(.worktreeLifecycle(.dismissMissionProtection))
+    store.send(.worktreeLifecycle(.requestCloseWorktreeMissions([topic.id])))
+    #expect(store.state.missionProtection?.isRequested == true)
     #expect(try fixture.coordination.openMissions().count == 1)
   }
 

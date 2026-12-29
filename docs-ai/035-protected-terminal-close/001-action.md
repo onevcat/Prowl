@@ -69,13 +69,18 @@ the problem. For a CLI close this froze Remote Mirror's listener (it starts on
   off during the prompt must not close with an answer given before it existed.
 - `TerminalCloseConfirmationGate.runSuspending(_:)` holds the gate across the
   suspension: a second protected close during the prompt is still cancelled.
-- Still in place, and still freezing the main queue while their prompt is open:
-  the menu items routed through `AppFeature` (`.closeTab` / `.closeSurface` →
-  `terminalClient.send`). A person answers those at the Mac, so the freeze is
-  short; move them to the suspending closes if that changes.
+- Menu items and palette commands also arrive as main-actor jobs: a TCA effect sends
+  them to the terminal, some of them through a Ghostty action (`close_surface`,
+  `close_tab`). `closeFocusedTab()`, `handleCloseRequest(for:processAlive:)` and the
+  `onCloseTab` callback thus suspend too: a close that needs no prompt is immediate,
+  and a prompt runs in a task of its own (`requestClose(of:as:)` for tabs). The request
+  returns before the answer. This also keeps the prompt out of the Ghostty call that
+  started it. (2026-12-29)
+- Still in place: the tab bar, its context menu, Canvas and Shelf. AppKit invokes these
+  from the run loop, so their prompt does not freeze the main queue.
 - Tests: `MainRunLoopBlockTests` (the mechanism, with a guard test that shows the
   starvation), `TerminalCloseConfirmationGateTests` (gate across a suspension,
-  cancel / confirm / target gone).
+  cancel / confirm / target gone, requests from a menu item or Ghostty).
 
 ## Deviations from plan
 

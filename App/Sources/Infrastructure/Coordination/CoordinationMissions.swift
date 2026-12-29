@@ -2,11 +2,20 @@ import Foundation
 import ProwlCLIShared
 
 /// The JSON `body` of a `missions` row of the kind `team`. The body of a coordinator is empty.
-nonisolated private struct MissionBody: Codable {
+nonisolated private struct MissionBody: Codable, Equatable {
   let name: String
   let worktree: MissionWorktree
   let seats: [MissionSeat]
+  var submitGates: [String: String]?
   var protocolBody: String?
+  /// Set at each accept. A new task leaves it.
+  var isSeen: Bool?
+  /// The IDs of the dismissed members.
+  var dismissed: [String]?
+  /// The IDs of the members that ran at the last close. A reopen starts only them and the lead.
+  var membersAtClose: [String]?
+  /// The IDs of the members that ran at the last quit and did not get a pane after it.
+  var membersAtQuit: [String]?
 }
 
 /// Missions, their members and their panes (docs-ai 103.029).
@@ -15,6 +24,13 @@ nonisolated private struct MissionBody: Codable {
 /// A row with the state `ended` counts no more, but its pane keeps its identity: it can hold a shell, and
 /// Undo Close can bring it back.
 extension CoordinationStore {
+  func submitGate(for member: MissionMember) throws -> String? {
+    guard let row = try database.run("SELECT body FROM missions WHERE id = ?", [member.missionID]).first else {
+      throw Failure.invalidRecord
+    }
+    return try JSONDecoder().decode(MissionBody.self, from: Data(row[0].utf8)).submitGates?[member.seat]
+  }
+
   // MARK: - Start and close
 
   /// Registers the use of the worktree and reserves the place of the lead, in one step without a suspension.
@@ -27,12 +43,13 @@ extension CoordinationStore {
       else { throw MissionRefusal.duplicateID }
       return MissionReservation(mission: mission, lead: nil)
     }
+    try pauses.checkLaunch()
     guard request.seats.contains(where: { $0.name == MissionSeat.lead }) else {
       throw MissionRefusal.unknownSeat(MissionSeat.lead)
     }
     let worktree = try Self.currentWorktree(request.worktree)
     let users = try missions(using: worktree.id)
-    guard users.isEmpty else { throw MissionRefusal.worktreeInUse(users.map(\.id)) }
+    guard users.isEmpty else { throw MissionRefusal.worktreeInUse(users) }
     if let refusal = worktreeRefusal(worktree) { throw refusal }
 
     let now = Date()
@@ -55,6 +72,7 @@ extension CoordinationStore {
         parentMission = try missionID(ofParent: agentID, at: now)
         parentAgent = agentID
       }
+      try pauses.checkLaunch(in: parentMission)
       guard try missionDepth(parentMission) < MissionLimits.depth else { throw MissionRefusal.depthLimit }
       try requireLivePlace()
       do {
@@ -86,6 +104,7 @@ extension CoordinationStore {
   /// The refusals of a start that do not depend on the worktree. It writes nothing, so a start can ask before it
   /// makes a worktree. `registerMission` decides.
   func checkStart(parent: MissionParent) throws {
+    try pauses.checkLaunch()
     try requireLivePlace()
     guard case .agent(let agentID) = parent else { return }
     let row = try database.run(
@@ -100,30 +119,30 @@ extension CoordinationStore {
       return
     }
     guard row[1] != MissionState.closed.rawValue else { throw MissionRefusal.wrongState(.closed) }
+    try pauses.checkLaunch(in: row[0])
     guard try missionDepth(row[0]) < MissionLimits.depth else { throw MissionRefusal.depthLimit }
   }
 
-  /// Ends the use of the worktree and frees all places. It does not close a pane.
-  func closeMission(id: String, actor: String) throws {
-    guard let mission = try mission(id: id) else { throw MissionRefusal.notFound }
-    let children = try childMissions(of: id).map(\.id)
-    guard let state = try MissionMachine(state: mission.state).apply(.close(openChildren: children)) else { return }
-    try database.transaction {
-      try setState(state, of: id, actor: actor)
-      // A launch without a pane can never bind now.
-      try database.run("DELETE FROM mission_panes WHERE mission_id = ? AND state = 'starting'", [id])
-      try database.run("DELETE FROM mission_members WHERE mission_id = ? AND agent_id = ''", [id])
-      try database.run("UPDATE mission_panes SET state = 'ended' WHERE mission_id = ?", [id])
-    }
-  }
-
-  func setState(_ state: MissionState, of id: String, actor: String) throws {
+  func setState(_ state: MissionState, of id: String, event kind: String? = nil, actor: String) throws {
     let now = Date()
     try database.run(
       "UPDATE missions SET state = ?, changed = ? WHERE id = ?",
       [state.rawValue, String(now.timeIntervalSinceReferenceDate), id])
     try requireChange()
-    try event("mission." + (state == .running ? "started" : state.rawValue), id: id, actor: actor, at: now)
+    let kind = kind ?? (state == .running ? "started" : state.rawValue)
+    try event("mission." + kind, id: id, actor: actor, at: now)
+  }
+
+  /// The person saw the end of a completed Mission. It stays seen after a quit.
+  func markMissionSeen(_ id: String) throws {
+    guard let mission = try mission(id: id), mission.state == .completed, !mission.isSeen else { return }
+    try setSeen(true, of: id)
+  }
+
+  func setSeen(_ isSeen: Bool, of id: String) throws {
+    try database.run(
+      "UPDATE missions SET body = json_set(body, '$.isSeen', json(?)) WHERE id = ?", [isSeen ? "true" : "false", id])
+    try requireChange()
   }
 
   /// No pane survives a quit. A Mission whose lead never got a pane was not started: nobody got an answer.
@@ -138,6 +157,10 @@ extension CoordinationStore {
         "SELECT member_id FROM mission_panes WHERE member_id != '' AND state = 'live' ORDER BY rowid")
       {
         try event("member.gone", id: row[0], actor: actor)
+      }
+      try saveMembersAtQuit()
+      interruptedWorkflowPanes = try openMissions().flatMap { mission in
+        try missionWorkflowPanes(of: mission.id).map { (mission.id, $0.pane) }
       }
       try database.run("DELETE FROM mission_panes")
       try database.run("DELETE FROM mission_members WHERE agent_id = ''")
@@ -154,39 +177,63 @@ extension CoordinationStore {
 
   /// Reserves all places or none.
   func reserve(_ places: [MissionPlace], in missionID: String) throws -> [MissionLaunch] {
-    guard let mission = try mission(id: missionID) else { throw MissionRefusal.notFound }
-    try MissionMachine(state: mission.state).admitLaunch()
+    try reserve([(missionID, places)])
+  }
+
+  /// Reserves all places of all Missions or none.
+  func reserve(_ teams: [(missionID: String, places: [MissionPlace])]) throws -> [MissionLaunch] {
     var launches: [MissionLaunch] = []
     try database.transaction {
-      for place in places {
-        try requireLivePlace()
-        let memberID: String?
-        var memberName: String?
-        var detail = ""
-        switch place {
-        case .member(let seat): (memberID, memberName) = try addMember(seat: seat, to: mission)
-        case .relaunch(let id):
-          guard let member = try missionMembers(of: missionID).first(where: { $0.id == id }) else {
-            throw MissionRefusal.notFound
-          }
-          guard member.state == .gone else { throw MissionRefusal.memberNotGone }
-          (memberID, memberName) = (id, member.name)
-        case .pane(let text): (memberID, detail) = (nil, text)
+      for team in teams {
+        guard let mission = try mission(id: team.missionID) else { throw MissionRefusal.notFound }
+        try MissionMachine(state: mission.state).admitLaunch()
+        for place in team.places {
+          if case .relaunch = place { continue }
+          try pauses.checkLaunch(in: mission.id)
         }
-        let launch = MissionLaunch(
-          id: UUID().uuidString, missionID: missionID, memberID: memberID, memberName: memberName)
-        try insertLaunch(launch, detail: detail)
-        launches.append(launch)
+        launches += try insertPlaces(team.places, in: mission)
       }
     }
     return launches
   }
 
+  /// The person can close the Mission while a launch prepares. Check this directly before the pane opens, because
+  /// its agent starts at that moment.
+  func requirePlace(_ launch: MissionLaunch) throws {
+    guard try database.run("SELECT state FROM mission_panes WHERE id = ?", [launch.id]) == [["starting"]] else {
+      throw MissionRefusal.launchEnded
+    }
+  }
+
+  /// A part of a transaction.
+  func insertPlaces(_ places: [MissionPlace], in mission: MissionRecord) throws -> [MissionLaunch] {
+    try places.map { place in
+      try requireLivePlace()
+      let memberID: String?
+      var memberName: String?
+      var detail = ""
+      switch place {
+      case .member(let seat): (memberID, memberName) = try addMember(seat: seat, to: mission)
+      case .relaunch(let id):
+        guard let member = try missionMembers(of: mission.id).first(where: { $0.id == id }) else {
+          throw MissionRefusal.notFound
+        }
+        guard member.isAway else { throw MissionRefusal.memberNotGone }
+        try requireMemberPlace(in: mission.id)
+        (memberID, memberName) = (id, member.name)
+      case .pane(let text): (memberID, detail) = (nil, text)
+      }
+      let launch = MissionLaunch(
+        id: UUID().uuidString, missionID: mission.id, memberID: memberID, memberName: memberName)
+      try insertLaunch(launch, detail: detail)
+      return launch
+    }
+  }
+
   /// The launch has its pane. For the lead of a new Mission this completes the start.
   func bind(_ launch: MissionLaunch, to surfaceID: UUID, agentID: String?) throws {
-    guard try database.run("SELECT state FROM mission_panes WHERE id = ?", [launch.id]) == [["starting"]],
-      let mission = try mission(id: launch.missionID)
-    else { throw MissionRefusal.launchEnded }
+    try requirePlace(launch)
+    guard let mission = try mission(id: launch.missionID) else { throw MissionRefusal.launchEnded }
     try database.transaction {
       try database.run(
         "UPDATE mission_panes SET surface_id = ?, state = 'live' WHERE id = ?", [surfaceID.uuidString, launch.id])
@@ -195,20 +242,27 @@ extension CoordinationStore {
       try database.run(
         "UPDATE mission_members SET agent_id = ?1 WHERE id = ?2 AND agent_id IN ('', ?1)", [agentID, memberID])
       try requireChange()
+      try setDismissed(false, memberID: memberID, of: mission.id)
       try event("member.started", id: memberID, actor: Self.actor)
-      if mission.state == .starting, let state = try MissionMachine(state: mission.state).apply(.leadStarted) {
+      // The lead brings a new Mission to life, and one that a quit interrupted.
+      if launch.memberName == MissionSeat.lead, [.starting, .interrupted].contains(mission.state),
+        let state = try MissionMachine(state: mission.state).apply(.leadStarted)
+      {
         try setState(state, of: mission.id, actor: Self.actor)
       }
     }
+    if mission.state == .starting { missionListChanged() }
+    if launch.memberID != nil { gatesChanged() }
   }
 
   /// Gives a place back after a failed launch. A new member goes with it, and for the lead of a new Mission
-  /// also the Mission. Safe to repeat.
-  func release(_ launch: MissionLaunch, pendingWrites: CoordinationPendingWrites) {
+  /// also the Mission. Safe to repeat. With `onlyUnstarted`, a launch that has its pane keeps its place.
+  func release(_ launch: MissionLaunch, onlyUnstarted: Bool = false, pendingWrites: CoordinationPendingWrites) {
     pendingWrites.save(id: "mission-release:" + launch.id, onFailure: "Could not release a place of a Mission.") {
       let state = try self.database.run("SELECT state FROM mission_panes WHERE id = ?", [launch.id]).first?.first
       guard let state else { return }
       guard state == "starting" else {
+        guard !onlyUnstarted else { return }
         try self.end(launchID: launch.id, memberID: launch.memberID, reason: .paneClosed)
         return
       }
@@ -228,9 +282,10 @@ extension CoordinationStore {
     }
   }
 
-  /// The pane closed or its agent ended. Other panes have no row.
+  /// The pane closed or its agent ended. Other panes have no row. `notifies` is false when the giver of the
+  /// tasks replaces the session itself.
   func endMissionLaunch(
-    at surfaceID: UUID, reason: AgentRecord.GoneReason, pendingWrites: CoordinationPendingWrites
+    at surfaceID: UUID, reason: AgentRecord.GoneReason, notifies: Bool = true, pendingWrites: CoordinationPendingWrites
   ) {
     pendingWrites.save(
       id: "mission-end:" + surfaceID.uuidString, onFailure: "Could not end a launch of a Mission."
@@ -240,27 +295,35 @@ extension CoordinationStore {
           "SELECT id, member_id FROM mission_panes WHERE surface_id = ? AND state = 'live'", [surfaceID.uuidString]
         ).first
       else { return }
-      try self.end(launchID: row[0], memberID: row[1].isEmpty ? nil : row[1], reason: reason)
+      try self.end(
+        launchID: row[0], memberID: row[1].isEmpty ? nil : row[1], reason: reason, notifies: notifies)
     }
   }
 
-  private func end(launchID: String, memberID: String?, reason: AgentRecord.GoneReason) throws {
+  private func end(
+    launchID: String, memberID: String?, reason: AgentRecord.GoneReason, notifies: Bool = true
+  ) throws {
     guard try database.run("SELECT state FROM mission_panes WHERE id = ?", [launchID]) == [["live"]] else { return }
-    let notices = try memberID.map { try memberGoneNotices(memberID: $0, reason: reason) } ?? []
+    let notices = notifies ? try memberID.map { try memberGoneNotices(memberID: $0, reason: reason) } ?? [] : []
+    try send(notices, actor: reason.actor) {
+      try database.run("UPDATE mission_panes SET state = 'ended' WHERE id = ? AND state = 'live'", [launchID])
+      try requireChange()
+      if let memberID { try event("member.gone", id: memberID, actor: reason.actor) }
+    }
+  }
+
+  /// Each text is a file. All notices commit together with `change`.
+  func send(_ notices: [TaskNotice], actor: String, with change: () throws -> Void = {}) throws {
     let files = notices.map { (notice: $0, name: UUID().uuidString) }
-    // Each text is a file, and all notices commit with the end of the launch.
     func commit(_ remaining: ArraySlice<(notice: TaskNotice, name: String)>) throws {
       if let next = remaining.first {
         try stageBody(next.notice.body, name: next.name) { try commit(remaining.dropFirst()) }
         return
       }
       try database.transaction {
-        try database.run("UPDATE mission_panes SET state = 'ended' WHERE id = ? AND state = 'live'", [launchID])
-        try requireChange()
-        guard let memberID else { return }
-        try event("member.gone", id: memberID, actor: reason.actor)
+        try change()
         for (notice, name) in files {
-          try insertInbox(notice.item, for: notice.recipient, name: name, actor: reason.actor)
+          try insertInbox(notice.item, for: notice.recipient, name: name, actor: actor)
         }
       }
     }
@@ -268,18 +331,80 @@ extension CoordinationStore {
     notices.forEach(offerQuestion)
   }
 
-  private func requireLivePlace() throws {
+  /// The member gives its place away. The caller settled its tasks and its questions, and closes the pane after this.
+  func dismiss(_ member: MissionMember) throws {
+    try database.transaction {
+      try setDismissed(true, memberID: member.id, of: member.missionID)
+      try database.run(
+        "UPDATE mission_panes SET state = 'ended' WHERE member_id = ? AND state = 'live'", [member.id])
+      try event("member.dismissed", id: member.id, actor: Self.actor)
+    }
+  }
+
+  /// The member has a pane or is dismissed, so a resume of the Mission does not start it.
+  private func setDismissed(_ isDismissed: Bool, memberID: String, of missionID: String) throws {
+    try updateBody(of: missionID) { body in
+      let others = (body.dismissed ?? []).filter { $0 != memberID }
+      let next = isDismissed ? others + [memberID] : others
+      body.dismissed = next.isEmpty ? nil : next
+      let waiting = (body.membersAtQuit ?? []).filter { $0 != memberID }
+      body.membersAtQuit = waiting.isEmpty ? nil : waiting
+    }
+  }
+
+  private func updateBody(of missionID: String, _ change: (inout MissionBody) -> Void) throws {
+    guard let row = try database.run("SELECT body FROM missions WHERE id = ?", [missionID]).first else {
+      throw MissionRefusal.notFound
+    }
+    let body = try JSONDecoder().decode(MissionBody.self, from: Data(row[0].utf8))
+    var next = body
+    change(&next)
+    guard next != body else { return }
+    guard let text = String(data: try JSONEncoder().encode(next), encoding: .utf8) else { throw Failure.invalidRecord }
+    try database.run("UPDATE missions SET body = ? WHERE id = ?", [text, missionID])
+  }
+
+  /// Also a member that was starting again. One that did not come back since the quit before stays in the list.
+  private func saveMembersAtQuit() throws {
+    let rows = try database.run(
+      """
+      SELECT p.mission_id, p.member_id FROM mission_panes p JOIN mission_members m ON m.id = p.member_id
+      WHERE m.agent_id != '' AND p.state != 'ended' ORDER BY m.rowid
+      """)
+    for (missionID, members) in Dictionary(grouping: rows, by: { $0[0] }) {
+      try keepForResume(members.map { $0[1] }, of: missionID)
+    }
+  }
+
+  /// The next resume of the Mission starts these members.
+  func keepForResume(_ members: [String], of missionID: String) throws {
+    try updateBody(of: missionID) { body in
+      let saved = body.membersAtQuit ?? []
+      body.membersAtQuit = saved + members.filter { !saved.contains($0) }
+    }
+  }
+
+  func requireLivePlace() throws {
     let count = try database.run("SELECT count(*) FROM mission_panes WHERE state != 'ended'").first?.first
     guard let live = count.flatMap(Int.init) else { throw Failure.invalidRecord }
     guard live < MissionLimits.live else { throw MissionRefusal.liveLimit }
+  }
+
+  /// A member that is gone gives its place to a different one, and needs a free place to come back.
+  private func requireMemberPlace(in missionID: String) throws {
+    let count = try database.run(
+      "SELECT count(*) FROM mission_panes WHERE mission_id = ? AND member_id != '' AND state != 'ended'", [missionID]
+    ).first?.first
+    guard let members = count.flatMap(Int.init) else { throw Failure.invalidRecord }
+    guard members < MissionLimits.members else { throw MissionRefusal.memberLimit }
   }
 
   private func addMember(seat: String, to mission: MissionRecord) throws -> (id: String, name: String) {
     guard seat != MissionSeat.lead, mission.seats.contains(where: { $0.name == seat }) else {
       throw MissionRefusal.unknownSeat(seat)
     }
+    try requireMemberPlace(in: mission.id)
     let names = try database.run("SELECT name FROM mission_members WHERE mission_id = ?", [mission.id]).map { $0[0] }
-    guard names.count < MissionLimits.members else { throw MissionRefusal.memberLimit }
     var number = 1
     while names.contains("\(seat)-\(number)") { number += 1 }
     let (id, name) = (UUID().uuidString, "\(seat)-\(number)")
@@ -394,7 +519,8 @@ extension CoordinationStore {
       return MissionRecord(
         id: row[0], name: body.name, created: Date(timeIntervalSinceReferenceDate: created), state: state,
         parent: row[4].isEmpty ? .person : .agent(agentID: row[4]), parentMissionID: row[3].isEmpty ? nil : row[3],
-        worktree: body.worktree, seats: body.seats, protocolBody: body.protocolBody)
+        worktree: body.worktree, seats: body.seats, protocolBody: body.protocolBody, isSeen: body.isSeen == true,
+        membersAtClose: body.membersAtClose ?? [], membersAtQuit: body.membersAtQuit ?? [])
     }
   }
 
@@ -406,12 +532,20 @@ extension CoordinationStore {
     try missionMembers(where: "m.agent_id = ?", [agentID]).first
   }
 
+  /// A member has this pane, but Prowl did not confirm its agent there yet, as after a resume. `agentID` is the
+  /// confirmed one.
+  func awaitsMember(at pane: UUID, agentID: String?) throws -> Bool {
+    guard case .member(let member) = try missionPane(at: pane) else { return false }
+    return member.state == .live && member.pane == pane && member.agentID != agentID
+  }
+
   /// The members with their last launch.
   private func missionMembers(where condition: String, _ values: [String]) throws -> [MissionMember] {
     try database.run(
       """
       SELECT m.mission_id, m.id, m.name, m.seat, m.agent_id,
-        coalesce(p.id, ''), coalesce(p.surface_id, ''), coalesce(p.state, 'ended')
+        coalesce(p.id, ''), coalesce(p.surface_id, ''), coalesce(p.state, 'ended'),
+        EXISTS (SELECT 1 FROM json_each(team.body, '$.dismissed') WHERE value = m.id)
       FROM mission_members m JOIN missions team ON team.id = m.mission_id AND team.kind = 'team'
       LEFT JOIN mission_panes p ON p.rowid = (SELECT max(rowid) FROM mission_panes WHERE member_id = m.id)
       WHERE \(condition) ORDER BY m.rowid
@@ -420,7 +554,7 @@ extension CoordinationStore {
       MissionMember(
         missionID: row[0], id: row[1], name: row[2], seat: row[3], agentID: row[4].isEmpty ? nil : row[4],
         launchID: row[5].isEmpty ? nil : row[5], pane: UUID(uuidString: row[6]),
-        state: MissionMemberState(rawValue: row[7]) ?? .gone)
+        state: MissionMemberState(rawValue: row[7]) ?? (row[8] == "1" ? .dismissed : .gone))
     }
   }
 
@@ -429,6 +563,16 @@ extension CoordinationStore {
     try database.run(
       "SELECT surface_id FROM mission_panes WHERE mission_id = ? AND surface_id != '' ORDER BY rowid", [missionID]
     ).compactMap { UUID(uuidString: $0[0]) }
+  }
+
+  /// The panes of workflow roles that count as live, the oldest first. One that starts has no pane ID.
+  func missionWorkflowPanes(of missionID: String) throws -> [(pane: MissionWorkflowPane, surfaceID: UUID?)] {
+    try database.run(
+      """
+      SELECT detail, surface_id FROM mission_panes
+      WHERE mission_id = ? AND member_id = '' AND state != 'ended' ORDER BY rowid
+      """, [missionID]
+    ).compactMap { row in MissionWorkflowPane(detail: row[0]).map { ($0, UUID(uuidString: row[1])) } }
   }
 
   func missionPane(at surfaceID: UUID) throws -> MissionPane {
@@ -471,6 +615,14 @@ extension CoordinationStore {
   }
 
   // MARK: - Worktree
+
+  /// The refusals of a new pane for a Mission that has its worktree already. An unknown creation date does not stop
+  /// an explicit command.
+  func checkWorktree(_ worktree: Worktree, of mission: MissionRecord) throws {
+    let current = try Self.currentWorktree(worktree)
+    guard mission.worktree.isSame(as: current) != false else { throw MissionRefusal.worktreeChanged }
+    if let refusal = worktreeRefusal(current) { throw refusal }
+  }
 
   /// Reads the folder now. `Worktree.createdAt` can be the change date, so it does not identify a worktree.
   static func currentWorktree(_ worktree: Worktree) throws -> MissionWorktree {

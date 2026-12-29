@@ -7,17 +7,26 @@ It needs no model, account, Accessibility permission or installed CLI.
 The app opens a window and can take focus.
 
 In CI, `scripts/ci_test_scope.py` selects changes that need acceptance. The pack includes each
-full trace and its listed restarts. Each of the three Mac test slices runs one part of the pack
-(`run.py --shard <index>/3`) on the Debug app that it built for its tests.
-Look for **Run coordination acceptance** in **build (0–2)** and the
-**acceptance-logs-…-shard<index>** artifacts. A scenario and its restarts stay in one
-shard. The number of runs is the weight, so a new scenario joins a shard without a change to the
-workflow. CI allows 8 minutes for each part.
+full trace and its listed restarts. The job **build (0)** packs the Debug app that it tested. When both
+**build** jobs pass, four **scenarios** jobs download that app, and each runs one part on its own copy
+(`run.py --shard <index>/4`). Look for **Run coordination acceptance** in **scenarios (0–3)** and the
+**acceptance-logs-…-shard<index>** artifacts.
 
-The **acceptance** job checks that the parts cover the pack. Each part writes the runs that passed
-to `build/acceptance/manifest.json`. `scripts/acceptance/shards.py` takes the newest attempt of
+The pack does not run on a draft pull request. The **acceptance** check is then skipped, not passed.
+Mark the pull request as ready for review to run everything on the current head. A re-run of an old
+workflow run keeps the draft state of that run, so it does not start the pack.
+
+A scenario and its restarts stay together. `scripts/acceptance/shards.py` assigns the longest
+scenario first, then puts each remaining scenario on the lightest shard. `PR_SECONDS` estimates
+the first run and each additional run separately. New scenarios use the default estimate until
+there are CI logs. When extending a trace, check the `PASS` times on the Mac runners and update
+its estimate if needed. Include the time before the first scenario when checking the eight-minute
+limit. Aim for at most seven minutes per shard. The daily run still uses the number of runs.
+
+The **acceptance** job requires all four parts and checks that they cover the pack. Each part writes
+the runs that passed to `build/acceptance/manifest.json`. `scripts/acceptance/shards.py` takes the newest attempt of
 each part and compares them with the scenario files. **Re-run failed jobs** therefore repeats only
-the failed part. "Shard N did not finish" means that the job **build (N)** has the failure.
+the failed part. "Shard N did not finish" means that the job **scenarios (N)** has the failure.
 
 ## Restarts in the real app
 
@@ -30,16 +39,17 @@ restart, and most of them repeat that check.
 2. To add one, name the point and the reason in `restarts` of the scenario file. The reason must be a
    state that only the real app can show and that no listed restart covers.
 3. Extend a scenario before you add one. A new scenario has at most two restarts.
-4. Eight minutes for each part is the budget. When a part comes near it, remove runs. Do not raise
-   the limit or add a part.
+4. Keep the eight-minute limit. Check the estimates and rebalance the four parts before changing
+   coverage. Do not remove a restart just to fit the budget.
 
 If recovery work moves to the quit, these rules are no longer safe: add restarts in the real app again.
 
-The **acceptance-daily** workflow runs all distinct recovery points on `main`, each day at 04:07 in Japan. It
-looks for rare failures that need many quits. It continues after a failed run, does not block a pull
-request, and can be started by hand. Two shards run at the same time, each with its own build and a
-limit of 32 minutes. On CI a run takes 18 to 22 seconds on average. When a shard comes near the limit,
-remove restarts first, and then add a shard to the `matrix` list of the workflow.
+The **acceptance-daily** workflow runs all distinct recovery points on `main`, each day at 04:07 in Japan. A
+Mission scenario stops only at the end of a step, so the events of one step share one run. The log names the
+events that this run stands for. The workflow looks for rare failures that need many quits. It continues after
+a failed run, does not block a pull request, and can be started by hand. Two shards run at the same time, each
+with its own build and a limit of 32 minutes. On CI a run takes 18 to 22 seconds on average. When a shard comes
+near the limit, remove restarts first, and then add a shard to the `matrix` list of the workflow.
 
 The **report** job puts the results of all shards together. Its summary shows the total, such as
 "78 of 78 runs passed". When a run on `main` fails, the **issue** job opens the issue "Daily acceptance
@@ -96,8 +106,9 @@ out the `agent.*` events ([011](011-a6a-agent-resume.md#pr-1-durable-agent-recor
 `DISPATCH_INTERRUPTED` with the cause and the agent ID well before the timeout of the wait.
 
 `inbox-states` checks a forged ID, a single reminder at turn end, a blocked batch,
-a draft and replay of reads. Its restarts stop before insertion (the first queued write), after paste,
-after Enter and between the two deliveries of a batch. An item that was read before the quit must not
+a draft and replay of reads. The PR pack stops after paste, after Enter and between the two
+deliveries of a batch. The daily pack also stops before insertion (the first queued write).
+An item that was read before the quit must not
 appear in the input of the new pane. The second private launch locates the same
 stub only after its session resumes. This tests persistence and reuse of the original ID.
 Product builds cannot reconnect the inbox yet. See [017](017-inbox.md).

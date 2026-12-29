@@ -31,6 +31,8 @@ struct CLIProfileLaunchRequest: Sendable, Equatable {
   var systemPromptFile: URL?
   /// The agent becomes a member of a Mission, so Prowl must be able to identify its commands.
   var startsMember = false
+  /// The agent record of a member that gets a new session. The launch starts no record of its own.
+  var restartedAgentID: String?
   /// Replaces the prompt that the plan was made with. The ID of a task is not known before the launch.
   var firstText: String?
 
@@ -188,6 +190,7 @@ final class LifecycleCommandHandler: CommandHandler {
   private let rollbackProfileLaunch: RollbackProfileLaunchProvider
   private let closeTab: CloseTabProvider
   private let closePane: ClosePaneProvider
+  private let closeRules: CLICloseRules
 
   init(
     resolveCreateTarget: @escaping ResolveCreateTargetProvider,
@@ -208,7 +211,8 @@ final class LifecycleCommandHandler: CommandHandler {
     cancelDispatch: @escaping CancelDispatchProvider = { _ in },
     rollbackProfileLaunch: @escaping RollbackProfileLaunchProvider = { _, _ in },
     closeTab: @escaping CloseTabProvider,
-    closePane: @escaping ClosePaneProvider
+    closePane: @escaping ClosePaneProvider,
+    closeRules: CLICloseRules = CLICloseRules()
   ) {
     self.resolveTabCreationTarget = resolveTabCreationTarget ?? resolveCreateTarget
     self.resolveCreateTarget = resolveCreateTarget
@@ -227,6 +231,7 @@ final class LifecycleCommandHandler: CommandHandler {
     self.rollbackProfileLaunch = rollbackProfileLaunch
     self.closeTab = closeTab
     self.closePane = closePane
+    self.closeRules = closeRules
   }
 
   func handle(envelope: CommandEnvelope) async -> CommandResponse {
@@ -238,7 +243,7 @@ final class LifecycleCommandHandler: CommandHandler {
     case .create(let input):
       return await handleCreate(input, context: context)
     case .close(let input):
-      return await handleClose(input)
+      return await handleClose(input, context: context)
     default:
       return errorResponse(
         command: envelope.command.name, code: CLIErrorCode.invalidArgument, message: "Invalid command.")
@@ -597,7 +602,7 @@ final class LifecycleCommandHandler: CommandHandler {
     )
   }
 
-  private func handleClose(_ input: CloseInput) async -> CommandResponse {
+  private func handleClose(_ input: CloseInput, context: CLICommandContext) async -> CommandResponse {
     guard !input.selector.isNone else {
       return errorResponse(
         command: "close",
@@ -614,21 +619,29 @@ final class LifecycleCommandHandler: CommandHandler {
       return error.commandResponse(command: "close")
     }
 
-    let didClose =
+    let close =
       switch resolved.resource {
-      case .tab:
-        await closeTab(resolved.target, input.force)
-      case .pane:
-        await closePane(resolved.target, input.force)
+      case .tab: closeTab
+      case .pane: closePane
       }
-    guard didClose else {
-      return errorResponse(
-        command: "close",
-        code: CLIErrorCode.closeFailed,
-        message: "Failed to close \(resolved.resource.rawValue)."
-      )
+    do {
+      let unseen = try await closeRules.close(
+        resolved, force: input.force, context: context, failureCode: CLIErrorCode.closeFailed, using: close)
+      return success(
+        command: "close", resource: resolved.resource, target: resolved.target,
+        warnings: unseen.isEmpty ? nil : [Self.unseenResultWarning(unseen)])
+    } catch {
+      return CommandResponse(
+        ok: false, command: "close", schemaVersion: "prowl.cli.close.v1", error: error.error)
     }
-    return success(command: "close", resource: resolved.resource, target: resolved.target)
+  }
+
+  private static func unseenResultWarning(_ panes: [String]) -> LifecycleCommandWarning {
+    let noun = panes.count == 1 ? "pane" : "panes"
+    return .init(
+      code: .unseenResult,
+      message: "Prowl closed \(panes.count) \(noun) with an agent result that nobody viewed in Prowl: "
+        + panes.joined(separator: ", "))
   }
 
   private func success(

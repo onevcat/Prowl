@@ -84,11 +84,14 @@ extension CoordinationStore {
       guard let step = obligation.step(after: end, hasNudge: hasNudge), step == .clear || counts && isSeen
       else { continue }
       do {
+        // A turn for a sibling is not an opportunity to act on a paused child's report.
+        guard try !holdsObligation(obligation, for: agent) else { continue }
         try save(obligation.record) {
           // The obligation can change while this write waits for a lock.
           let all = try self.obligations(of: agent, hasBackgroundWork: hasBackgroundWork)
           let current = all.first { $0.record == obligation.record && $0.version == obligation.version }
           guard let current, current.progress == obligation.progress,
+            try !self.holdsObligation(current, for: agent),
             current.step(after: end, hasNudge: current.hasNudge) == step
           else { return }
           // A failed commit must never publish a pointer.
@@ -127,9 +130,13 @@ extension CoordinationStore {
         FROM dispatches d
         WHERE d.state = 'completed' AND json_extract(d.binding, '$.task.giverAgentID') = ?1
           AND json_extract(d.binding, '$.task.decision') IS NULL AND \(Self.followsTask)
+          AND NOT EXISTS (SELECT 1 FROM gate_attempts WHERE task = d.id AND state IN ('queued','running'))
         UNION ALL
         SELECT 'held', d.id, json_extract(d.binding, '$.task.assignment'),
           ?2 = '1' OR \(asked) OR \(askedBelow) OR EXISTS (
+            SELECT 1 FROM gate_attempts g JOIN dispatches s ON s.id = g.task
+            WHERE g.state IN ('queued','running') AND json_extract(s.binding, '$.task.serves') = d.id)
+          OR EXISTS (
             SELECT 1 FROM dispatches s
             WHERE s.state = 'pending' AND json_extract(s.binding, '$.task.serves') = d.id
               AND COALESCE(json_extract(s.binding, '$.agent_id'), '') != ?1), d.rowid
@@ -224,7 +231,8 @@ extension CoordinationStore {
     }
     guard let answer = task.current, let number = task.number else { throw Failure.invalidRecord }
     let submission = TaskChange.submissionBody(
-      id: id, submission: number, returns: task.returns, answer: answer, summary: summary)
+      id: id, submission: number, returns: task.returns, answer: answer, summary: summary,
+      attempt: try latestGate(id, submission: number)?.attempt)
     return TaskNotice(recipient: agent, item: item, body: NudgeText.undecided + "\n" + submission)
   }
 
@@ -241,7 +249,8 @@ extension CoordinationStore {
       let row = try database.run(
         """
         SELECT d.id, json_extract(d.binding, '$.task.assignment'), json_extract(d.binding, '$.surfaceID'),
-          json_extract(d.binding, '$.task.giverAgentID'), coalesce(json_extract(d.binding, '$.task.isBrief'), 0)
+          json_extract(d.binding, '$.task.giverAgentID'), coalesce(json_extract(d.binding, '$.task.isBrief'), 0),
+          json_extract(d.binding, '$.task.mission') IS NOT NULL
         FROM dispatches d
         WHERE d.id = \(task) AND d.state = 'pending' AND \(Self.holder) = ?2 AND \(Self.followsTask)
           AND json_extract(d.binding, '$.task.giverAgentID') IS NOT NULL
@@ -259,9 +268,11 @@ extension CoordinationStore {
     }
     let cause: NudgeText.Cause =
       if failed { .runtimeError } else if obligation.kind == .held { .noResult } else { .undecided(obligation.record) }
+    // A brief stays with the lead of its Mission.
+    let receiver: String? = row[4] == "1" ? nil : row[5] == "1" ? "<member>" : "<pane>"
     return TaskNotice(
       recipient: row[3], item: item,
-      body: NudgeText.report(cause, id: row[0], assignment: assignment, pane: row[2], isBrief: row[4] == "1"))
+      body: NudgeText.report(cause, id: row[0], assignment: assignment, pane: row[2], receiver: receiver))
   }
 }
 
@@ -282,7 +293,7 @@ nonisolated private enum NudgeText {
     """
   }
 
-  static func report(_ cause: Cause, id: String, assignment: Int, pane: String, isBrief: Bool) -> String {
+  static func report(_ cause: Cause, id: String, assignment: Int, pane: String, receiver: String?) -> String {
     let reason =
       switch cause {
       case .noResult: "Its holder got a reminder and ended one more turn with no result."
@@ -290,14 +301,13 @@ nonisolated private enum NudgeText {
         "Its holder got a reminder and ended one more turn with no decision on the submission of task \(submission)."
       case .runtimeError: "The runtime of its holder ended a turn with an error, for example a usage limit."
       }
-    // A brief stays with the lead of its Mission.
     let choice =
-      isBrief
-      ? "Then send it a message, or cancel the brief:"
-      : """
-      Then send it a message, give the task to a different agent, or cancel the task:
-      prowl task move \(id) --assignment \(assignment) --to <pane>
-      """
+      receiver.map {
+        """
+        Then send it a message, give the task to a different agent, or cancel the task:
+        prowl task move \(id) --assignment \(assignment) --to \($0)
+        """
+      } ?? "Then send it a message, or cancel the brief:"
     return """
       Task \(id) is still open. \(reason)
       Look at the holder: prowl read --pane \(pane)

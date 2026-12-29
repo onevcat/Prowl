@@ -13,12 +13,13 @@ struct MissionMachineTests {
   @Test func eachEventHasOneOutcomeInEachState() throws {
     // starting, running, interrupted, completed, closed
     let table: [(MissionMachine.Event, [Outcome])] = [
-      (.leadStarted, [.state(.running), .replay, .replay, .replay, .refused]),
+      (.leadStarted, [.state(.running), .replay, .state(.running), .replay, .refused]),
       (.restart, [.refused, .state(.interrupted), .replay, .replay, .replay]),
       (.accepted, [.refused, .state(.completed), .state(.completed), .replay, .replay]),
-      (.newTask, [.replay, .replay, .refused, .state(.running), .refused]),
+      (.newTask, [.replay, .replay, .replay, .state(.running), .refused]),
       (.close(openChildren: []), [.state(.closed), .state(.closed), .state(.closed), .state(.closed), .replay]),
       (.close(openChildren: ["c"]), [.refused, .refused, .refused, .refused, .replay]),
+      (.reopen, [.refused, .refused, .refused, .refused, .state(.interrupted)]),
     ]
     for (event, outcomes) in table {
       for (state, expected) in zip(MissionState.allCases, outcomes) {

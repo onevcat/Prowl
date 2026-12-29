@@ -20,12 +20,29 @@ final class AgentsCommandParsingTests: XCTestCase {
       try CreateLaunchOptions.parse(["--profile", "worker", "--notify"]).resolve())
   }
 
+  func testGateUsesAllThreeVersions() throws {
+    let args = ["t1", "--assignment", "2", "--submission", "3", "--attempt", "4"]
+    let retry = try TaskCommand.Gate.parse(args + ["--retry"])
+    XCTAssertTrue(retry.retry)
+    XCTAssertFalse(retry.cancel)
+    XCTAssertTrue(try TaskCommand.Gate.parse(args + ["--cancel"]).cancel)
+    XCTAssertThrowsError(try TaskCommand.Gate.parse(Array(args.dropLast(2)) + ["--cancel"]))
+    XCTAssertNil(TaskInput(action: .gate, id: "t1", assignment: 2, submission: 3, gate: .retry, attempt: 4).validationErrorMessage)
+    XCTAssertNotNil(TaskInput(action: .gate, id: "t1", assignment: 2, submission: 3, attempt: 4).validationErrorMessage)
+    XCTAssertNil(TaskInput(action: .accept, id: "t1", assignment: 2, submission: 3, attempt: 4).validationErrorMessage)
+    XCTAssertNotNil(TaskInput(action: .accept, id: "t1", assignment: 2, submission: 3, attempt: 0).validationErrorMessage)
+    for decision in ["accept", "return", "cancel", "move"] {
+      let rest = decision == "return" ? ["--reason", "-"] : (decision == "move" ? ["--to", "p2"] : [])
+      XCTAssertNoThrow(try ProwlCommand.parseAsRoot(["task", decision] + args + rest))
+    }
+  }
+
   func testMoveVersionsAndParentTask() throws {
     let args = ["j123", "--assignment", "3", "--to", "p2"]
     XCTAssertNil(try TaskCommand.Move.parse(args).submission)
     XCTAssertEqual(try TaskCommand.Move.parse(args + ["--submission", "1"]).submission, 1)
     XCTAssertThrowsError(try TaskCommand.Move.parse(["j123", "--assignment", "1"]))
-    XCTAssertNotNil(TaskInput(action: .move, id: "j123", assignment: 1, destination: "focused").validationErrorMessage)
+    XCTAssertNotNil(TaskInput(action: .move, id: "j123", assignment: 1, destination: "Focused").validationErrorMessage)
     XCTAssertNotNil(TaskInput(action: .read, id: "j123", destination: "p2").validationErrorMessage)
     let options = ["--prompt", "-", "--serves", "j123"]
     let dispatch = try AgentsDispatchCommand.parse(["p3"] + options)

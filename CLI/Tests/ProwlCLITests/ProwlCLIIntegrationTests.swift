@@ -429,6 +429,28 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     XCTAssertEqual(rendered["schema_version"] as? String, "prowl.cli.agents.signal.v1")
   }
 
+  func testGateRetryNamesTheAttemptOverTheSocket() throws {
+    var task = TaskReadPayload(
+      id: "t1", assignment: 2, giver: "pane:a", target: makeTabTarget(), prompt: "Review", state: .completed)
+    task.submission = 3
+    task.awaitingDecision = false
+    task.gate = TaskGatePayload(workflow: "pair", attempt: 5, state: .queued, run: nil)
+    let response = try CommandResponse(
+      ok: true, command: "task.gate", schemaVersion: "prowl.cli.task.gate.v1", data: RawJSON(encoding: task))
+    let (request, result) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "gate"), response: response,
+      args: ["task", "gate", "t1", "--retry", "--assignment", "2", "--submission", "3", "--attempt", "4"])
+    XCTAssertEqual(result.exitCode, 0)
+    let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: request)
+    guard case .task(let input) = envelope.command else { return XCTFail("Expected task.gate") }
+    XCTAssertEqual(input.action, .gate)
+    XCTAssertEqual(input.gate, .retry)
+    XCTAssertEqual(input.assignment, 2)
+    XCTAssertEqual(input.submission, 3)
+    XCTAssertEqual(input.attempt, 4)
+    XCTAssertTrue(result.stdout.contains("Gate pair, attempt 5: queued."), result.stdout)
+  }
+
   func testDispatchRoundTripsOverSocketWithStdinPrompt() throws {
     let socketPath = temporarySocketPath(suffix: "dispatch")
     let response = try CommandResponse(
@@ -1134,6 +1156,33 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     XCTAssertEqual(json.exitCode, 0)
     XCTAssertEqual(json.stderr, "")
     XCTAssertTrue(json.stdout.contains("managed_hook_degraded"))
+  }
+
+  func testCloseShowsItsWarningAndTheProtectedPanes() throws {
+    let closed = try CommandResponse(
+      ok: true, command: "close", schemaVersion: "prowl.cli.close.v1",
+      data: RawJSON(
+        encoding: makeLifecyclePayload(
+          resource: .pane, warnings: [.init(code: .unseenResult, message: "Nobody viewed the result.")])))
+    let (_, success) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "close-warning"), response: closed, args: ["close", "p1", "--no-color"])
+    XCTAssertEqual(success.exitCode, 0)
+    XCTAssertEqual(success.stderr, "warning: [unseen_result] Nobody viewed the result.\n")
+
+    let refused = CommandResponse(
+      ok: false, command: "close", schemaVersion: "prowl.cli.close.v1",
+      error: CommandError(
+        code: CLIErrorCode.closeProtected, message: "Prowl did not close the pane.",
+        details: try RawJSON(
+          encoding: CloseProtectedDetails(
+            panes: [.init(id: "P1", tabID: "T1", reasons: [.agentActive])],
+            workflowSteps: [.init(runID: "R1", step: "review", role: "reviewer", paneID: "P2")]))))
+    let (_, failure) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "close-protected"), response: refused, args: ["close", "p1", "--no-color"])
+    XCTAssertNotEqual(failure.exitCode, 0)
+    XCTAssertTrue(failure.stderr.contains("error [CLOSE_PROTECTED]:"), failure.stderr)
+    XCTAssertTrue(failure.stderr.contains("  pane P1: agent_active"), failure.stderr)
+    XCTAssertTrue(failure.stderr.contains("  pane P2: workflow run R1, step review, role reviewer"), failure.stderr)
   }
 
   func testCreateProfileFailsClosedWhenTheAppOmitsLaunchMetadata() throws {
@@ -3153,7 +3202,9 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     let record = AgentsGoneAgent(
       agentID: "A1", profile: AgentsGoneProfile(id: "P1", name: "Reviewer"), runtime: "claude",
       sessionID: "8d1f6936", worktree: AgentsGoneWorktree(id: "/repo", path: "/repo", branch: "main"),
-      lastPane: "6E1A2A10-D99F-4E3F-920C-D93AA3C05764", goneReason: "agent-exit", changed: "2026-12-22T03:58:42Z")
+      lastPane: "6E1A2A10-D99F-4E3F-920C-D93AA3C05764", goneReason: "agent-exit",
+      // The command uses the real clock and lists only the last 7 days.
+      changed: Date(timeIntervalSinceNow: -3_600).formatted(.iso8601))
     let response = try CommandResponse(
       ok: true,
       command: "agents",
