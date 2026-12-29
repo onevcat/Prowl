@@ -234,7 +234,7 @@ extension WorktreeTerminalState {
       iconLookupToken: iconLookupToken,
       fallbackState: raw,
       state: stabilized,
-      seen: Self.resolvedSeen(previous: previous, decision: decision, isViewed: isViewedSurface(surfaceID)),
+      seen: resolvedSeen(surfaceID, previous: previous, decision: decision),
       lastChangedAt: lastChangedAt
     )
     next.sessionMissStreak = sessionMissStreak

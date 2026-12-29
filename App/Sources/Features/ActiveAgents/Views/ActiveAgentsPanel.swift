@@ -123,6 +123,7 @@ struct ActiveAgentsPanel: View {
         subtitle: subtitle(for: entry),
         repositoryColor: repositoryColor(for: entry),
         isDimmed: isDimmed(entry),
+        wait: store.waits[entry.surfaceID],
         dimmedOpacity: 0.5,
         showsAgentName: showAgentNames,
         showsRepositoryName: !inProjectSection
@@ -242,7 +243,8 @@ struct ActiveAgentsPanel: View {
       for: entry,
       branchName: branchName(for: entry),
       showTabTitles: showTabTitles,
-      showAgentName: showAgentNames
+      showAgentName: showAgentNames,
+      wait: store.waits[entry.surfaceID]
     )
   }
 

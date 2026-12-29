@@ -45,9 +45,10 @@ extension AppFeature {
         state: state
       )
 
-    case .notificationIndicatorChanged(let count):
+    case .notificationIndicatorChanged(let count, let dockCount):
       state.notificationIndicatorCount = count
-      let badgeCount = state.settings.showNotificationDotOnDock ? count : 0
+      state.dockCount = dockCount
+      let badgeCount = state.settings.showNotificationDotOnDock ? dockCount : 0
       return .run { _ in
         await dockClient.setNotificationBadge(badgeCount)
       }

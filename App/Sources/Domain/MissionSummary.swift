@@ -49,6 +49,8 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     case decision(holder: Party, giver: Party, MissionFacts.Result, wasAsked: Bool = false)
     case unread(Party)
     case child(Party, mission: Party)
+    /// Only for the agent that started this Mission.
+    case childMission
     case result(Party)
     /// The agent of a workflow role stopped, and the member that started the workflow waits for it.
     case role(String, startedBy: Party)
@@ -197,6 +199,30 @@ nonisolated extension MissionFacts {
     case .ready: tasks.contains { $0.holder == member.party && $0.state == .open }
     case .unseen, nil: false
     }
+  }
+
+  /// What a member that ended its turn waits for. Nil when the next step is its own, or when it has nothing to do.
+  func wait(of party: Party) -> Reason? {
+    if let question = questions.first(where: { $0.asker == party }) {
+      return question.returned.map { .returnLimit($0, receiver: question.receiver) }
+        ?? .answer(asker: party, receiver: question.receiver)
+    }
+    let given = tasks.filter { !$0.isBrief && $0.giver == party }
+    guard !given.contains(where: { $0.result == .acceptable || $0.result == .failed }) else { return nil }
+    if let task = given.first(where: { $0.state == .open && !isGone($0.holder) }) {
+      return .child(party, mission: task.holder)
+    }
+    if members.first(where: { $0.party == party })?.activity.hasBackgroundWork == true { return .background([party]) }
+    guard let task = tasks.first(where: { $0.holder == party && $0.result != nil }) else { return nil }
+    return task.result.map { task.isBrief ? resultDecision(of: parent, $0) : missing(task) }
+  }
+
+  /// The agent that started this Mission waits for its result, until something here needs that agent.
+  var parentWait: Reason? {
+    guard parent == .parent, brief?.state == .open, !questions.contains(where: { $0.receiver == .parent }) else {
+      return nil
+    }
+    return .childMission
   }
 
   private var acceptedCount: Int { parts.count { $0.state == .accepted } }
@@ -464,6 +490,7 @@ nonisolated extension MissionSummary.Reason {
       String(localized: "\(holder.start) sent its result. \(giver.start) must accept or return it.")
     case .child(let party, let mission):
       String(localized: "\(party.start) waits for the result of \(mission.name).")
+    case .childMission: String(localized: "It waits for the result of this Mission.")
     case .result(let party):
       String(localized: "\(party.start) stopped and did not send its result. The Mission waits for it.")
     case .role(let role, let starter):

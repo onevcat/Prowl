@@ -123,12 +123,12 @@ final class GhosttyMirrorPaneSource: MirrorPaneSource {
     for state in manager.allWorktreeStates {
       for (surfaceID, agent) in state.surfaceAgentStates where agent.detectedAgent != nil {
         // Completion, not the display state: a finished turn in a pane the Mac shows as seen
-        // is still a finished turn while the user is away.
+        // is still a finished turn while the user is away. But a quiet turn of a Mission is no news.
         result[surfaceID] =
           switch agent.state {
           case .working: .working
           case .blocked: .blocked
-          case .idle: agent.isCompletedTurn ? .completed : .idle
+          case .idle: agent.isCompletedTurn && !state.isQuietTurn(surfaceID) ? .completed : .idle
           case .unknown: .idle
           }
       }

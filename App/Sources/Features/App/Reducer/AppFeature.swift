@@ -27,6 +27,7 @@ struct AppFeature {
     var isRunScriptPromptPresented = false
     var runScriptStatusByWorktreeID: [Worktree.ID: Bool] = [:]
     var notificationIndicatorCount: Int = 0
+    var dockCount = 0
     var lastKnownSystemNotificationsEnabled: Bool
     var launchRestoreMode: LaunchRestoreMode
     /// True from launch until the launch layout restore has selected its worktree. The detail
@@ -553,7 +554,7 @@ struct AppFeature {
           settings: state.settings,
           customCommands: state.selectedCustomCommands
         )
-        let badgeCount = settings.showNotificationDotOnDock ? state.notificationIndicatorCount : 0
+        let badgeCount = settings.showNotificationDotOnDock ? state.dockCount : 0
         let cancelIconDetections: Effect<Action> =
           settings.detectRepositoryIconsAutomatically
           ? .none

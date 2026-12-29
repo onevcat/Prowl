@@ -130,16 +130,18 @@ extension WorktreeTerminalState {
     appendNotification(title: title, body: body, surfaceId: surfaceId)
   }
 
+  @discardableResult
   func appendNotification(
     title: String,
     body: String,
     surfaceId: UUID,
     treatAsViewedWhenWorktreeIsVisible: Bool = false,
     workflowRunID: UUID? = nil
-  ) {
+  ) -> WorktreeTerminalNotification.ID? {
     let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
     let trimmedBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !(trimmedTitle.isEmpty && trimmedBody.isEmpty) else { return }
+    guard !(trimmedTitle.isEmpty && trimmedBody.isEmpty) else { return nil }
+    let id = UUID()
     let isWorktreeSelected = isSelected()
     let isWorkflowViewed = treatAsViewedWhenWorktreeIsVisible && isViewingWorktree()
     if notificationsEnabled {
@@ -150,6 +152,7 @@ extension WorktreeTerminalState {
         : (isWorktreeSelected && isFocusedSurface(surfaceId))
       notifications.insert(
         WorktreeTerminalNotification(
+          id: id,
           surfaceId: surfaceId,
           title: trimmedTitle,
           body: trimmedBody,
@@ -162,6 +165,7 @@ extension WorktreeTerminalState {
     }
     let isViewed = treatAsViewedWhenWorktreeIsVisible ? isWorkflowViewed : isViewedSurface(surfaceId)
     onNotificationReceived?(surfaceId, trimmedTitle, trimmedBody, isViewed)
+    return id
   }
 
   static func formatDuration(_ seconds: Int) -> String {

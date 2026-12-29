@@ -189,6 +189,7 @@ struct AgentIslandView: View {
           rowDisplays: rowDisplays,
           workflowBadges: appStore.repositories.workflowRoleBadgesBySurfaceID,
           showTabTitles: appStore.repositories.showActiveAgentTabTitles,
+          waits: agentsStore.waits,
           onTap: { agentsStore.send(.island(.entryTapped($0))) }
         )
       }

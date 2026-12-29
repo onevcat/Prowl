@@ -15,6 +15,11 @@ final class MissionList {
   private var launchEnd: Task<Void, Never>?
 
   var changed: ([MissionRow]) -> Void = { _ in }
+  /// An agent of a Mission shows a new prompt.
+  var prompted: (MissionRow, MissionRowAgent) -> Void = { _, _ in }
+  /// The panes of the open Missions, and the ones that show a prompt.
+  private(set) var panes: Set<UUID> = []
+  private(set) var prompts: Set<UUID> = []
   /// Nil when the pane is not open.
   var pane: (UUID) -> AgentPane? = { _ in nil }
   /// The time until the next agent had its time to start. Nothing reports that no agent came.
@@ -51,7 +56,15 @@ final class MissionList {
       let current = try store.openMissions().compactMap { try row(for: $0, in: store) }
       guard current != rows else { return }
       rows = current
+      panes = Set(current.flatMap(\.agents).compactMap { $0.pane?.surfaceID })
+      let old = prompts
+      prompts = current.prompts
       changed(current)
+      for row in current {
+        for agent in row.agents where agent.state == .blocked {
+          if let id = agent.pane?.surfaceID, !old.contains(id) { prompted(row, agent) }
+        }
+      }
     } catch {
       missionListLogger.warning("Could not read the Missions for the sidebar.", error: error)
     }
@@ -104,6 +117,14 @@ final class MissionList {
     return MissionRow(
       id: mission.id, name: mission.name, worktreeID: mission.worktree.id, summary: summary,
       question: text.flatMap(MissionRow.firstLine), leadPane: members.first(where: \.isLead)?.pane,
-      agents: agents + roles)
+      agents: agents + roles, coordinator: try coordinator(of: mission, facts, in: store))
+  }
+
+  private func coordinator(
+    of mission: MissionRecord, _ facts: MissionFacts, in store: CoordinationStore
+  ) throws -> PaneWait? {
+    guard case .agent(let id) = mission.parent, let reason = facts.parentWait else { return nil }
+    let surfaceID = try store.inboxPane(for: id) ?? store.agent(id: id).flatMap { UUID(uuidString: $0.lastPane) }
+    return surfaceID.map { .init(surfaceID: $0, reason: reason.text) }
   }
 }
