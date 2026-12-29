@@ -15,6 +15,9 @@ again before delivery or a drop. If a worker resumed, the task moved or the give
 cancelled it, omit the old assignment. A later interruption of a new assignment
 does not replace the old one in an input that is already queued.
 
+A task becomes interrupted about 300 ms after its pane closes. So the resume of an
+agent waits for the lost tasks that it gave, and not only for those that it held.
+
 Only the giver decides how to continue within its authority. Prowl does not resume
 a worker automatically. A Codex command may still run after the pane closes or the
 app quits. Inspect running work and its effects before resuming or reassigning.
