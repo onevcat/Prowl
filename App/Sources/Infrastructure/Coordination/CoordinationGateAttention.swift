@@ -82,17 +82,25 @@ extension CoordinationStore {
       else { return nil }
       guard let time = Double(row[0]) else { throw Failure.invalidRecord }
       let attention = run.status.attention
-      // A Retry can start the role again in a new pane.
-      let role = try missionWorkflowPanes(of: gate.mission).last {
-        $0.pane.runID == run.id && $0.pane.role == attention?.role
-      }
       var item = NeedsYouItem(
         id: id, kind: .gate(gate.workflow, isPrompt: attention?.isPrompt == true),
         time: Date(timeIntervalSinceReferenceDate: time), missionID: gate.mission, agentID: gate.member, task: nil,
         text: Self.gateAttentionForThePerson(run))
-      item.surfaceID = role?.surfaceID
+      item.surfaceID = try attention?.role.flatMap { try pane(of: $0, in: run, mission: gate.mission) }
       return item
     }
+  }
+
+  /// The newest pane of the role, open or closed. A Retry can leave an older one open, and nobody works there.
+  private func pane(of role: String, in run: WorkflowHistoryIndex, mission: String) throws -> UUID? {
+    let launched = try database.run(
+      """
+      SELECT detail, surface_id FROM mission_panes
+      WHERE mission_id = ? AND member_id = '' AND surface_id != '' ORDER BY rowid DESC
+      """, [mission]
+    ).first { row in MissionWorkflowPane(detail: row[0]).map { $0.runID == run.id && $0.role == role } == true }
+    // Prowl did not start the role, for example when it is the member itself. Such a role keeps its pane.
+    return launched.map { UUID(uuidString: $0[1]) } ?? run.participants[role]?.first
   }
 
   private static func gateAttentionForThePerson(_ run: WorkflowHistoryIndex) -> String {

@@ -170,6 +170,15 @@ extension CoordinationStore {
     }
   }
 
+  /// The gate of the pane has an item for the prompt, and the reminder about that item waits for the end of the pause.
+  func holdsPromptReminder(in pane: UUID) throws -> Bool {
+    try runningGates().contains { gate in
+      guard pauses.holds(gate.mission), let run = gate.run else { return false }
+      return try missionWorkflowPanes(of: gate.mission).contains { $0.pane.runID == run && $0.surfaceID == pane }
+        || workflowRun(id: run)?.participants.values.contains { $0.contains(pane) } == true
+    }
+  }
+
   func holdsObligation(_ item: Obligation, for agent: String) throws -> Bool {
     switch item.kind {
     case .question: try holdsInbox(item.record, for: agent)
