@@ -55,6 +55,8 @@ struct WorkflowAdmissionEnvironment {
   var missionRefusal: @MainActor (MissionWorkflowUse) -> MissionBoundaryRefusal? = { _ in nil }
   /// The agent that starts the run.
   var maker: PaneMaker?
+  var gate: GateAttempt?
+  var checkGateCapacity: @MainActor () throws -> Void = {}
 
   init(
     profiles: [AgentProfile],
@@ -185,13 +187,7 @@ enum WorkflowRunAdmission {
       overrides: arguments.overrides,
       scope: runScope(entry.file.scope, worktree: worktree),
       deliversToCurrent: deliversToCurrentRole(definition, skipped: arguments.skipped))
-    let launchRoles = WorkflowRoleRequirements.launchRoles(
-      in: definition, inputs: arguments.inputs, skipped: arguments.skipped)
-    for role in definition.roles where role.source != .launch || launchRoles.contains(role.name) {
-      if let failure = binder.bind(role) {
-        return .failure(failure)
-      }
-    }
+    if let error = binder.bindRoles(arguments) { return .failure(error) }
     return start(
       Admission(
         definition: definition, entry: entry, worktree: worktree, arguments: arguments,
@@ -303,22 +299,15 @@ enum WorkflowRunAdmission {
     } catch {
       return .failure(describe(error))
     }
-    var skills: [String: BundledSkill] = [:]
-    for step in definition.flattenedSteps {
-      if case .launch(_, _, let skill?, _) = step.action,
-        let bundled = environment.bundledSkill(skill)
-      {
-        skills[skill] = bundled
-      }
-    }
     var session = WorkflowRunSession(
       run: started.machine.run,
       worktree: worktree,
       launchPlans: binder.launchPlans,
       bindingMemoryKeys: binder.memoryKeys,
-      skills: skills,
+      skills: bundledSkills(in: definition, environment: environment),
       limits: environment.limits)
     session.maker = environment.maker
+    session.gate = environment.gate
     do {
       try record(session)
     } catch {
@@ -331,12 +320,31 @@ enum WorkflowRunAdmission {
       WorkflowAdmittedRun(session: session, effects: effects, callerRole: binder.callerRole))
   }
 
+  private static func bundledSkills(
+    in definition: WorkflowDefinition, environment: WorkflowAdmissionEnvironment
+  ) -> [String: BundledSkill] {
+    var skills: [String: BundledSkill] = [:]
+    for step in definition.flattenedSteps {
+      if case .launch(_, _, let skill?, _) = step.action,
+        let bundled = environment.bundledSkill(skill)
+      {
+        skills[skill] = bundled
+      }
+    }
+    return skills
+  }
+
   /// Layout, the initial record, and the store row are part of the reply (decision W1).
   private static func record(_ session: WorkflowRunSession) throws {
     @Dependency(WorkflowRunIndexClient.self) var index
     try session.store.ensureLayout(runID: session.run.id)
     try session.store.writeRecord(WorkflowRunRecord(run: session.run))
-    try index.save(WorkflowHistoryIndex(run: session.run))
+    let row = WorkflowHistoryIndex(run: session.run)
+    if let gate = session.gate {
+      try index.startGate(row, gate)
+    } else {
+      try index.save(row)
+    }
   }
 
   private static func approvalFailure(_ file: WorkflowSourceFile) -> WorkflowAdmissionFailure? {
@@ -460,7 +468,22 @@ enum WorkflowRunAdmission {
         message: "\(pane) runs its agent on a remote host; a workflow role needs a local agent to deliver its steps.")
     }
 
-    mutating func bind(_ role: WorkflowRoleDefinition) -> WorkflowAdmissionFailure? {
+    mutating func bindRoles(_ arguments: Arguments) -> WorkflowAdmissionFailure? {
+      let launches = WorkflowRoleRequirements.launchRoles(
+        in: definition, inputs: arguments.inputs, skipped: arguments.skipped)
+      for role in definition.roles where role.source != .launch || launches.contains(role.name) {
+        if let failure = bind(role) { return failure }
+      }
+      guard environment.gate != nil, !launchPlans.isEmpty else { return nil }
+      do {
+        try environment.checkGateCapacity()
+        return nil
+      } catch {
+        return .init(code: CLIErrorCode.workflowFailed, message: "No Mission pane available: \(error)")
+      }
+    }
+
+    private mutating func bind(_ role: WorkflowRoleDefinition) -> WorkflowAdmissionFailure? {
       switch role.source {
       case .current: bindCurrent(role)
       case .pick: bindPick(role)

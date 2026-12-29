@@ -19,7 +19,7 @@ struct InboxTests {
       try store.database.run("PRAGMA user_version = 5")
     }
     let store = try CoordinationStore(baseDirectory: root)
-    #expect(try store.database.run("PRAGMA user_version") == [["9"]])
+    #expect(try store.database.run("PRAGMA user_version") == [["10"]])
     #expect(try store.database.run("SELECT * FROM questions").isEmpty)
     #expect(try store.readInbox(id: item.id, for: "a")?.body == text)
   }
@@ -36,7 +36,7 @@ struct InboxTests {
       try store.event("dispatch.bound", id: "old", actor: "app")
     }
     let store = try CoordinationStore(baseDirectory: root)
-    #expect(try store.database.run("PRAGMA user_version") == [["9"]])
+    #expect(try store.database.run("PRAGMA user_version") == [["10"]])
     #expect(try store.hasIssued("old"))
     #expect(try store.database.run("SELECT * FROM inbox_items").isEmpty)
   }

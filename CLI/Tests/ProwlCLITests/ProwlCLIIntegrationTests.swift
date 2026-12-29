@@ -429,6 +429,28 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     XCTAssertEqual(rendered["schema_version"] as? String, "prowl.cli.agents.signal.v1")
   }
 
+  func testGateRetryNamesTheAttemptOverTheSocket() throws {
+    var task = TaskReadPayload(
+      id: "t1", assignment: 2, giver: "pane:a", target: makeTabTarget(), prompt: "Review", state: .completed)
+    task.submission = 3
+    task.awaitingDecision = false
+    task.gate = TaskGatePayload(workflow: "pair", attempt: 5, state: .queued, run: nil)
+    let response = try CommandResponse(
+      ok: true, command: "task.gate", schemaVersion: "prowl.cli.task.gate.v1", data: RawJSON(encoding: task))
+    let (request, result) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "gate"), response: response,
+      args: ["task", "gate", "t1", "--retry", "--assignment", "2", "--submission", "3", "--attempt", "4"])
+    XCTAssertEqual(result.exitCode, 0)
+    let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: request)
+    guard case .task(let input) = envelope.command else { return XCTFail("Expected task.gate") }
+    XCTAssertEqual(input.action, .gate)
+    XCTAssertEqual(input.gate, .retry)
+    XCTAssertEqual(input.assignment, 2)
+    XCTAssertEqual(input.submission, 3)
+    XCTAssertEqual(input.attempt, 4)
+    XCTAssertTrue(result.stdout.contains("Gate pair, attempt 5: queued."), result.stdout)
+  }
+
   func testDispatchRoundTripsOverSocketWithStdinPrompt() throws {
     let socketPath = temporarySocketPath(suffix: "dispatch")
     let response = try CommandResponse(

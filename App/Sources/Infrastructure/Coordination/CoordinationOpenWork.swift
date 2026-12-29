@@ -33,11 +33,11 @@ extension CoordinationStore {
 
   func openWorkItems(of missionID: String) throws -> [MissionOpenWorkItem] {
     let work = try openWork(of: missionID)
-    guard !work.isEmpty else { return [] }
+    guard !work.isEmpty else { return try openGates(in: missionID).map(\.item) }
     let names = try missionMembers(of: missionID).reduce(into: [String: String]()) { names, member in
       if let id = member.agentID { names[id] = member.name }
     }
-    return work.map { $0.item(names: names) }
+    return try work.map { $0.item(names: names) } + openGates(in: missionID).map(\.item)
   }
 
   /// The members that work now, without `agentID`.

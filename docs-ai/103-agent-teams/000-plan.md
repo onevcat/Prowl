@@ -1018,3 +1018,4 @@ Mission runs normally; a drill-down does not leave the view.
   See [004-worktree-create.md](004-worktree-create.md).
 - Updated 2026-12-20: A1b adds the experimental `prowl worktree archive` command.
   See [005-worktree-archive.md](005-worktree-archive.md).
+- Updated 2026-12-29: C3a records and runs submit gates. See [040-gate-attempts.md](040-gate-attempts.md).

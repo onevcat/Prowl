@@ -164,6 +164,9 @@
       "$ref": "#/$defs/taskCancelResponse"
     },
     {
+      "$ref": "#/$defs/taskGateResponse"
+    },
+    {
       "$ref": "#/$defs/taskMoveResponse"
     },
     {
@@ -4810,6 +4813,7 @@
               "working",
               "background",
               "child",
+              "gate",
               "workflow",
               "pane"
             ]
@@ -9597,6 +9601,19 @@
       "properties": {
         "viewer": { "enum": ["giver", "holder"] },
         "awaiting_decision": { "type": "boolean" },
+        "gate": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["workflow", "attempt", "state"],
+          "properties": {
+            "workflow": { "type": "string" },
+            "attempt": { "type": "integer", "minimum": 1 },
+            "state": {
+              "enum": ["queued", "running", "completed", "refused", "failed", "cancelled", "interrupted", "not_saved"]
+            },
+            "run": { "type": "string", "format": "uuid" }
+          }
+        },
         "serves": { "type": "string" },
         "mission": { "type": "string" },
         "brief": { "type": "boolean" },
@@ -9933,6 +9950,58 @@
             },
             "schema_version": {
               "const": "prowl.cli.task.move.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
+    "taskGateResponse": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "task.gate"
+            },
+            "schema_version": {
+              "const": "prowl.cli.task.gate.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/taskReadData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "task.gate"
+            },
+            "schema_version": {
+              "const": "prowl.cli.task.gate.v1"
             },
             "error": {
               "$ref": "#/$defs/error"

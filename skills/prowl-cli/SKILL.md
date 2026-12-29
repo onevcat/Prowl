@@ -219,6 +219,15 @@ Check `.data.facts.head` and `.data.facts.changed_files` when present, then
 verify the result. The numbers apply to the entire checkout. Missing facts are
 unknown. Use the exact `.data.assignment` and `.data.submission` you reviewed.
 
+If `.data.gate.state` is `queued` or `running`, wait for its notice before deciding.
+For a gated submission, pass the current `--attempt` from the gate to `task accept`, `return`,
+`move` or `cancel`. Omit it for a task without a gate or a pending assignment.
+
+Only the giver or the user may stop the gate with
+`prowl task gate <id> --assignment <n> --submission <s> --attempt <a> --cancel`.
+Use the latest `.data.gate.attempt`. A retry (`--retry` in place of `--cancel`) repeats
+the workflow. Check for side effects of the previous run before retrying.
+
 - Accept a success with `prowl task accept <id> --assignment <n> --submission <s>`.
 - Pipe a reason to `prowl task return <id> --assignment <n> --submission <s> --reason -`.
   The same task returns to its holder with a new assignment. Read the reason before

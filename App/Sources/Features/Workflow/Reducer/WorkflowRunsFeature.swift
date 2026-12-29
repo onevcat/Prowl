@@ -21,6 +21,7 @@ nonisolated struct WorkflowRunSession: Equatable, Sendable {
   let limits: WorkflowDeliveryLimits
   /// The agent that started the run, and thus the maker of each pane that the run opens.
   var maker: PaneMaker?
+  var gate: GateAttempt?
 
   init(
     run: WorkflowRun,
@@ -164,7 +165,7 @@ struct WorkflowRunsFeature {
           executor(runID: runID, batches: batches),
           perform(effects, runID: runID, session: session),
           resolvePendingStarts(&state, runID: runID, session: session),
-          statusNotice(from: nil, to: session.run, effects: effects)
+          statusNotice(from: nil, to: session, effects: effects)
         )
 
       case .executeAction(let runID, let stepID, let actionID, let inputs, let executionID):
@@ -200,7 +201,7 @@ struct WorkflowRunsFeature {
           resolvePendingStarts(&state, runID: runID, session: session),
           perform(effects, runID: runID, session: session),
           staleEventCleanup(event, session: session),
-          statusNotice(from: previous.status, to: session.run, effects: effects),
+          statusNotice(from: previous.status, to: session, effects: effects),
           holdFinishedNotice(&state, runID: runID, previous: previous.status, current: session.run.status)
         )
 
@@ -253,7 +254,7 @@ struct WorkflowRunsFeature {
           resolvePendingDeliveries(&state, runID: runID, session: session),
           resolvePendingStarts(&state, runID: runID, session: session),
           perform(effects, runID: runID, session: session),
-          statusNotice(from: previous.status, to: session.run, effects: effects),
+          statusNotice(from: previous.status, to: session, effects: effects),
           holdFinishedNotice(&state, runID: runID, previous: previous.status, current: session.run.status)
         )
 
@@ -297,9 +298,11 @@ struct WorkflowRunsFeature {
 
   private func statusNotice(
     from previous: WorkflowRunStatus?,
-    to run: WorkflowRun,
+    to session: WorkflowRunSession,
     effects: [WorkflowRunEffect]
   ) -> Effect<Action> {
+    guard session.gate == nil else { return .none }
+    let run = session.run
     guard let base = WorkflowRunNotice.statusEdge(from: previous, to: run) else {
       return .none
     }
@@ -365,6 +368,7 @@ struct WorkflowRunsFeature {
     }
     if current.status.isTerminal || revokedInFlight || revokedActivation {
       queue.fence(runID)
+      runIndex.wakeGate(runID)
     }
   }
 
@@ -683,6 +687,13 @@ struct WorkflowRunsFeature {
     let queue = queue
     // Read on the main actor right before a pane is touched: no cancel can slip in between.
     let isLive: @MainActor () -> Bool = { !queue.isStale(runID, sequence) }
+    if let gate = session.gate, effect.waitsForGate {
+      while isLive(), let wait = runIndex.gateWait(runID, gate.mission) {
+        for await _ in wait {}
+        if Task.isCancelled { return .stop }
+      }
+      guard isLive() else { return .stop }
+    }
     switch effect {
     case .awaitRoleIdle, .cancelRoleWait, .armWatchdog, .disarmWatchdog:
       // Observers never enter the ordered queue.
@@ -806,6 +817,7 @@ struct WorkflowRunsFeature {
       await send(.event(runID: runID, .continueControlFlow))
 
     case .notify(let text):
+      guard session.gate == nil else { return .continue }
       runtime.notify(
         session.worktree,
         WorkflowRuntimeNotification(
@@ -854,6 +866,7 @@ struct WorkflowRunsFeature {
     case .finished:
       queue.finish(runID)
       session.run.context.occupancy?.finish()
+      if session.gate != nil { runIndex.released(runID) }
       await Self.maintainHistory(historyOperations)
     }
     return .continue
@@ -870,6 +883,10 @@ struct WorkflowRunsFeature {
       guard session.run.status.isTerminal else { return }
       guard attempt < 2 else { break }
       try? await clock.sleep(for: .milliseconds(300))
+    }
+    if session.gate != nil {
+      runIndex.deferGateResult(row)
+      return
     }
     runtime.notify(
       session.worktree,
@@ -912,6 +929,13 @@ struct WorkflowRunsFeature {
 }
 
 extension WorkflowRunEffect {
+  nonisolated var waitsForGate: Bool {
+    switch self {
+    case .openActivation, .inject, .typeLine, .launch, .runAction: true
+    default: false
+    }
+  }
+
   /// Effects that act on a pane or the worktree for the invocation in flight, which a fence
   /// (retry / relaunch / skip / cancel / an ended run) must keep from running late; `close` is
   /// one of them because a cancel keeps every pane. Everything else — records, logs,

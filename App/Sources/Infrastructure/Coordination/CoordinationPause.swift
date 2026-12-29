@@ -107,6 +107,12 @@ extension CoordinationStore {
     }
     pauses.apply(kind, id: id)
     pausesChanged()
+    if !paused {
+      for (run, wait) in gateWaiters where !pauses.holds(wait.mission) {
+        wakeGate(run)
+      }
+      gatesChanged()
+    }
   }
 }
 

@@ -48,6 +48,7 @@ extension CoordinationStore {
       if let id = member.agentID, helped.contains(id) { activity.hasBackgroundWork = true }
       return activity
     }
+    let gates = try openGates(in: mission.id)
     return MissionFacts(
       state: mission.state, parent: try party(parentID),
       isParentGone: try parentID != Self.personID && agent(id: parentID)?.state != .live, isSeen: mission.isSeen,
@@ -70,6 +71,11 @@ extension CoordinationStore {
         case .result: .result
         }
       },
+      gateAttention: try gates.first { gate in
+        guard let run = gate.run else { return false }
+        return try workflowRun(id: run)?.state == "needs_attention"
+      }?.workflow,
+      gatePending: gates.first?.workflow,
       unseenRoles: unseenRoles, blockedRoles: blockedRoles, failedRoles: failedRoles,
       openWork: try openWork(of: mission.id))
   }

@@ -34,6 +34,7 @@ extension CoordinationStore {
         kind: .task, id: item.record.id, assignment: task?.assignment,
         submission: item.record.state == .completed ? task?.number : nil)
     }
+      + openGates(in: missionID).map(\.item)
       + openQuestions(of: missionID).map { .init(kind: .question, member: names[$0.receiver], id: $0.id) }
       + childMissions(of: missionID).map { .init(kind: .child, id: $0.id) }
   }
@@ -62,7 +63,12 @@ extension CoordinationStore {
         }
         let team = try missionMembers(of: id)
         members.formUnion(team.compactMap(\.agentID))
-        // Not a member that starts: it can be a dismissed one, and it did not come back yet.
+        for gate in try openGates(in: id) {
+          try database.run(
+            "UPDATE gate_attempts SET state = 'cancelled' WHERE task = ? AND submission = ? AND attempt = ?", gate.key)
+          try event("gate.cancelled", id: gate.task, actor: actor)
+        }
+        // A member still starting could have been dismissed before this launch.
         try saveMembersAtClose(team.filter { $0.state == .live }.map(\.id), of: id)
         if case .agent(let agentID) = mission.parent, mission.parent != closer { parents.append((agentID, id)) }
         // One withdrawal can end more than one of these questions.
