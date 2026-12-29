@@ -7,6 +7,17 @@ import XCTest
 @testable import prowl
 
 final class MissionCommandTests: XCTestCase {
+  func testMultilineSummariesExplainWhereToSendDetails() throws {
+    let text = "First\nSecond"
+    let task = TaskInput(action: .done, id: "t", assignment: 1, summary: text)
+    let report = MissionReportInput(kind: .result, outcome: .succeeded, summary: text)
+    let message = try XCTUnwrap(report.validationErrorMessage)
+    XCTAssertEqual(task.validationErrorMessage, message)
+    XCTAssertTrue(message.contains("--summary on one line"))
+    XCTAssertTrue(message.contains("prowl message <pane> --text -"))
+    XCTAssertTrue(message.contains("prowl mission report --kind progress --text -"))
+  }
+
   func testAdHocSubmitGate() throws {
     let command = ["mission", "start", "--adhoc", "--seat", "lead=A", "--seat", "dev=B"]
     func start(_ gates: [String]) throws -> MissionStartInput {

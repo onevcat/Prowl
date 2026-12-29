@@ -581,8 +581,13 @@ To review successful answers, add `--gate dev=prowl.review-loop` to
 before the worker report. A decision question goes to the lead. Only a `clean` verdict with
 verified coverage allows acceptance without a reason. Otherwise retry, return the task with
 your feedback, or give `task accept` a nonempty `--reason` explaining your decision.
+If a role reports a failed turn before delivering, the gate asks for attention immediately.
+Correct the problem and choose Retry in the workflow panel.
 The gate keeps its role panes open while it needs attention and closes them when it ends.
 The member’s pane stays open.
+
+Keep `--summary` on one line. Send details separately with `prowl message <pane> --text -`
+or, as the lead, `prowl mission report --kind progress --text -`.
 
 In a Mission a successful answer can have a submit gate.
 For a gated submission, pass the current `--attempt` from the gate to `task accept`, `return`,
@@ -1475,7 +1480,8 @@ prowl workflow schema [--action] [--json]                          # workflow or
   its frozen bundle and all runtime artifacts. The UUID remains searchable after the
   execution root is closed, moved, or deleted. See [history retention](workflows.md).
 - `read [resource-id] --run <run-uuid> --invocation <number>` retrieves the assigned
-  instruction (default) or a resource ID returned with it. Prowl checks the caller pane,
+  instruction (default) or a resource ID returned with it. An unknown ID returns the IDs
+  available to the assigned caller. Prowl checks the caller pane,
   run, and invocation against the current task assignment. A resolved assigned pane needs
   no token. When caller resolution is unavailable, use the supplied `PROWL_WORKFLOW_TOKEN=`
   prefix (or `--token`) with the exact run and invocation. A token cannot override a
