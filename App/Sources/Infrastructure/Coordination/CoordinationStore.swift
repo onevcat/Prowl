@@ -87,6 +87,8 @@ final class CoordinationStore {
     var recipient: String?
     var isReminder = false
     var hasNudge = false
+    /// A child pause can start a turn, but it must not trip the parent Mission's breaker.
+    var countsAsWake = true
     var isRedelivery = false
     /// The agent started a moment ago, so its pane can have no detected agent yet.
     var waitsForAgent = false

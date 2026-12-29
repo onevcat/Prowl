@@ -55,7 +55,10 @@ any state. Any caller can read.
   end the pause in Active Agents or the Command Palette. No agent command can end a pause. The text
   output shows this reason once. The summary starts with it and keeps the current description of the work.
 - An automatic pause puts one `mission_paused` item in the parent agent's inbox. It wakes that agent
-  once unless its own Mission is paused. The notice expires when the pause ends or the child closes.
+  once unless its own Mission is paused. This notice does not count toward any Mission's wake limit.
+  It expires when the pause ends or the child closes. Reopening does not send another notice.
+  If the automatic pause still applies, `mission reopen` says so on its first line and returns
+  `pause.individual: automatic` in JSON.
 - A permission request in a member or workflow pane adds one silent `member_blocked` inbox item
   for the lead. It does not start a turn or count as an automatic wake.
   The lead cannot answer it. When the prompt clears, the notice leaves the unread list. A read by ID

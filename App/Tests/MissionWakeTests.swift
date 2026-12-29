@@ -206,6 +206,33 @@ struct MissionWakeTests {
   }
 
   @Test(arguments: [false, true])
+  func aChildPauseDoesNotCountAsWorkForItsParent(mixed: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let parent = try await team.start(from: team.person).mission.id
+    let lead = try team.pane(of: "lead", in: parent)
+    let owner = try #require(team.agentID(lead))
+    let child = try await team.start(from: lead, place: .new(.init(repository: "repo"))).mission.id
+    try team.store.setPaused(true, missionID: parent)
+    for _ in 1...20 { try team.store.recordWake(in: child, obligations: ["item"], at: .now) }
+    let notice = try #require(try team.store.unreadInbox(for: owner).first { $0.kind == .missionPaused })
+    let other = InboxItem(id: "other", kind: .message, sender: "Peer", wake: true)
+    if mixed {
+      _ = try team.queue.enqueueInbox(other, body: "Hello", target: lead.uuidString, recipient: owner)
+    }
+    try team.store.setPaused(false, missionID: parent)
+    for _ in 1...19 { try team.store.recordWake(in: parent, obligations: ["before"], at: .now) }
+    await team.queue.flushAll()
+    let lines = team.typed.filter { $0.line.contains(notice.id) }
+    try #require(lines.count == 1)
+    #expect(lines[0].line.contains(other.id) == mixed)
+    #expect(team.store.pauses.automatic.contains(parent) == mixed)
+    if !mixed {
+      try team.store.recordWake(in: parent, obligations: ["next"], at: .now)
+      #expect(team.store.pauses.automatic.contains(parent))
+    }
+  }
+
+  @Test(arguments: [false, true])
   func aClosedMissionGetsNoWakeFromAnOutsideSessionOrALateWrite(late: Bool) async throws {
     let team = try MissionTeamFixture()
     let root = try team.openAgent("root")

@@ -90,7 +90,9 @@ A manual pause is a problem. A trip of the breaker needs the person. If both hol
 An automatic wake is one submitted line that can start a turn, not each item in a batch. Record its
 Mission, the obligations behind it, its time and whether the work changed. A poll, a held line, a
 silent notice or a restart is not a wake. A task transition, a decision or a resolved question counts
-as progress. Reading or exchanging messages does not.
+as progress. Reading or exchanging messages does not. If Prowl submits the same pointers to unread
+messages again after a turn, the new line counts as another wake. This stops a loop even when no one
+sends a new message.
 
 Pause one Mission after **20 consecutive automatic wakes without progress in 60 minutes**. Keep the
 count across restarts. Only the person can end an automatic pause, in Active Agents or the Command
@@ -105,9 +107,12 @@ one Needs You item and one notification to the person per trip, not per member o
 the automatic pause will clear that item.
 
 If an agent started the Mission, a trip also puts one `mission_paused` item in that agent's inbox.
-The notice and pause commit together. The notice wakes the parent once, not the paused child. Like a
+The notice and pause commit together. The notice wakes the parent once, not the paused child. It
+never counts toward a wake limit. If it shares a line with other work, only that work counts, once.
+Otherwise a child could cause a chain of pauses all the way to the top of the tree. Like a
 close notice, it comes from Prowl and respects the receiving Mission's own pause. Retire it on resume
-of automatic delivery or close. A session resume alone does not retire it.
+of automatic delivery or close. A session resume alone does not retire it. Reopening does not send
+another notice. The first line of the reopen receipt says if the automatic pause still applies.
 
 `waiting_reports` counts reports to the parent agent. `waiting_inbox`, when nonzero, counts other
 current queued items in member inboxes and notices about the child queued for its parent. It includes
