@@ -9,7 +9,7 @@ public enum MissionState: String, Codable, Sendable, CaseIterable {
   /// Registered. Its lead has no pane yet.
   case starting
   case running
-  /// Prowl quit while the Mission ran.
+  /// Prowl quit while the Mission ran, or the lead did not start at a reopen.
   case interrupted
   /// The parent accepted the result. The Mission still uses its worktree.
   case completed
