@@ -142,6 +142,7 @@ struct NudgeTests {
     #expect(summary(report) == ["top no_action \(task)"])
     #expect(report.first?.item.task == .init(id: task, assignment: 1, submission: nil))
     #expect(report.first?.body.contains("prowl task cancel \(task) --assignment 1") == true)
+    #expect(report.first?.body.contains("prowl task move \(task) --assignment 1 --to <pane>\n") == true)
     #expect(try agents.endTurn("lead").isEmpty)
     #expect(try agents.events("task.") == [["task.nudged", task], ["task.no_action", task]])
 

@@ -230,7 +230,7 @@ final class MissionCommandTests: XCTestCase {
           ]),
         .init(
           id: "m2", name: "Other", state: .interrupted, parent: .init(agentID: "a1"), members: [],
-          problem: "The worktree is not available."),
+          problem: "Nothing started here. The worktree is not available."),
       ])
   }
 

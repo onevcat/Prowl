@@ -436,8 +436,10 @@ class Instance(ProwlInstance):
 def load_scenario(name):
     if name == "gate-run":
         return {"trace": "gate", "roles": ["person"], "steps": [["workflow"], ["pause"]], "receipts": {}, "events": [],
-                "scripts": {"lead": {}, "dev-1": {"[Prowl] Task": [["state", "working"]],
-                                                  "[Prowl] Prepare the brief.": [["state", "working"]]}}}
+                # After a restart, the lead can get its recovery line before or after its first command.
+                "scripts": {"lead": {"[Prowl] Task": [["state", "working"]]},
+                            "dev-1": {"[Prowl] Task": [["state", "working"]],
+                                      "[Prowl] Prepare the brief.": [["state", "working"]]}}}
     scenario = json.loads((FIXTURES / f"{name}.json").read_text())
     validate(scenario)
     return scenario
