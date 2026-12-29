@@ -325,7 +325,7 @@ jobs:
         timeout-minutes: 8
         env:
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
-        run: python3 scripts/acceptance/run.py "$PWD/build/app/Debug/Prowl Debug.app" --shard "$SHARD"
+        run: python3 scripts/acceptance/run.py "$PWD/build/app/Debug/Prowl Debug.app" --foreground --shard "$SHARD"
       - name: Upload acceptance logs
         if: always() && steps.acceptance.outcome != 'skipped'
         uses: actions/upload-artifact@v4
