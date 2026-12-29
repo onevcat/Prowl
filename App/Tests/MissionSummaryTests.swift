@@ -99,12 +99,15 @@ struct MissionSummaryTests {
     var facts = MissionFacts(state: .interrupted, members: [.init(party: .lead, state: .gone)])
     func text() -> String? { MissionSummary(facts)?.text }
     #expect(text() == "Prowl quit while the Mission ran. Resume the Mission to continue.")
-    facts.isReopened = true
+    facts.interruption = .resume
+    #expect(
+      text() == "The lead started again, but its pane closed or its agent ended. Resume the Mission to continue.")
+    facts.interruption = .reopen
     #expect(text() == "The Mission opened again, but its lead did not start. Resume the lead to continue.")
     facts.members[0].state = .starting
     #expect(MissionSummary(facts)?.state == .running && text() == "The lead is starting.")
     // The same is true for a resume after a quit.
-    facts.isReopened = false
+    facts.interruption = .quit
     #expect(MissionSummary(facts)?.state == .running && text() == "The lead is starting.")
     facts = MissionFacts(members: [.init(party: .lead, state: .gone)], tasks: [.init(isBrief: true, holder: .lead)])
     #expect(text() == "The lead is gone, and its work is not finished. Resume the lead to continue.")

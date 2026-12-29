@@ -1187,6 +1187,33 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     XCTAssertTrue(json.stdout.contains("managed_hook_degraded"))
   }
 
+  func testCloseShowsItsWarningAndTheProtectedPanes() throws {
+    let closed = try CommandResponse(
+      ok: true, command: "close", schemaVersion: "prowl.cli.close.v1",
+      data: RawJSON(
+        encoding: makeLifecyclePayload(
+          resource: .pane, warnings: [.init(code: .unseenResult, message: "Nobody viewed the result.")])))
+    let (_, success) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "close-warning"), response: closed, args: ["close", "p1", "--no-color"])
+    XCTAssertEqual(success.exitCode, 0)
+    XCTAssertEqual(success.stderr, "warning: [unseen_result] Nobody viewed the result.\n")
+
+    let refused = CommandResponse(
+      ok: false, command: "close", schemaVersion: "prowl.cli.close.v1",
+      error: CommandError(
+        code: CLIErrorCode.closeProtected, message: "Prowl did not close the pane.",
+        details: try RawJSON(
+          encoding: CloseProtectedDetails(
+            panes: [.init(id: "P1", tabID: "T1", reasons: [.agentActive])],
+            workflowSteps: [.init(runID: "R1", step: "review", role: "reviewer", paneID: "P2")]))))
+    let (_, failure) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "close-protected"), response: refused, args: ["close", "p1", "--no-color"])
+    XCTAssertNotEqual(failure.exitCode, 0)
+    XCTAssertTrue(failure.stderr.contains("error [CLOSE_PROTECTED]:"), failure.stderr)
+    XCTAssertTrue(failure.stderr.contains("  pane P1: agent_active"), failure.stderr)
+    XCTAssertTrue(failure.stderr.contains("  pane P2: workflow run R1, step review, role reviewer"), failure.stderr)
+  }
+
   func testCreateProfileFailsClosedWhenTheAppOmitsLaunchMetadata() throws {
     let socketPath = temporarySocketPath(suffix: "create-profile-version-skew")
     let response = try CommandResponse(
