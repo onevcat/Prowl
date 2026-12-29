@@ -3124,9 +3124,10 @@ class GateReplay(MissionReplay):
         path = self.app.logs / self.panes["dev-1"] / "input"
 
         def token():
-            data = path.read_text() if path.exists() else ""
-            tokens = list(dict.fromkeys(re.findall(r"PROWL_WORKFLOW_TOKEN=([^ ]+)", data)))
-            return len(tokens) >= number and tokens[number - 1]
+            # The stub logs each terminal read. A chunk can end inside a UTF-8 character or a token.
+            data = path.read_bytes() if path.exists() else b""
+            tokens = list(dict.fromkeys(re.findall(rb"PROWL_WORKFLOW_TOKEN=([^ ]+) ", data)))
+            return len(tokens) >= number and tokens[number - 1].decode()
         return wait_for(f"Missing gate step {number}", token)
 
     def deliver(self, token):

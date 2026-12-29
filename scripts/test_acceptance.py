@@ -60,6 +60,29 @@ class TestMissionSignals(unittest.TestCase):
             list(run.mission_effects([step for step in steps if step[0] != "permission"]))
 
 
+class TestGateReplay(unittest.TestCase):
+    def test_waits_for_a_complete_distinct_token(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            replay = run.GateReplay(Mock(logs=Path(tmp)), run.load_scenario("the-spike"))
+            replay.panes["dev-1"] = "member"
+            path = Path(tmp) / "member" / "input"
+            path.parent.mkdir()
+            first = b"PROWL_WORKFLOW_TOKEN=first prowl workflow read "
+            # The first step repeats its token in the completion command.
+            stream = first + "— finish with: ".encode() + b"PROWL_WORKFLOW_TOKEN=first prowl workflow deliver\r"
+            stream += b"PROWL_WORKFLOW_TOKEN=second"
+
+            def poll(description, observe):
+                for end in range(len(first), len(stream) + 1):
+                    path.write_bytes(stream[:end])
+                    self.assertFalse(observe())
+                path.write_bytes(stream + b" prowl workflow read")
+                return observe()
+
+            with patch.object(run, "wait_for", poll):
+                self.assertEqual(replay.token(2), "second")
+
+
 class TestAcceptanceSignals(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(dir="/tmp")
