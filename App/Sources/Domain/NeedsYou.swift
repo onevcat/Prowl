@@ -20,9 +20,12 @@ nonisolated struct NeedsYouItem: Equatable, Identifiable, Sendable {
   var missionName: String?
   /// The outcome of the submission that waits for a decision. Nil when a text is the answer.
   var outcome: DispatchCompletionOutcome?
+  /// The gate attempt of the submission. An answer must name it too. Nil when the submission has no gate.
+  var attempt: Int?
 
-  /// A new submission of the same task is a new item for the person.
+  /// A new submission of the same task is a new item for the person, and so is a new gate attempt.
   var version: String {
+    if let attempt { return "\(id).gate-\(attempt)" }
     guard case .result = kind, let task else { return id }
     return "\(id).\(task.assignment).\(task.submission ?? 0)"
   }
@@ -58,7 +61,7 @@ nonisolated enum NeedsYouDecision: Equatable, Sendable {
   }
 
   case text(question: String, String)
-  case task(TaskInput.Action, InboxItem.TaskVersion, Subject, reason: String?)
+  case task(TaskInput.Action, InboxItem.TaskVersion, attempt: Int?, Subject, reason: String?)
 
   init?(_ answer: NeedsYouAnswer, to item: NeedsYouItem, text: String) {
     let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -66,7 +69,7 @@ nonisolated enum NeedsYouDecision: Equatable, Sendable {
     func words(_ start: String) -> Self { .text(question: item.id, text.isEmpty ? start : start + "\n" + text) }
     func decide(_ action: TaskInput.Action) -> Self? {
       let subject: Subject = if case .result = item.kind { .result } else { .question(item.id) }
-      return item.task.map { .task(action, $0, subject, reason: action == .return ? text : nil) }
+      return item.task.map { .task(action, $0, attempt: item.attempt, subject, reason: action == .return ? text : nil) }
     }
     let decision: Self? =
       switch answer {

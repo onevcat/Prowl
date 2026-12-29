@@ -89,6 +89,9 @@ the task, from its own pane, and for the person. Outside Missions it stays as it
   not as a message. The row stays with the text of the person until a click on "Dismiss".
   For a question about the return limit this includes the ID of the question: the giver can withdraw it and ask again
   about the same submission for a different reason.
+  When a gate checked the submission ([040](040-gate-attempts.md)), it includes the gate attempt too. While a new attempt
+  waits or runs, nobody can decide, so the question is not in the list. After the attempt it is there as a new item,
+  with one new notification.
 - The answers about a task use the handler of `prowl task`, and a text has the limits of `prowl message`, thus the same
   checks apply.
 - `approve` and `decline` are texts with a fixed first line. An approval stays a question: Prowl does not

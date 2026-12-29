@@ -193,17 +193,19 @@ extension CoordinationStore {
       WHERE q.receiver = ?1 AND q.state = 'open' AND (?2 = '' OR json_extract(i.header, '$.mission') = ?2)
       ORDER BY q.rowid
       """, [Self.personID, mission ?? ""]
-    ).map { row in
+    ).compactMap { row in
       guard let time = Double(row[2]) else { throw Failure.invalidRecord }
       let item = try JSONDecoder().decode(InboxItem.self, from: Data(row[3].utf8))
       var question = NeedsYouItem(
         id: row[0], kind: .question(item.questionKind ?? .judgment), time: Date(timeIntervalSinceReferenceDate: time),
         missionID: item.missionID, agentID: row[1], task: item.task,
         text: mission == nil ? try readBody(row[4]) : "")
-      if item.questionKind == .returnLimit, let id = item.task?.id,
-        case .completed(_, let outcome, _, _, _) = try dispatch(id: id)?.record
-      {
-        question.outcome = outcome
+      if item.questionKind == .returnLimit, let task = item.task {
+        let gate = try task.submission.flatMap { try latestGate(task.id, submission: $0) }
+        // Nobody can decide until the gate ends. Then the question is a new item.
+        if gate?.isOpen == true { return nil }
+        question.attempt = gate?.attempt
+        if case .completed(_, let outcome, _, _, _) = try dispatch(id: task.id)?.record { question.outcome = outcome }
       }
       return question
     }
