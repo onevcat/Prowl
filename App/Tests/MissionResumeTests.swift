@@ -320,6 +320,31 @@ struct MissionResumeTests {
     #expect(!kinds.contains(.memberGone) && !kinds.contains(.memberNewSession))
   }
 
+  /// The member looks the same before the old command and after the reopen: it is gone and has no launch.
+  @Test func anOldFailureDoesNotChangeAMissionThatOpenedAgain() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission.id
+    _ = try await team.assign("dev", "One", from: team.pane(of: "lead", in: mission))
+    let lead = try #require(try team.store.missionMembers(of: mission).first?.agentID)
+    try team.restart()
+    team.duringResume = { id, _ in if id == lead { team.holdsPreparations = true } }
+    let first = await team.runToPreparation(.resume(id: mission), from: team.person)
+    try #require(team.closer).forceClose([#require(try team.store.mission(id: mission))])
+    team.duringResume = { _, _ in }
+    team.holdsPreparations = false
+    #expect(await team.run(.reopen(id: mission), from: team.person).error == nil)
+    func members() throws -> [MissionMemberState] { try team.store.missionMembers(of: mission).map(\.state) }
+    #expect(try members() == [.live, .gone])
+    team.finishPreparation(succeeds: true)
+    let error = try #require(await first.value.error)
+    #expect(error.code == CLIErrorCode.missionStateConflict)
+    let payload = try #require(error.details).decode(as: MissionResumePayload.self)
+    // The pane of the lead belongs to the reopen.
+    #expect(payload.missions.flatMap(\.members).allSatisfy { $0.result == .failed && $0.target == nil })
+    #expect(try team.store.mission(id: mission)?.membersAtQuit.isEmpty == true)
+    #expect(try members() == [.live, .gone] && team.store.mission(id: mission)?.state == .running)
+  }
+
   /// `assign lead --resume` waits before its launch, so the lead has a place and no pane.
   @Test(arguments: [false, true])
   func aLeadThatStartsWithoutAPaneHoldsItsTree(_ namesTheChild: Bool) async throws {

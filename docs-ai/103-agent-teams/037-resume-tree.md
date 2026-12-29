@@ -37,7 +37,9 @@ agent can name a Mission that it started, or one below that. A member that start
 5. **The store is read again at each step**, because a person can close a pane or a Mission while the command waits.
    Before the Missions below start, their Mission must be open and its lead must have a pane. Otherwise their places go
    back. At the end, a member whose pane closed is `failed` and not `resumed`. A late write about a failure or a new
-   session does nothing when the Mission is closed, or when the member has a later start.
+   session does nothing after a close of the Mission, or when the member has a later start.
+6. **A close ends the command for that Mission, also when a reopen follows.** The command compares the event of the last
+   close with the one before the start. The panes of the reopen are not in its result.
 
 **The Mission that the caller named needs its lead.** When that lead has no pane at the end, or the Mission is closed,
 the command fails, and the error has the whole result. A failure in a different Mission of the tree is only in the

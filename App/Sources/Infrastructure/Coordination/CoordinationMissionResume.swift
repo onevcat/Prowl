@@ -44,11 +44,21 @@ extension CoordinationStore {
     try !database.run("SELECT 1 FROM mission_panes WHERE id = ? AND surface_id != ''", [launch.id]).isEmpty
   }
 
+  /// The event of the last close, also when the Mission is open again.
+  func lastClose(of missionID: String) throws -> String? {
+    try database.run(
+      "SELECT sequence FROM events WHERE record_id = ? AND kind = 'mission.closed' ORDER BY sequence DESC LIMIT 1",
+      [missionID]
+    ).first?.first
+  }
+
   /// The member did not start. The next resume tries again. Its giver got no digest about it, because the digest
-  /// skips a member with a place. `launch` is the place of this start, or nil when it joined an earlier one.
-  func resumeFailed(_ member: MissionMember, at launch: MissionLaunch?) throws {
+  /// skips a member with a place. `launch` is the place of this start, or nil when it joined an earlier one, and
+  /// `lastClose` is from before the start.
+  func resumeFailed(_ member: MissionMember, at launch: MissionLaunch?, lastClose: String?) throws {
     // This write can wait for a lock. A close, a dismissal or a later start of the member is newer than the failure.
-    guard try mission(id: member.missionID)?.state != .closed,
+    // The member can look the same after a close and a reopen.
+    guard try self.lastClose(of: member.missionID) == lastClose,
       let current = try missionMembers(of: member.missionID).first(where: { $0.id == member.id }),
       current.state == .gone, current.launchID == launch?.id || current.launchID == member.launchID
     else { return }
