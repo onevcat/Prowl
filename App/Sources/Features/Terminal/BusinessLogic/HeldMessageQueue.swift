@@ -114,10 +114,14 @@ final class HeldMessageQueue {
   /// The panes that Prowl opened for an agent whose first turn did not begin yet.
   private var launches: [String: (date: Date, isSeen: Bool)] = [:]
   static let launchGrace: TimeInterval = 60
+  /// `activity(in:)` can have a new value for an agent. A store commit reports the rest.
+  var activityChanged: () -> Void = {}
   private var background: Set<String> = []
   private var working: Set<String> = []
   /// They show a prompt. The turn did not end, so they are also in `working`.
   private var blocked: Set<String> = []
+  private var permissions: [String: String] = [:]
+  private var failed: Set<String> = []
   private var awaitingTurnEnd: [String: [Message]] = [:]
   // A full queue defers reminders until older entries leave. Never displace a task.
   private var dueReminders: [String: [Message]] = [:]
@@ -363,22 +367,41 @@ final class HeldMessageQueue {
   /// Prowl opened a pane for an agent. Its first state comes later, or never when the command fails.
   func agentLaunched(in target: String, at date: Date = .now) {
     launches[target] = (date, false)
+    activityChanged()
+  }
+
+  /// The time until the next launch is over. Then its agent is unseen, or it stopped.
+  func timeToLaunchEnd(at date: Date = .now) -> TimeInterval? {
+    launches.values.map { Self.launchGrace - date.timeIntervalSince($0.date) }.filter { $0 > 0 }.min()
   }
 
   /// The target's agent changed: try its messages now rather than at the next tick.
   func targetChanged(
-    _ target: String, state: AgentDisplayState, hookCountsTurns: Bool = false,
+    _ target: String, state: AgentDisplayState, reason: AgentStateDecisionReason? = nil, hookCountsTurns: Bool = false,
+    at date: Date = .now,
     turnEnd: () -> AgentTurnEnd = { .finished }
   ) {
-    if [.working, .done].contains(state) { launches[target] = nil } else { launches[target]?.isSeen = true }
+    defer { activityChanged() }
+    if [.working, .done].contains(state) {
+      launches[target] = nil
+    } else if let launch = launches[target], !launch.isSeen {
+      // An agent that comes late did not have its time for the first turn.
+      let isLate = date.timeIntervalSince(launch.date) >= Self.launchGrace
+      launches[target] = (isLate ? date : launch.date, true)
+    }
     let end = turns[target, default: .init()].displayed(state, hookCounts: hookCountsTurns, end: turnEnd)
     if let end {
       if end == .settled { background.remove(target) }
       turnEnded(target, end)
     }
     if state == .blocked { blocked.insert(target) } else { blocked.remove(target) }
+    let permission =
+      reason == .programStatus(.blocked(.permission)) || reason == .programStatus(.childBlocked(.permission))
+    permissionChanged(in: target, active: state == .blocked && permission)
     switch state {
-    case .working: working.insert(target)
+    case .working:
+      failed.remove(target)
+      working.insert(target)
     case .blocked: break
     case .idle, .done:
       if working.remove(target) != nil, let pending = awaitingTurnEnd.removeValue(forKey: target) {
@@ -387,6 +410,23 @@ final class HeldMessageQueue {
       }
     }
     flushSoon(target)
+  }
+
+  /// A prompt is a level, not a new request on each screen update. A delayed write must still belong to it.
+  private func permissionChanged(in target: String, active: Bool) {
+    guard let store, let pane = UUID(uuidString: target) else { return }
+    if active {
+      guard permissions[target] == nil else { return }
+      let id = UUID().uuidString
+      permissions[target] = id
+      let failure = "Could not notify the lead of a permission request."
+      pendingWrites.save(id: id, onFailure: failure, retry: .afterAnyFailure) { [weak self] in
+        guard self?.permissions[target] == id else { return }
+        try store.notifyLeadOfPermission(at: pane, id: id)
+      }
+    } else if let id = permissions.removeValue(forKey: target) {
+      store.endPermissionNotice(id: id, pendingWrites: pendingWrites)
+    }
   }
 
   /// What the agent of the pane does now, as far as its screen and its hooks tell.
@@ -399,11 +439,12 @@ final class HeldMessageQueue {
     return .init(
       launch: launch, isWorking: working.contains(target),
       hasBackgroundWork: background.contains(target), isBlocked: blocked.contains(target),
-      heldMessages: delivering.contains(target) ? 0 : messages(for: target).count)
+      failed: failed.contains(target), heldMessages: delivering.contains(target) ? 0 : messages(for: target).count)
   }
 
   /// The hook of a runtime that names its turns reports the end of one.
   func hookEndedTurn(_ target: String, turn: AgentTurnTracker.Turn, end: AgentTurnEnd) {
+    defer { activityChanged() }
     launches[target] = nil
     let owner = inboxOwner(target)
     let waiting = turns[target, default: .init()].hookEnded(turn) { unread($0, for: owner) }
@@ -416,6 +457,11 @@ final class HeldMessageQueue {
   private func turnEnded(
     _ target: String, _ end: AgentTurnEnd, hasBackgroundWork: Bool = false, except waiting: Set<String> = []
   ) {
+    switch end {
+    case .failed: failed.insert(target)
+    case .finished, .interrupted: failed.remove(target)
+    case .settled: break
+    }
     guard let owner = inboxOwner(target), let pane = UUID(uuidString: target), !awaitingRecovery(pane) else { return }
     reclaimSpace(target)
     // A held child must not make every turn of the parent stop counting. A line from another
@@ -436,9 +482,10 @@ final class HeldMessageQueue {
   }
 
   /// The agent has the line of a task. The line is not an inbox item, so nothing records a read.
-  func taskDelivered(_ id: String, to target: String) {
+  func taskDelivered(_ id: String, to target: String, recovered: Bool = false) {
     turns[target]?.delivered(id, at: .now)
-    guard let task = tasks?.snapshot(dispatchID: id)?.binding?.task, task.mission != nil else { return }
+    guard let binding = tasks?.snapshot(dispatchID: id)?.binding, binding.task?.mission != nil else { return }
+    if !recovered { recordWake(for: binding.agentID, obligations: [id]) }
     tasks?.recordTaskEvent("task.delivered", of: id, actor: "app")
   }
 
@@ -637,7 +684,7 @@ final class HeldMessageQueue {
   private func taskSubmitted(_ message: Message) {
     tasks?.submittedResumedPointer(message.id, assignment: message.assignment)
     if message.isRedelivery { recordRedelivery(message.target) }
-    taskDelivered(message.id, to: message.target)
+    taskDelivered(message.id, to: message.target, recovered: message.isRedelivery)
   }
 
   /// nil means the target is still busy. A discarded paste stays unread and is
@@ -665,9 +712,23 @@ final class HeldMessageQueue {
         finishSilent(silent, submitted: false)
         return []
       }
+      let obligations = batch.filter(\.countsAsWake).map(\.id)
+      if !obligations.isEmpty { recordWake(for: first.recipient, obligations: obligations) }
       recordBatch(batch)
       finishSilent(silent, submitted: true)
       return ids
+    }
+  }
+
+  private func recordWake(for agentID: String?, obligations: [String]) {
+    // The agent belongs to one Mission for life. Its pane can disappear before the write succeeds.
+    guard let store, let agentID else { return }
+    let time = Date.now
+    pendingWrites.save(
+      id: "wake:" + UUID().uuidString, onFailure: "Could not record an automatic wake.", retry: .afterAnyFailure
+    ) {
+      guard let member = try store.missionMember(agentID: agentID) else { return }
+      try store.recordWake(in: member.missionID, obligations: obligations, at: time)
     }
   }
 
@@ -807,6 +868,8 @@ final class HeldMessageQueue {
     launches[target] = nil
     working.remove(target)
     blocked.remove(target)
+    failed.remove(target)
+    permissionChanged(in: target, active: false)
     let hadBackgroundWork = background.remove(target) != nil
     awaitingTurnEnd[target] = nil
     collectingNotices.remove(target)
@@ -879,6 +942,7 @@ enum InboxPointer {
   static func message(_ item: InboxItem, recipient: String, target: String) -> CoordinationStore.HeldMessage {
     .init(
       id: item.id, sender: item.sender, target: target, text: line([item.id]), recipient: recipient,
-      hasNudge: [.question, .submission, .reminder].contains(item.kind))
+      hasNudge: [.question, .submission, .reminder, .missionPaused].contains(item.kind),
+      countsAsWake: item.kind != .missionPaused)
   }
 }

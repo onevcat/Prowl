@@ -18,6 +18,7 @@ nonisolated private struct MissionBody: Codable, Equatable {
   var membersAtQuit: [String]?
   /// The agents that were its parent before the person gave it a different one.
   var formerParents: [String]?
+  var wakes: MissionWakes?
 }
 
 /// Missions, their members and their panes (docs-ai 103.029).
@@ -138,7 +139,7 @@ extension CoordinationStore {
   /// The person saw the end of a completed Mission. It stays seen after a quit.
   func markMissionSeen(_ id: String) throws {
     guard let mission = try mission(id: id), mission.state == .completed, !mission.isSeen else { return }
-    try setSeen(true, of: id)
+    try database.transaction { try setSeen(true, of: id) }
   }
 
   func setSeen(_ isSeen: Bool, of id: String) throws {
@@ -160,6 +161,7 @@ extension CoordinationStore {
       {
         try event("member.gone", id: row[0], actor: actor)
       }
+      try retirePermissionNotice()
       try saveMembersAtQuit()
       interruptedWorkflowPanes = try openMissions().flatMap { mission in
         try missionWorkflowPanes(of: mission.id).map { (mission.id, $0.pane) }
@@ -244,6 +246,7 @@ extension CoordinationStore {
       try database.run(
         "UPDATE mission_members SET agent_id = ?1 WHERE id = ?2 AND agent_id IN ('', ?1)", [agentID, memberID])
       try requireChange()
+      try retireAbsenceNotices(of: agentID)
       try setDismissed(false, memberID: memberID, of: mission.id)
       try event("member.started", id: memberID, actor: Self.actor)
       // The lead brings a new Mission to life, and one that a quit interrupted.
@@ -364,6 +367,48 @@ extension CoordinationStore {
     guard next != body else { return }
     guard let text = String(data: try JSONEncoder().encode(next), encoding: .utf8) else { throw Failure.invalidRecord }
     try database.run("UPDATE missions SET body = ? WHERE id = ?", [text, missionID])
+  }
+
+  /// Keep the window in the Mission row. A wake and the pause it causes commit together.
+  func recordWake(in id: String, obligations: [String], at time: Date) throws {
+    guard !pauses.automatic.contains(id), !obligations.isEmpty else { return }
+    var pausesNow = false
+    var notice: TaskNotice?
+    try database.transaction {
+      // A session can run outside its closed Mission. Its agent ID still identifies the old member.
+      guard let mission = try mission(id: id), mission.state != .closed else { return }
+      try updateBody(of: id) { body in
+        var wakes = body.wakes ?? MissionWakes()
+        pausesNow = wakes.append(obligations, at: time)
+        body.wakes = wakes
+      }
+      guard pausesNow else { return }
+      try event("mission.paused", id: id, actor: "app", at: time)
+      if case .agent(let parent) = mission.parent {
+        var item = InboxItem(id: UUID().uuidString, kind: .missionPaused, sender: "Prowl", wake: true)
+        item.missionID = id
+        try insertInbox(item, for: parent, name: "", actor: "app")
+        notice = TaskNotice(recipient: parent, item: item, body: "")
+      }
+    }
+    if pausesNow {
+      pauses.apply("mission.paused", id: id, automatic: true)
+      pausesChanged()
+      if let notice { offerQuestion(notice) }
+    }
+  }
+
+  /// Part of the transaction that changed the task or resolved the question. A restart is not progress.
+  func recordProgress(in id: String) throws {
+    try updateBody(of: id) {
+      var wakes = $0.wakes ?? MissionWakes()
+      wakes.madeProgress()
+      $0.wakes = wakes
+    }
+  }
+
+  func resetWakes(in id: String) throws {
+    try updateBody(of: id) { $0.wakes = MissionWakes(startingAt: .now) }
   }
 
   /// Also a member that was starting again. One that did not come back since the quit before stays in the list.

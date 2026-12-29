@@ -855,7 +855,8 @@ enum OutputRenderer {
   }
 
   static func missionReopenText(_ payload: MissionReopenPayload) -> String {
-    var lines = ["Reopened the Mission \(payload.mission). It has no open task."]
+    let pauseNote = payload.pause?.individual == .automatic ? " The automatic pause is still in effect." : ""
+    var lines = ["Reopened the Mission \(payload.mission).\(pauseNote) It has no open task."]
     lines += payload.members.map { member in
       let place = member.target.map { "pane \($0.pane.id)" } ?? "gone"
       return "  \(member.name): \(place)" + (member.problem.map { ". \($0)" } ?? "")

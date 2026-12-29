@@ -269,6 +269,8 @@ extension CoordinationStore {
       try event(late ? "question.late" : "question.answered", id: id, actor: Self.actor)
       try insertInbox(item, for: original.asker, name: name, actor: Self.actor)
       if !late {
+        let missions = try [original.asker, agent].compactMap { try missionMember(agentID: $0)?.missionID }
+        for mission in Set(missions) { try recordProgress(in: mission) }
         if let child = try child(of: id), child.state == .open {
           withdrawals = try withdrawChain(from: child, actor: Self.actor, caller: agent)
         }

@@ -108,6 +108,7 @@ struct WorktreeDetailView: View {
         actionTargetWorktree: actionTargetWorktree, hasActiveTerminalTarget: hasActiveTerminalTarget)
     }
     .environment(historyStore)
+    .environment(store.scope(state: \.needsYou, action: \.needsYou))
     .environment(toolbarPopovers)
     .task { loadWorkflowHistory(context: historyContext, runs: state.workflowRuns.sessions.values.map(\.run)) }
     .onChange(of: historyContext) { _, context in historyStore.send(.context(context)) }

@@ -44,6 +44,7 @@ feature inventory the user has to decode.
 | **Blocked** | A **Blocked** cell below the bar. Blocked cells sort before Done. |
 | **Done** | A **Done** cell while the entry is still unviewed in Active Agents. |
 | **Idle** | Listed in the expanded roster; may also appear as a quiet icon in the compact cluster. |
+| **Waiting** | The label of a Done or Idle agent of a Mission that waits for a different agent or for you. It counts as Done or Idle. |
 
 The leading part of the bar lists how many agents are in each state, in attention order
 (blocked, done, working, idle), each as a state-colored symbol and a number; states with no agents

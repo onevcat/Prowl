@@ -89,8 +89,9 @@ struct AppFeatureDockTests {
     }
     store.exhaustivity = .off
 
-    await store.send(.terminalEvent(.notificationIndicatorChanged(count: 2))) {
+    await store.send(.terminalEvent(.notificationIndicatorChanged(count: 2, dockCount: 2))) {
       $0.notificationIndicatorCount = 2
+      $0.dockCount = 2
     }
     await store.finish()
 
@@ -110,8 +111,9 @@ struct AppFeatureDockTests {
     }
     store.exhaustivity = .off
 
-    await store.send(.terminalEvent(.notificationIndicatorChanged(count: 3))) {
+    await store.send(.terminalEvent(.notificationIndicatorChanged(count: 3, dockCount: 3))) {
       $0.notificationIndicatorCount = 3
+      $0.dockCount = 3
     }
     await store.finish()
 
@@ -131,7 +133,7 @@ struct AppFeatureDockTests {
     }
     store.exhaustivity = .off
 
-    await store.send(.terminalEvent(.notificationIndicatorChanged(count: 0)))
+    await store.send(.terminalEvent(.notificationIndicatorChanged(count: 0, dockCount: 0)))
     await store.finish()
 
     #expect(badges.value == [0])

@@ -1,3 +1,4 @@
+import ComposableArchitecture
 import SwiftUI
 
 struct RepoHeaderRow: View {
@@ -83,6 +84,20 @@ struct RepoHeaderTabCountBadge: View {
         terminalManager: terminalManager
       )
     )
+  }
+}
+
+/// The mark of a folder or a workspace. A Git worktree shows it in its own row.
+struct RepoHeaderMissionMark: View {
+  let worktreeID: Worktree.ID
+  let store: StoreOf<RepositoriesFeature>
+
+  var body: some View {
+    if let alert = store.missions.alert(in: worktreeID) {
+      MissionAttentionMark(attention: alert)
+        .font(.caption)
+        .help("A Mission in this folder: \(alert.label)")
+    }
   }
 }
 
