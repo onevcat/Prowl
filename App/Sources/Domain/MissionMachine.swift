@@ -15,6 +15,8 @@ nonisolated struct MissionMachine {
     case close(openChildren: [String])
     /// The places of the members are reserved. The lead then brings it to `running`.
     case reopen
+    /// The lead lost its pane before the reopen was complete.
+    case reopenFailed
   }
 
   let state: MissionState
@@ -26,14 +28,15 @@ nonisolated struct MissionMachine {
       guard children.isEmpty else { throw MissionRefusal.openChildren(children) }
       return .closed
     case (.leadStarted, .starting), (.leadStarted, .interrupted), (.newTask, .completed): return .running
-    case (.restart, .running), (.reopen, .closed): return .interrupted
+    case (.restart, .running), (.reopen, .closed), (.reopenFailed, .running): return .interrupted
     // The person can accept a result while the lead is not resumed. A close stays final.
     case (.accepted, .running), (.accepted, .interrupted): return .completed
     case (.leadStarted, .running), (.leadStarted, .completed),
       (.newTask, .running), (.newTask, .starting), (.newTask, .interrupted), (.accepted, .completed),
       (.restart, .interrupted),
       (.restart, .completed),
-      (.restart, .closed), (.accepted, .closed):
+      (.restart, .closed), (.accepted, .closed), (.reopenFailed, .interrupted),
+      (.reopenFailed, .completed):
       return nil
     default: throw MissionRefusal.wrongState(state)
     }
