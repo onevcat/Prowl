@@ -130,7 +130,7 @@ extension CoordinationStore {
   func holdsDelivery(of item: InboxItem) throws -> Bool {
     guard !pauses.isEmpty else { return false }
     // These notices come from Prowl, not from the child. The receiving pane still respects its own pause.
-    if item.kind == .missionClosed || item.kind == .missionPaused { return false }
+    if [.missionClosed, .missionReassigned, .missionPaused].contains(item.kind) { return false }
     if let id = item.missionID, pauses.holds(id) { return true }
     if let task = item.task, try holdsTask(task.id) { return true }
     if let sender = item.senderAgentID, let member = try openMissionMember(agentID: sender) {

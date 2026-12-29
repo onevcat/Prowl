@@ -153,7 +153,7 @@ extension CoordinationStore {
     guard let (item, name) = try inboxEntry(id: id, for: agentID) else { return nil }
     // A missing file must leave the item unread.
     var body =
-      [.withdrawal, .noAnswer, .resultVoid, .missionClosed, .missionPaused].contains(item.kind)
+      [.withdrawal, .noAnswer, .resultVoid, .missionClosed, .missionReassigned, .missionPaused].contains(item.kind)
       ? "" : try readBody(name)
     if item.historical == true {
       body = try historicalBody(item)
@@ -195,6 +195,9 @@ extension CoordinationStore {
     if item.kind == .missionPaused { return "This automatic pause notice is no longer current." }
     if item.kind == .memberBlocked { return "This permission request is no longer active." }
     if item.kind == .memberGone { return "The member returned after this notice. Check the current Mission status." }
+    if item.kind == .missionAdopted || item.kind == .missionReassigned {
+      return "The Mission got a new parent again after this notice. Check the current Mission status."
+    }
     let note = "Historical submission. No decision required for this version."
     guard let version = item.task, let number = version.submission, number > 0,
       let binding = try database.run("SELECT binding FROM dispatches WHERE id = ?", [version.id]).first?.first,

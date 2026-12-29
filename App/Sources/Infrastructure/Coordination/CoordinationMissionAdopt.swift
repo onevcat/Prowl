@@ -5,23 +5,37 @@ import ProwlCLIShared
 nonisolated struct MissionAdoption {
   /// The tasks that have a new giver.
   let tasks: [AgentDispatchSnapshot]
+  /// The one for the former parent is not here: it has no pane, and reads the item when it is back.
   let notice: TaskNotice
 }
 
 /// What moves to the new parent. The person sees it before the decision.
 nonisolated struct MissionHandover: Equatable {
+  struct Child: Equatable {
+    /// A later Mission can have the same name.
+    let id: String
+    let name: String
+  }
+
   /// The open brief, also when its result waits.
   var brief: String?
   /// The result of the brief that has no decision.
   var result: InboxItem.TaskVersion?
   /// The open questions to the parent, the oldest first.
   var questions: [String] = []
+  /// All open Missions below it, from the top down.
+  var childMissions: [Child] = []
 }
 
 extension CoordinationStore {
   func handover(of mission: MissionRecord) throws -> MissionHandover {
     guard case .agent(let parent) = mission.parent else { return .init() }
     var handover = MissionHandover()
+    var level = try childMissions(of: mission.id)
+    while !level.isEmpty {
+      handover.childMissions += level.map { .init(id: $0.id, name: $0.name) }
+      level = try level.flatMap { try childMissions(of: $0.id) }
+    }
     if let brief = try currentBrief(of: mission.id) {
       handover.brief = brief.record.id
       if brief.record.state == .completed, let task = brief.binding?.task {
@@ -70,7 +84,12 @@ extension CoordinationStore {
     let handover = try handover(of: mission)
     var item = InboxItem(id: UUID().uuidString, kind: .missionAdopted, sender: "Prowl", wake: true)
     item.missionID = id
-    let body = Self.adoptionText(mission, handover)
+    var farewell = InboxItem(id: UUID().uuidString, kind: .missionReassigned, sender: "Prowl", wake: true)
+    farewell.missionID = id
+    // The brief is a task that a member of that Mission gave, so it is open work there.
+    let seat = try handover.brief == nil ? nil : missionMember(agentID: agentID)
+    let own = try seat.flatMap { try self.mission(id: $0.missionID) }
+    let body = Self.adoptionText(mission, handover, own: own)
     try writeBody(body) { name in
       let now = Date()
       try database.run(
@@ -86,9 +105,11 @@ extension CoordinationStore {
       try requireChange()
       if let brief = handover.brief { try moveBrief(brief, from: former, to: (agentID, pane)) }
       try moveQuestions(handover.questions, about: handover.brief, from: former, to: agentID)
+      try retireParentNotices(of: id, former: former, parent: agentID)
       try moveInbox(of: id, brief: handover.brief, from: former, to: agentID)
       try event("mission.adopted", id: id, actor: actor, at: now)
       try insertInbox(item, for: agentID, name: name, actor: actor)
+      try insertInbox(farewell, for: former, name: "", actor: actor)
     }
     missionListChanged()
     return .init(
@@ -173,11 +194,23 @@ extension CoordinationStore {
     }
   }
 
+  /// An unread notice about an earlier change of the parent is not correct now.
+  private func retireParentNotices(of missionID: String, former: String, parent: String) throws {
+    try database.run(
+      """
+      UPDATE inbox_items SET header = json_set(header, '$.historical', json('true'))
+      WHERE json_extract(header, '$.mission') = ?1 AND json_extract(header, '$.state') != 'read'
+        AND ((agent_id = ?2 AND json_extract(header, '$.kind') = 'mission_adopted')
+          OR (agent_id = ?3 AND json_extract(header, '$.kind') = 'mission_reassigned'))
+      """, [missionID, former, parent])
+  }
+
   /// The items keep their IDs and are not typed again: the notice of the adoption names what waits.
   private func moveInbox(of missionID: String, brief: String?, from former: String, to parent: String) throws {
     let items = try database.run(
       """
-      SELECT i.id FROM inbox_items i WHERE i.agent_id = ?1 AND json_extract(i.header, '$.kind') != 'reminder' AND (
+      SELECT i.id FROM inbox_items i WHERE i.agent_id = ?1
+        AND json_extract(i.header, '$.kind') NOT IN ('reminder', 'mission_adopted', 'mission_reassigned') AND (
         EXISTS (SELECT 1 FROM questions q WHERE q.id = i.id AND q.state = 'open' AND q.receiver = ?2)
         OR (json_extract(i.header, '$.state') != 'read' AND json_extract(i.header, '$.mission') = ?3)
         OR (json_extract(i.header, '$.kind') = 'submission' AND EXISTS (
@@ -246,7 +279,9 @@ extension CoordinationStore {
     return text
   }
 
-  private static func adoptionText(_ mission: MissionRecord, _ handover: MissionHandover) -> String {
+  private static func adoptionText(
+    _ mission: MissionRecord, _ handover: MissionHandover, own: MissionRecord?
+  ) -> String {
     var lines = [
       "The person made you the parent of the Mission \(mission.id) (\(mission.name)). Its former parent is gone.",
       "You give it work, answer its lead, and decide about its results. Read its state first:",
@@ -262,6 +297,11 @@ extension CoordinationStore {
       lines.append(
         "A result of this brief waits for your decision (assignment \(result.assignment), submission "
           + "\(result.submission ?? 0)). Verify it, then accept it or return it with a reason.")
+    }
+    if let own {
+      lines.append(
+        "Until you accept this brief, it is also open work of your own Mission \(own.id) (\(own.name)): "
+          + "that Mission cannot report its result before.")
     }
     if !handover.questions.isEmpty {
       lines.append("These questions wait for your answer:")

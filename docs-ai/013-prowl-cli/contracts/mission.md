@@ -296,7 +296,9 @@ kind `mission_closed`, which wakes it.
 
 When the parent agent of a Mission is gone, the person can make a different agent the parent in the app. There is no
 command for this. The new parent gets one inbox item of the kind `mission_adopted`, which wakes it and names the brief,
-the result and the questions that wait. The log of the Mission has the event `mission.adopted`. A command of the former
+the result and the questions that wait. When the new parent is in a Mission itself, the brief is open work of that
+Mission too, and the item says so. The former parent gets one item of the kind `mission_reassigned`, which it reads when
+it is back. The log of the Mission has the event `mission.adopted`. A command of the former
 parent then fails, and the message names the current parent.
 
 ## `prowl mission reopen <id>`
