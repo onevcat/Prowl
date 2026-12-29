@@ -183,6 +183,90 @@ struct SidebarMissionsFeatureTests {
     #expect(agents.first?.state == .idle)
   }
 
+  // MARK: - A lead or a parent that is gone
+
+  private static func lost(_ id: String = "a", isParentGone: Bool = false) throws -> MissionRow {
+    var row = try row(id)
+    (row.recoveries, row.isParentGone) = ([.newSession, .resumeLead], isParentGone)
+    return row
+  }
+
+  @Test func aSecondClickWaitsForTheFirstRecovery() async throws {
+    let calls = LockIsolated<[String]>([])
+    let (answers, answer) = AsyncStream.makeStream(of: String?.self)
+    let store = makeStore([try Self.lost()])
+    store.dependencies.terminalClient.recoverMission = { id, recovery in
+      calls.withValue { $0.append("\(id) \(recovery)") }
+      for await failure in answers { return failure }
+      return nil
+    }
+    // The row does not offer it.
+    await store.send(.recoveryTapped("a", .resumeMission))
+    await store.send(.recoveryTapped("a", .resumeLead)) { $0.recovering = ["a"] }
+    await store.send(.recoveryTapped("a", .newSession))
+    answer.yield("No session")
+    await store.receive(\.recoveryFinished) {
+      $0.recovering = []
+      $0.failures = ["a": "No session"]
+    }
+    // The next click starts without the old failure.
+    await store.send(.recoveryTapped("a", .newSession)) {
+      $0.recovering = ["a"]
+      $0.failures = [:]
+    }
+    answer.yield(nil)
+    await store.receive(\.recoveryFinished) { $0.recovering = [] }
+    #expect(calls.value == ["a resumeLead", "a newSession"])
+  }
+
+  @Test func aFailureGoesWithItsCause() async throws {
+    let store = makeStore([])
+    store.exhaustivity = .off
+    for rows in [[try Self.row("a")], []] {
+      await store.send(.rowsChanged([try Self.lost()]))
+      await store.send(.recoveryFinished("a", failure: "No session"))
+      #expect(store.state.failures == ["a": "No session"])
+      await store.send(.rowsChanged(rows))
+      #expect(store.state.failures.isEmpty)
+    }
+    // The Mission closed during the click.
+    await store.send(.recoveryFinished("a", failure: "No session"))
+    #expect(store.state.failures.isEmpty)
+  }
+
+  private static func offer(_ agents: [String], questions: [String] = []) -> MissionAdoptionOffer {
+    .init(
+      missionID: "a", missionName: "a", handover: .init(questions: questions),
+      candidates: agents.map { .init(id: $0, surfaceID: UUID(), runtime: "claude", branch: "main") })
+  }
+
+  @Test func theSheetMovesAMissionOnlyAfterTheClick() async throws {
+    let (old, new) = (Self.offer(["x", "y"]), Self.offer(["y"], questions: ["q"]))
+    let offers = LockIsolated([old, new])
+    let calls = LockIsolated<[String]>([])
+    let store = makeStore([try Self.lost(isParentGone: true), try Self.lost("b")])
+    store.dependencies.terminalClient.missionAdoption = { _ in offers.withValue { $0.removeFirst() } }
+    store.dependencies.terminalClient.adoptMission = { offer, agent in
+      calls.withValue { $0.append("\(offer.handover.questions.count) \(agent)") }
+      return offer == old ? "It changed" : nil
+    }
+    await store.send(.newParentTapped("b"))
+    await store.send(.newParentTapped("a"))
+    await store.receive(\.adoptionOffered) { $0.adoption = .init(offer: old) }
+    await store.send(.adoption(.presented(.confirmTapped)))
+    await store.send(\.adoption.binding.selection, "y") { $0.adoption?.selection = "y" }
+    #expect(calls.value.isEmpty)
+    await store.send(.adoption(.presented(.confirmTapped)))
+    // The person reads the new facts before the second click.
+    await store.receive(\.adoption.presented.adoptionFailed) {
+      $0.adoption?.offer = new
+      $0.adoption?.failure = "It changed"
+    }
+    await store.send(.adoption(.presented(.confirmTapped))) { $0.adoption?.failure = nil }
+    await store.receive(\.adoption.dismiss) { $0.adoption = nil }
+    #expect(calls.value == ["0 y", "1 y"])
+  }
+
   // MARK: - Views
 
   private func height(_ view: some View) -> CGFloat {
@@ -207,6 +291,16 @@ struct SidebarMissionsFeatureTests {
     let all = height(SidebarMissionsFeature.State(rows: rows), agent: agent)
     let open = height(SidebarMissionsFeature.State(rows: rows, expandedIDs: ["a"]), agent: agent)
     #expect(agentRow > 0 && all > agentRow && open > all)
+    // Only the open row has the buttons.
+    let lost = [try Self.lost(isParentGone: true)]
+    let plain = height(SidebarMissionsFeature.State(rows: [try Self.row("a")], expandedIDs: ["a"]), agent: agent)
+    let buttons = height(SidebarMissionsFeature.State(rows: lost, expandedIDs: ["a"]), agent: agent)
+    let failed = height(
+      SidebarMissionsFeature.State(rows: lost, expandedIDs: ["a"], failures: ["a": "No session"]), agent: agent)
+    #expect(plain < buttons && buttons < failed)
+    #expect(
+      height(SidebarMissionsFeature.State(rows: lost), agent: agent)
+        == height(SidebarMissionsFeature.State(rows: [try Self.row("a")]), agent: agent))
   }
 
   @Test func theSettingIsThereOnlyWithTheSwitch() {

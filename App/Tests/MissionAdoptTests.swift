@@ -320,4 +320,64 @@ struct MissionAdoptTests {
     await team.queue.flushAll()
     #expect(lines(in: next).count == before + 1)
   }
+
+  /// The next automatic pause is news for the new parent only.
+  @Test func theNewParentGetsTheAutomaticPause() async throws {
+    team.close(root)
+    _ = try team.openAgent("next")
+    try await adopt(by: "next")
+    for index in 1...20 { try team.store.recordWake(in: mission, obligations: ["item-\(index)"], at: .now) }
+    #expect(team.store.pauses.automatic.contains(mission))
+    func notices(_ agent: String) throws -> Int {
+      try team.store.unreadInbox(for: agent).count { $0.kind == .missionPaused }
+    }
+    #expect(try notices("next") == 1 && notices("root") == 0)
+  }
+
+  // MARK: - The sheet
+
+  private var desk: MissionAdoptionDesk { .init(tasks: team.dispatches) }
+
+  @Test func theSheetSaysWhatMovesAndWhoCanBeTheParent() async throws {
+    _ = try await team.report("Done", from: lead)
+    _ = try await ask()
+    let next = try team.openAgent("next")
+    _ = try team.openAgent("unknown", sessionID: nil)
+    // The parent is there, so nobody can take its place.
+    #expect(desk.offer(for: mission)?.candidates.isEmpty == true)
+    team.close(root)
+    let offer = try #require(desk.offer(for: mission))
+    // Not the lead: it is in the Mission.
+    #expect(offer.candidates.map(\.id) == ["next"] && offer.candidates[0].surfaceID == next)
+    #expect(offer.brief == "Ship it" && offer.handover.brief == brief)
+    #expect(offer.moves.count == 4 && offer.moves[1].contains("Ship it"))
+    #expect(offer.moves[2].hasPrefix("1 result") && offer.moves[3].hasPrefix("1 question"))
+    #expect(try parent() == .agent(agentID: "root"))
+    #expect(desk.adopt(offer, by: "next") == nil)
+    #expect(try parent() == .agent(agentID: "next"))
+    #expect(try team.log(mission).last == "mission.adopted")
+  }
+
+  /// The person decided about other work than the one that would move now.
+  @Test func nothingMovesWhenTheWorkChangedSinceTheSheetOpened() async throws {
+    team.close(root)
+    _ = try team.openAgent("next")
+    let offer = try #require(desk.offer(for: mission))
+    _ = try await ask()
+    let before = try records()
+    #expect(desk.adopt(offer, by: "next")?.contains("changed") == true)
+    #expect(try records() == before)
+    let current = try #require(desk.offer(for: mission))
+    #expect(current.handover.questions.count == 1 && desk.adopt(current, by: "next") == nil)
+  }
+
+  @Test func nothingMovesWhenTheParentCameBackSinceTheSheetOpened() throws {
+    team.close(root)
+    _ = try team.openAgent("next")
+    let offer = try #require(desk.offer(for: mission))
+    _ = try team.resumeOutside("root")
+    let before = try records()
+    #expect(desk.adopt(offer, by: "next")?.contains("is back") == true)
+    #expect(try records() == before)
+  }
 }

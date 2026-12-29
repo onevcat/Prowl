@@ -557,6 +557,15 @@ struct ProwlApp: App {
       markMissionSeen: { missionID in
         terminalManager.missionList.markSeen(missionID)
       },
+      recoverMission: { missionID, recovery in
+        await terminalManager.needsYou.recover(missionID, recovery)
+      },
+      missionAdoption: { missionID in
+        MissionAdoptionDesk(tasks: terminalManager.agentDispatchStore).offer(for: missionID)
+      },
+      adoptMission: { offer, agentID in
+        MissionAdoptionDesk(tasks: terminalManager.agentDispatchStore).adopt(offer, by: agentID)
+      },
       setMissionPause: { command in
         guard let store = terminalManager.missions else { return false }
         do {

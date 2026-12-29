@@ -11,6 +11,11 @@ struct SidebarMissionsFeature {
     /// The setting of the person.
     var showsRows = true
     var expandedIDs: Set<MissionRow.ID> = []
+    /// The Missions whose lead starts because of a click.
+    var recovering: Set<MissionRow.ID> = []
+    /// Why the last click did not bring the lead back.
+    var failures: [MissionRow.ID: String] = [:]
+    @Presents var adoption: MissionAdoptionFeature.State?
 
     var isVisible: Bool { rows != nil && showsRows }
 
@@ -34,6 +39,11 @@ struct SidebarMissionsFeature {
     case rowsChanged([MissionRow])
     case rowTapped(MissionRow.ID)
     case agentTapped(AgentPane)
+    case recoveryTapped(MissionRow.ID, MissionRecovery)
+    case recoveryFinished(MissionRow.ID, failure: String?)
+    case newParentTapped(MissionRow.ID)
+    case adoptionOffered(MissionAdoptionOffer)
+    case adoption(PresentationAction<MissionAdoptionFeature.Action>)
     case delegate(Delegate)
   }
 
@@ -50,6 +60,8 @@ struct SidebarMissionsFeature {
       case .rowsChanged(let rows):
         state.rows = rows
         state.expandedIDs.formIntersection(rows.map(\.id))
+        // The next loss of the lead has nothing to do with this failure.
+        state.failures = state.failures.filter { id, _ in rows.contains { $0.id == id && !$0.recoveries.isEmpty } }
         return .none
 
       case .rowTapped(let id):
@@ -62,9 +74,36 @@ struct SidebarMissionsFeature {
       case .agentTapped(let pane):
         return .send(.delegate(.openPane(pane)))
 
-      case .delegate:
+      case .recoveryTapped(let id, let recovery):
+        guard state.rows?.first(where: { $0.id == id })?.recoveries.contains(recovery) == true,
+          state.recovering.insert(id).inserted
+        else { return .none }
+        state.failures[id] = nil
+        return .run { send in
+          await send(.recoveryFinished(id, failure: await terminalClient.recoverMission(id, recovery)))
+        }
+
+      case .recoveryFinished(let id, let failure):
+        state.recovering.remove(id)
+        guard state.rows?.contains(where: { $0.id == id }) == true else { return .none }
+        state.failures[id] = failure
+        return .none
+
+      case .newParentTapped(let id):
+        guard state.rows?.first(where: { $0.id == id })?.isParentGone == true else { return .none }
+        return .run { send in
+          guard let offer = await terminalClient.missionAdoption(id) else { return }
+          await send(.adoptionOffered(offer))
+        }
+
+      case .adoptionOffered(let offer):
+        state.adoption = .init(offer: offer)
+        return .none
+
+      case .adoption, .delegate:
         return .none
       }
     }
+    .ifLet(\.$adoption, action: \.adoption) { MissionAdoptionFeature() }
   }
 }

@@ -36,6 +36,17 @@ struct TerminalClient {
   /// The person saw the end of a Mission.
   var markMissionSeen: @MainActor @Sendable (String) -> Void = { _ in }
 
+  /// Brings the lead of a Mission back. Returns nil then, or why it is not back.
+  var recoverMission: @MainActor @Sendable (String, MissionRecovery) async -> String? = { _, _ in
+    NeedsYouFailure.other.message
+  }
+  /// Nil when the Mission is not open.
+  var missionAdoption: @MainActor @Sendable (String) -> MissionAdoptionOffer? = { _ in nil }
+  /// Makes the agent (by ID) the parent. Returns nil then, or why nothing moved.
+  var adoptMission: @MainActor @Sendable (MissionAdoptionOffer, String) -> String? = { _, _ in
+    NeedsYouFailure.other.message
+  }
+
   var setMissionPause: @MainActor @Sendable (MissionPauseCommand) -> Bool = { _ in false }
 
   enum Command: Equatable {
