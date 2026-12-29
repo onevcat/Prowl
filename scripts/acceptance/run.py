@@ -918,6 +918,10 @@ steps:
         require(actions == [["state", self.states[role]]], actions)
         self.state(role, self.states[role])
 
+    def has_focus(self, role):
+        """The agent that started last. The others work behind it."""
+        return role == self.case["roles"][-1]
+
     def state(self, role, value):
         self.states[role] = value
         app, pane = self.app, self.panes[role]
@@ -936,7 +940,7 @@ steps:
             elif role in self.jobs:
                 require(not alive(self.jobs.pop(role)), "The job did not stop")
         else:
-            app.state(pane, FOCUSED_REST if value == "idle" else value, value)
+            app.state(pane, FOCUSED_REST if value == "idle" and self.has_focus(role) else value, value)
 
     def task_arrives(self, alias):
         role = self.owners[alias]
@@ -1681,7 +1685,7 @@ class NudgeReplay(QuestionReplay):
             self.app.state(pane, "working", "working", "turn-ended")
             require(alive(int((self.app.logs / pane / "job").read_text())), "The job must outlive the turn")
         else:
-            shown = FOCUSED_REST if role == self.case["roles"][-1] else "done"
+            shown = FOCUSED_REST if self.has_focus(role) else "done"
             self.app.state(pane, shown, state, "turn-ended")
             self.states[role] = state
 
