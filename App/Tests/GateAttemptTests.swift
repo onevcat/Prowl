@@ -284,8 +284,8 @@ extension GateAttemptTests {
     return try #require(try store.latestGate(first))
   }
 
-  @Test(arguments: ["needs_attention", "running", "completed"])
-  func retryOnlyTheCurrentGateNotice(_ state: String) async throws {
+  @Test(arguments: ["needs_attention", "running", "completed"], [true, false])
+  func retryOnlyTheCurrentGateNotice(_ state: String, failLookup: Bool) async throws {
     let store = team.store
     #expect(await answer(first) == nil)
     let gate = try #require(try store.latestGate(first))
@@ -299,15 +299,20 @@ extension GateAttemptTests {
         directory: "missing", sourcePaneID: dev, participants: [:], sessions: [:])
     }
     try store.saveWorkflowRun(row("running"), gate: gate)
-    try store.database.run(
-      "CREATE TRIGGER refuse BEFORE INSERT ON inbox_items BEGIN SELECT RAISE(ABORT, 'full'); END")
+    // Shadow the gate table on this connection so the first query fails before any write.
+    if failLookup {
+      try store.database.run("CREATE TEMP TABLE gate_attempts(unavailable TEXT)")
+    } else {
+      try store.database.run(
+        "CREATE TRIGGER refuse BEFORE INSERT ON inbox_items BEGIN SELECT RAISE(ABORT, 'full'); END")
+    }
     var scheduled = false
     store.gatesChanged = { scheduled = true }
     #expect(throws: (any Error).self) { try store.saveWorkflowRun(row("needs_attention")) }
     #expect(scheduled)
     #expect(try store.workflowRun(id: id)?.state == "running")
     #expect(!store.retryGateProgress { _ in row("needs_attention") })
-    try store.database.run("DROP TRIGGER refuse")
+    try store.database.run(failLookup ? "DROP TABLE temp.gate_attempts" : "DROP TRIGGER refuse")
     #expect(store.retryGateProgress { _ in row(state) })
     #expect(store.retryGateProgress { _ in row("needs_attention") })
     let notices = try store.unreadInbox(for: gate.giver).filter { $0.task?.id == first }

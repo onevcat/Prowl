@@ -25,12 +25,12 @@ extension CoordinationStore {
 
   /// A running gate borrows its notice slot until the workflow resumes or the final notice replaces it.
   func withGateAttention(_ run: WorkflowHistoryIndex, commit: () throws -> Void) throws {
-    guard let gate = try gateForRun(run.id), gate.state == .running else {
-      return try database.transaction { try commit() }
-    }
     do {
-      try saveGateProgress(run, gate: gate, commit: commit)
-      pendingGateProgress[run.id] = nil
+      if let gate = try gateForRun(run.id), gate.state == .running {
+        try saveGateProgress(run, gate: gate, commit: commit)
+        pendingGateProgress[run.id] = nil
+        return
+      }
     } catch {
       // Terminal saves have their own retry after the executor releases the run.
       if run.finishedAt == nil, pendingGateProgress.updateValue(run.status, forKey: run.id) == nil {
@@ -38,6 +38,7 @@ extension CoordinationStore {
       }
       throw error
     }
+    try database.transaction { try commit() }
   }
 
   private func saveGateProgress(
