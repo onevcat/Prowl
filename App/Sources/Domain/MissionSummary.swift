@@ -234,9 +234,9 @@ nonisolated extension MissionFacts {
 
   fileprivate var problem: Reason? {
     if state == .interrupted {
-      guard isReopened else { return .interrupted }
-      // The reopen still starts it.
-      return members.contains { $0.party == .lead && $0.state == .starting } ? nil : .leadNotStarted
+      // A resume or a reopen still starts it.
+      if members.contains(where: { $0.party == .lead && $0.state == .starting }) { return nil }
+      return isReopened ? .leadNotStarted : .interrupted
     }
     let gone = members.filter { $0.state == .gone }.map(\.party)
     // The party above can still accept a result that is there.
@@ -249,7 +249,12 @@ nonisolated extension MissionFacts {
     }
     if let member = members.first(where: \.isUnseen) { return .unseen(member.party) }
     if let role = unseenRoles.first { return .unseenRole(role) }
-    return tasks.first { !$0.isOfChildMission && $0.state == .interrupted }.map { .taskInterrupted($0.holder) }
+    // A member that starts again continues its task.
+    let starting = members.filter(isStarting).map(\.party)
+    let interrupted = tasks.first {
+      !$0.isOfChildMission && $0.state == .interrupted && !starting.contains($0.holder)
+    }
+    return interrupted.map { .taskInterrupted($0.holder) }
   }
 
   fileprivate var running: Reason? {
@@ -359,7 +364,9 @@ nonisolated extension MissionSummary.Reason {
 
   private var problemText: String {
     switch self {
-    case .interrupted: String(localized: "Prowl quit while the Mission ran.") + " " + Self.resumeLead
+    case .interrupted:
+      String(localized: "Prowl quit while the Mission ran.") + " "
+        + String(localized: "Resume the Mission to continue.")
     case .leadNotStarted:
       String(localized: "The Mission opened again, but its lead did not start.") + " " + Self.resumeLead
     case .memberGone(let member, let tasks):
