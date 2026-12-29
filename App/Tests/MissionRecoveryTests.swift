@@ -75,6 +75,8 @@ struct MissionRecoveryTests {
     list.refresh()
     let item = try #require(list.items.first)
     #expect(item.answers == [.recover(.newSession), .recover(.resumeLead)] && !item.takesText)
+    // The lead has no pane to open.
+    #expect(item.agentID == nil)
     let decision = try #require(NeedsYouDecision(.recover(recovery), to: item, text: ""))
     guard case .recover(mission, _, recovery) = decision else {
       Issue.record("Wrong decision: \(decision)")

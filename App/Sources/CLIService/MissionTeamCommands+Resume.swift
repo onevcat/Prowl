@@ -29,6 +29,7 @@ extension MissionTeamCommands {
     let (caller, pane) = try environment.caller(context)
     guard let mission = try store.mission(id: id) else { throw MissionRefusal.notFound }
     if case .agent(let agentID) = try parent(caller, pane: pane), try !store.isAbove(agentID, mission) {
+      if let change = try store.parentChange(of: id, for: agentID) { throw change }
       throw CommandFailure(
         CLIErrorCode.missionNotPermitted,
         "Only the agent that started this Mission or one above it, or the person, resumes it.")
@@ -352,7 +353,11 @@ extension MissionTeamCommands {
         store.pauses.holds(member.missionID)
         ? " Try again with \(member.resumeCommand). After the pause ends, use \(member.assignCommand) --new."
         : " Try again with \(member.resumeCommand), or give it a new session with \(member.assignCommand) --new."
-      return .init(name: member.name, result: .failed, problem: failure.error.message + advice)
+      // The cause can end with the same advice, but without the command.
+      let cause = [" Try again.", " Try again in a moment."].reduce(failure.error.message) { text, ending in
+        text.hasSuffix(ending) ? String(text.dropLast(ending.count)) : text
+      }
+      return .init(name: member.name, result: .failed, problem: cause + advice)
     }
     let isLive = shownState(of: member) == .live
     // The command only waited for the start of a different one, which was successful.

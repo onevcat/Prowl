@@ -19,6 +19,7 @@ nonisolated struct NeedsYouItem: Equatable, Identifiable, Sendable {
   let kind: Kind
   let time: Date
   let missionID: String?
+  /// The agent that made the item. The person can open its pane.
   let agentID: String?
   /// The version that an answer must name.
   let task: InboxItem.TaskVersion?

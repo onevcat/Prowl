@@ -238,7 +238,7 @@ extension CoordinationStore {
       guard facts.isLeadGone else { return nil }
       return NeedsYouItem(
         id: mission.id, kind: .leadGone(event: loss.event, facts.recoveries), time: loss.time, missionID: mission.id,
-        agentID: agentID, task: nil,
+        agentID: nil, task: nil,
         text: String(
           localized: "The Mission does not continue without its lead. A part of the work can be in the worktree."))
     }

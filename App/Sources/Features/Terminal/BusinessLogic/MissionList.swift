@@ -154,7 +154,8 @@ final class MissionList {
       question: text.flatMap(MissionRow.firstLine), leadPane: members.first(where: \.isLead)?.pane.flatMap(pane),
       agents: agents + roles,
       coordinator: facts.isParentWaiting
-        ? coordinator(waitingParent, of: mission, pause: facts.pause, in: store) : nil)
+        ? coordinator(waitingParent, of: mission, pause: facts.pause, in: store) : nil,
+      recoveries: facts.recoveries, isParentGone: facts.isParentGone && mission.state != .starting)
   }
 
   /// The pane of an agent that ended can have a different agent now, so only a live one counts.

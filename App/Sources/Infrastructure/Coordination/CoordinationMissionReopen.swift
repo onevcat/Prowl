@@ -18,8 +18,12 @@ extension CoordinationStore {
       throw MissionRefusal.wrongState(mission.state)
     }
     try checkWorktree(worktree, of: mission)
-    if let parent = mission.parentMissionID, try self.mission(id: parent)?.state == .closed {
-      throw MissionRefusal.parentClosed(parent)
+    if let parent = mission.parentMissionID {
+      guard try self.mission(id: parent)?.state != .closed else { throw MissionRefusal.parentClosed(parent) }
+      // An adoption counts only the Missions that are not closed, so the parent can be lower than at the close.
+      guard try missionDepth(mission.id) <= MissionLimits.depth else {
+        throw MissionRefusal.reopenDepthLimit(parent: parent)
+      }
     }
     let users = try missions(using: mission.worktree.id)
     guard users.isEmpty else { throw MissionRefusal.worktreeInUse(users) }

@@ -4043,7 +4043,8 @@
             "result_void",
             "progress",
             "mission_paused",
-            "mission_closed"
+            "mission_closed",
+            "mission_adopted"
           ]
         },
         "sender": {

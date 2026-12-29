@@ -46,7 +46,8 @@ the number of reports that cannot reach the parent yet. The gate of a member com
 - **A task at the return limit is not a problem.** The slice said so before B2 made it a question to the party above.
   When the person has the question, it is `needs_you`. When an agent has it, the Mission is `waiting` for the decision
   of that agent: somebody has the work, so a problem would call the person for nothing.
-- A result with a lead that is gone is no problem: its parent can still decide.
+- A result with a lead that is gone is no problem: its parent can still decide. The row still has the
+  [buttons](037-resume-tree.md#the-buttons-of-the-app) that bring the lead back.
 - The count "2 of 5 tasks accepted" has the tasks of the current brief, without the cancelled ones, and the tasks of an
   earlier brief that are not finished.
 - A member starts until Prowl sees the agent in its pane, and an agent with a task until its first turn. `mission start`

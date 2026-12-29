@@ -321,6 +321,7 @@ final class MissionTeamFixture {
       memberWithID: { [unowned self] in try store.missionParty(agentID: $0) },
       missionTask: { [unowned self] in try store.missionTask(id: $0) },
       questionAsker: { [unowned self] in try store.missionQuestionAsker(id: $0) },
+      parentChange: { [unowned self] in try store.parentChange(of: $0, for: $1) },
       agentID: { [unowned self] in agentID($0) },
       hasAgent: { [unowned self] in agentID($0) != nil },
       maker: { [unowned self] in makers[$0] },
@@ -620,5 +621,11 @@ extension CommandResponse {
   func get<Payload: Decodable>(_ type: Payload.Type) throws -> Payload {
     try #require(error == nil, "\(error?.code ?? "") \(error?.message ?? "")")
     return try #require(data).decode(as: type)
+  }
+}
+
+extension CoordinationStore {
+  func missionPanesInUse() throws -> Int {
+    Int(try database.run("SELECT count(*) FROM mission_panes WHERE state != 'ended'")[0][0]) ?? 0
   }
 }

@@ -13,6 +13,10 @@ nonisolated struct MissionRow: Equatable, Identifiable, Sendable {
   let agents: [MissionRowAgent]
   /// The agent that started the Mission and waits for it. It is in no Mission itself.
   var coordinator: PaneWait?
+  /// What brings the lead back, with the usual one last. Empty while the Mission has its lead.
+  var recoveries: [MissionRecovery] = []
+  /// The parent agent of the Mission has no session, so the person can choose a different one.
+  var isParentGone = false
 
   /// The full line, with the start of the question.
   var help: String { [summary.text, question].compactMap(\.self).joined(separator: "\n") }

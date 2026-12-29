@@ -38,6 +38,8 @@ struct MissionCommandGuard {
   /// The holder of a task and its giver. Nil when neither is a member of a Mission.
   var missionTask: (String) throws -> MissionTarget? = { _ in nil }
   var questionAsker: (String) throws -> MissionParty? = { _ in nil }
+  /// Tells an agent that it is no longer the parent of a Mission. Nil when it never was.
+  var parentChange: (_ missionID: String, _ agentID: String) throws -> MissionRefusal? = { _, _ in nil }
   var agentID: (UUID) -> String? = { _ in nil }
   var hasAgent: (UUID) -> Bool
   var maker: (UUID) -> PaneMaker? = { _ in nil }
@@ -102,7 +104,9 @@ struct MissionCommandGuard {
       let caller = try caller(context)
       // The person is never refused, also when the records of the target cannot be read.
       guard caller != .person else { return nil }
-      let refusal = try checks().lazy.compactMap { MissionSpeakerPolicy.refusal($0, from: caller, to: $1) }.first
+      let refusal = try checks().lazy.compactMap { action, target in
+        try refusal(action, from: caller, to: target)
+      }.first
       guard refusal != nil, case .agent = caller, resolveCaller(context) == nil else { return refusal }
       return .init(
         message: "This process has the member token of a Mission, but it is no longer in the pane of the member. "
@@ -112,6 +116,16 @@ struct MissionCommandGuard {
         message: "Prowl cannot read its Mission records, so it cannot check this command: "
           + error.localizedDescription)
     }
+  }
+
+  private func refusal(
+    _ action: MissionSpeakerAction, from caller: MissionCaller, to target: MissionTarget?
+  ) throws -> MissionBoundaryRefusal? {
+    guard let refusal = MissionSpeakerPolicy.refusal(action, from: caller, to: target) else { return nil }
+    guard case .agent(let sender, isItself: true) = caller, let agent = sender.agentID,
+      let mission = target?.party?.membership?.missionID, let change = try parentChange(mission, agent)
+    else { return refusal }
+    return .init(message: MissionCommandHandler.failure(change).error.message)
   }
 
   // MARK: - Who

@@ -109,6 +109,10 @@ struct ContentView: View {
         promptStore in
         WorkspaceEditorView(store: promptStore)
       }
+      .sheet(item: $repositoriesStore.scope(state: \.missions.adoption, action: \.missions.adoption)) {
+        adoptionStore in
+        MissionAdoptionView(store: adoptionStore, entries: repositoriesStore.activeAgents.entries.elements)
+      }
       .sheet(item: groupTitlePrompt) { prompt in
         GroupTitlePromptView(
           prompt: prompt,

@@ -16,6 +16,8 @@ nonisolated private struct MissionBody: Codable, Equatable {
   var membersAtClose: [String]?
   /// The IDs of the members that ran at the last quit and did not get a pane after it.
   var membersAtQuit: [String]?
+  /// The agents that were its parent before the person gave it a different one.
+  var formerParents: [String]?
   var wakes: MissionWakes?
 }
 
@@ -495,7 +497,8 @@ extension CoordinationStore {
   // MARK: - Parent
 
   /// The Mission of the parent agent. An agent in no Mission becomes a coordinator.
-  private func missionID(ofParent agentID: String, at now: Date) throws -> String {
+  /// A part of a transaction. An agent in no Mission becomes a coordinator.
+  func missionID(ofParent agentID: String, at now: Date) throws -> String {
     let row = try database.run(
       """
       SELECT m.id, m.state FROM mission_members a JOIN missions m ON m.id = a.mission_id WHERE a.agent_id = ?
@@ -520,7 +523,7 @@ extension CoordinationStore {
   private static let coordinatorName = "coordinator"
 
   /// The number of levels from the root to this Mission. Zero when the parent is the person.
-  private func missionDepth(_ id: String) throws -> Int {
+  func missionDepth(_ id: String) throws -> Int {
     let rows = try database.run(
       """
       WITH RECURSIVE up(id) AS (

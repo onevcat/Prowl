@@ -1,8 +1,7 @@
 # 103.037 — B12: Resume a tree after a restart
 
 The plan has the rules ([000](000-plan.md#mission-lifecycle)), and the [contract](../013-prowl-cli/contracts/mission.md)
-has the wire format. This record has the decisions of the implementation. The app has no button for this yet: the
-second part of the slice adds it, with the action to make an agent the parent of a Mission whose parent is gone.
+has the wire format. This record has the decisions of the implementation, also for the buttons of the app.
 
 ## Who resumes what
 
@@ -98,6 +97,59 @@ replace a session that can continue.
 
 The results of a Mission wait in the inbox of its parent agent. `mission status` and the result of the resume say so
 when that agent is not there, and name the command that brings it back. The person can also decide on the result.
+
+## The buttons of the app
+
+The open row of a Mission in the sidebar has the buttons, and the Needs You list has the same ones
+([032](032-reports-and-needs-you.md)). A button runs the command of the CLI as the person, so its rules are the same.
+
+| Why the Mission stands still | Buttons |
+| --- | --- |
+| Prowl quit | Resume Mission |
+| Prowl quit, and the lead was gone before that, or a resume did not bring it back | Resume Mission, New Session |
+| The lead is gone, or a reopen did not start it | Resume Lead, New Session |
+
+- **Resume Mission** is `mission resume`. **Resume Lead** and **New Session** are `mission assign lead` with `--resume`
+  and `--new`, without a brief.
+- **The buttons depend on the lead and not on the reason of the summary.** A result that waits for a decision comes first
+  in the summary. But without the lead nobody can return it, so the row still has the buttons.
+- While the lead starts, the row has no button, and a second click does nothing. When the lead does not come back, the
+  row shows the cause. The cause goes with the next click, or when the Mission has its lead again.
+- **A button does not end a pause.** Resume Mission starts the sessions of a paused Mission, and its row still says
+  that it is paused. A new session waits for the end of the pause, as in the CLI.
+
+## A new parent
+
+When the parent is gone, the person can make a different agent the parent. This is an action of the app and not a
+command, because an agent must not take a Mission.
+
+- **Nothing moves before the click.** "Choose a New Parent…" in the open row shows a sheet with the agents that can be
+  the parent now, and with all that moves: the Mission, its brief, the result and the number of the questions. When this
+  is different at the click, nothing moves, and the sheet shows the new state.
+- **One Mission moves at a time.** A former parent can have more of them, and they can need different agents.
+- **One transaction moves all that waits for the parent**: the brief with its undecided result, the open questions, and
+  the unread items about the Mission. When one write fails, nothing changes. The log and the old answers stay.
+- **The new parent is live, has a session, and is not in the tree of the Mission.** The whole tree stays inside the
+  depth limit. A coordinator is a level too. A closed Mission does not count here: its reopen checks the depth
+  ([035](035-close-and-reopen.md)).
+- **A brief that waits for the start of the lead is for the parent at that time.** When the Mission gets a new parent
+  before Prowl gives the brief, the command fails, also for the person, and no task has the former parent as its giver.
+  With `--new` the lead does not start. With `--resume` it runs, without the brief.
+- **A parent that is back keeps its Mission.** Prowl checks this again at the write, and refuses while a resume of the
+  Mission runs. The list that the person looked at can be old.
+- **The new parent gets one item, `mission_adopted`.** It names the brief, the result and the questions. The items that
+  moved are not typed again. While the Mission or the new parent is paused, the item waits.
+- **The former parent has no authority over the Mission after that.** Each command that needs it says that the person
+  gave the Mission to a different agent, and in which pane that agent is. This includes a late reply to a closed
+  question, which Prowl otherwise sends to the lead as a message.
+- **Gates do not move.** The giver of the task of a member is the lead, so only the lead or the person cancels or
+  retries its gate.
+- **The next automatic pause of the Mission is news for the new parent** ([038](038-mission-pause.md)), and not for the
+  former one.
+- The action can be done again. The former parent can get the Mission back in the same way when it is live and the
+  current parent is gone.
+
+The Mission keeps the IDs of its former parents in its body. This needs no new version of the database.
 
 ## For the next slices
 

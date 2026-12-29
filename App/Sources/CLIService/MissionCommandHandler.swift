@@ -181,6 +181,12 @@ final class MissionCommandHandler: CommandHandler {
     case .worktreeBusy(let reason): CommandFailure(CLIErrorCode.missionWorktreeInUse, reason)
     case .depthLimit:
       CommandFailure(CLIErrorCode.missionLimit, "Missions can have \(MissionLimits.depth) levels. This is one more.")
+    case .reopenDepthLimit(let parent):
+      CommandFailure(
+        CLIErrorCode.missionLimit,
+        "Missions can have \(MissionLimits.depth) levels. This is one more, because its parent Mission \(parent) got a "
+          + "new parent. When that parent is gone, the person can move \(parent) higher with Choose a New Parent… in "
+          + "Prowl. Then try again. While that parent is there, keep this Mission closed.")
     case .memberLimit:
       CommandFailure(CLIErrorCode.missionLimit, "The Mission has \(MissionLimits.members) live members, the maximum.")
     case .liveLimit:
@@ -205,6 +211,21 @@ final class MissionCommandHandler: CommandHandler {
     case .parentClosed(let id):
       CommandFailure(
         CLIErrorCode.missionStateConflict, "The parent Mission \(id) is closed. Reopen that Mission first.")
+    case .parentNotGone(let id):
+      CommandFailure(
+        CLIErrorCode.missionStateConflict,
+        "The parent of the Mission \(id) is not gone, or it starts now. A Mission gets a new parent only without one.")
+    case .parentInTree(let id):
+      CommandFailure(
+        CLIErrorCode.missionStateConflict,
+        "This agent is a member of the Mission \(id) or of one below it, so it cannot be its parent.")
+    case .parentChanged(let id, let parent, let pane):
+      CommandFailure(
+        CLIErrorCode.missionNotPermitted,
+        "You are no longer the parent of the Mission \(id). "
+          + "While you were gone, the person gave it to the agent \(parent)"
+          + (pane.map { " in the pane \($0.uuidString)" } ?? "")
+          + ". That agent decides about its results and answers its lead. Stop your work on it.")
     case .neverStarted:
       CommandFailure(
         CLIErrorCode.missionStateConflict,

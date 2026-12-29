@@ -31,6 +31,7 @@ extension MissionTeamCommands {
     guard let mission = try store.mission(id: id) else { throw MissionRefusal.notFound }
     let parent = try parent(caller, pane: pane)
     guard parent == .person || parent == mission.parent else {
+      if case .agent(let agentID) = parent, let change = try store.parentChange(of: id, for: agentID) { throw change }
       throw CommandFailure(
         CLIErrorCode.missionNotPermitted, "Only the agent that started this Mission, or the person, reopens it.")
     }

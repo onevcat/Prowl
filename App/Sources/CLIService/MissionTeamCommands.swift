@@ -199,6 +199,7 @@ final class MissionTeamCommands {
     // The person can do each action of a parent.
     let parent = try parent(caller, pane: pane)
     guard parent == .person || parent == mission.parent else {
+      if case .agent(let agentID) = parent, let change = try store.parentChange(of: id, for: agentID) { throw change }
       throw CommandFailure(CLIErrorCode.missionNotPermitted, "Only the parent of this Mission can give it a brief.")
     }
     guard input.target == MissionSeat.lead else {
@@ -335,6 +336,13 @@ final class MissionTeamCommands {
 
   /// A brief from the parent. One brief is open at a time.
   private func brief(of mission: MissionRecord, source: String? = nil) throws -> MissionTask {
+    // While the lead starts, a different agent can become the parent. The result would go to the former one.
+    guard try store.missionParent(of: mission.id) == mission.parent else {
+      throw CommandFailure(
+        CLIErrorCode.missionStateConflict,
+        "The Mission \(mission.id) got a new parent while this command ran, so the lead did not get the brief. "
+          + "See prowl mission status \(mission.id), then give the brief again.")
+    }
     if let open = try store.currentBrief(of: mission.id) {
       let lead = try store.missionMembers(of: mission.id).first(where: \.isLead)
       let change =

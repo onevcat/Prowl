@@ -17,8 +17,12 @@ struct SidebarMissionRowsView: View {
         SidebarMissionRowView(
           row: row,
           isExpanded: store.missions.expandedIDs.contains(row.id),
+          isRecovering: store.missions.recovering.contains(row.id),
+          failure: store.missions.failures[row.id],
           onToggle: { store.send(.missions(.rowTapped(row.id)), animation: .easeOut(duration: 0.2)) },
-          onOpenPane: { store.send(.missions(.agentTapped($0))) }
+          onOpenPane: { store.send(.missions(.agentTapped($0))) },
+          onRecover: { store.send(.missions(.recoveryTapped(row.id, $0))) },
+          onChooseParent: { store.send(.missions(.newParentTapped(row.id))) }
         )
       }
       ForEach(agents) { agent in
@@ -77,8 +81,12 @@ private enum SidebarMissionLayout {
 private struct SidebarMissionRowView: View {
   let row: MissionRow
   let isExpanded: Bool
+  let isRecovering: Bool
+  let failure: String?
   let onToggle: () -> Void
   let onOpenPane: (AgentPane) -> Void
+  let onRecover: (MissionRecovery) -> Void
+  let onChooseParent: () -> Void
 
   var body: some View {
     let attention = row.summary.attention
@@ -132,6 +140,10 @@ private struct SidebarMissionRowView: View {
       .help(Text(verbatim: row.help))
       .padding(.leading, SidebarMissionLayout.leading - 16)
       if isExpanded {
+        SidebarMissionActions(
+          row: row, isRecovering: isRecovering, failure: failure, onRecover: onRecover, onChooseParent: onChooseParent
+        )
+        .padding(.leading, SidebarMissionLayout.leading)
         ForEach(row.agents) { agent in
           SidebarAgentRowView(
             name: agent.name, state: agent.state,
@@ -168,6 +180,52 @@ private struct SidebarMissionRowView: View {
   private var accessibilityLabel: String {
     [String(localized: "Mission \(row.name)"), row.summary.attention?.label, row.summary.text]
       .compactMap(\.self).joined(separator: ", ")
+  }
+}
+
+/// What the person can do for a Mission that has no lead or no parent.
+private struct SidebarMissionActions: View {
+  let row: MissionRow
+  let isRecovering: Bool
+  let failure: String?
+  let onRecover: (MissionRecovery) -> Void
+  let onChooseParent: () -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      if let failure {
+        Text(verbatim: failure)
+          .font(.caption)
+          .foregroundStyle(.red)
+          .textSelection(.enabled)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("mission-recovery-failure")
+      }
+      if !row.recoveries.isEmpty {
+        // The sidebar can be narrow, and a label must not be cut.
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 6) { recoveries }
+          VStack(alignment: .leading, spacing: 4) { recoveries }
+        }
+        .disabled(isRecovering)
+      }
+      if row.isParentGone {
+        Button("Choose a New Parent…", action: onChooseParent)
+          .help("Give this Mission to a different agent, because its parent is gone")
+          .accessibilityIdentifier("mission-new-parent")
+      }
+    }
+    .controlSize(.small)
+    .padding(.vertical, row.recoveries.isEmpty && !row.isParentGone && failure == nil ? 0 : 3)
+  }
+
+  private var recoveries: some View {
+    ForEach(row.recoveries.reversed(), id: \.self) { recovery in
+      Button(recovery.label) { onRecover(recovery) }
+        .fixedSize()
+        .help(Text(verbatim: recovery.help))
+        .accessibilityIdentifier("mission-\(recovery)")
+    }
   }
 }
 

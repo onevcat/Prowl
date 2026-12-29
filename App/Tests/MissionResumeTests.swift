@@ -662,9 +662,3 @@ struct MissionResumeTests {
     #expect(saved.missionID == mission && saved.pane.runID == role.runID && saved.pane.startedBy == "lead")
   }
 }
-
-extension CoordinationStore {
-  fileprivate func missionPanesInUse() throws -> Int {
-    Int(try database.run("SELECT count(*) FROM mission_panes WHERE state != 'ended'")[0][0]) ?? 0
-  }
-}
