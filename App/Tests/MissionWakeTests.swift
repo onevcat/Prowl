@@ -101,6 +101,8 @@ struct MissionWakeTests {
     list.refresh()
     _ = try await team.run(.close(id: mission), from: team.person).get(MissionClosePayload.self)
     if isRestarted {
+      // The old store is the owner of the folder until nothing holds it.
+      list = NeedsYouList(store: nil)
       try team.restart()
       list = NeedsYouList(store: team.store)
     }

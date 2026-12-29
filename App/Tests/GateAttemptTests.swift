@@ -459,7 +459,7 @@ extension GateAttemptTests {
     try save(isStopped: true)
     list.refresh()
     #expect(new.count == 2 && list.items.map(\.id) == [new[1]] && new[1] != item.id)
-    try store.finishGate(gate, outcome: .interrupted)
+    try store.finishGate(#require(try store.latestGate(first)), outcome: .interrupted)
     list.refresh()
     #expect(list.items.isEmpty && new.count == 2)
   }
