@@ -109,8 +109,9 @@ extension MissionTeamCommands {
   /// The Mission can change while the command waits. A new session of the lead belongs to a different command.
   private func endReopen(of missionID: String, lead: MissionMemberPlace) throws {
     let current = try store.missionMembers(of: missionID).first { $0.id == lead.member.id }
+    // Without a pane, the place is gone and the last launch is the one from before the reopen.
     guard try store.mission(id: missionID)?.state != .closed, let current,
-      current.isAway || current.launchID == lead.launch.id
+      current.launchID == lead.launch.id || (current.isAway && current.launchID == lead.member.launchID)
     else {
       throw CommandFailure(
         CLIErrorCode.missionStateConflict,
