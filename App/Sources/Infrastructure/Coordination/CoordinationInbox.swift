@@ -33,7 +33,9 @@ extension CoordinationStore {
 
   // Project the status at query time. A notice remains in the inbox after its task changes.
   private static let historicalSubmission = """
-    json_extract(header, '$.kind') IN ('submission', 'reminder')
+    (json_extract(header, '$.kind') IN ('submission', 'reminder')
+      OR (json_extract(header, '$.kind') = 'question' AND EXISTS (
+        SELECT 1 FROM gate_attempts WHERE notice = inbox_items.id)))
       AND json_extract(header, '$.task.submission') IS NOT NULL AND NOT EXISTS (
       SELECT 1 FROM dispatches WHERE id = json_extract(inbox_items.header, '$.task.id')
         AND state = 'completed' AND json_extract(binding, '$.task.decision') IS NULL

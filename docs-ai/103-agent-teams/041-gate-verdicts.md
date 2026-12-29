@@ -30,8 +30,10 @@ A question addressed to the lead does not go directly to Needs You.
 ## While the workflow waits
 
 A workflow waiting for the person keeps the gate running. Write one message to the giver
-together with the new workflow state. Record its ID on the running attempt and retire it when
-the workflow continues or the gate ends. Count queued messages and results during a pause.
+together with the new workflow state. If this write fails, the gate runner retries while
+the live workflow still reports the same status. A resumed or finished run drops the old notice.
+Record its ID on the running attempt and retire it when the workflow continues or the gate ends.
+Count queued messages and results during a pause.
 A queued gate waiting for a missing member gives the resume command. Task rows include
 the workflow, attempt and state. The full evidence stays in the task read.
 
@@ -44,8 +46,9 @@ integration of the two paths must handle either order, including a quick answer.
 ## Coverage and adjudication
 
 Capture facts before dispatching the next step after an executed outcome assignment, then when
-the run ends, and again at adjudication. Keep the reviewed commit only for a clean tree. An
-unchanged count of modified paths cannot prove that their contents stayed the same. If any
+the run ends, and again at adjudication. Each sample uses one Git status call for both the
+commit and the file count. A missing or ambiguous branch OID cannot establish coverage.
+Only a clean tree can verify a commit. A file can change twice while the count stays the same. If any
 snapshot is missing or dirty, the commits differ, or the verdict cannot be read, show unverified
 coverage. The giver can retry, return the submission or accept with a nonblank reason. Record
 the actor, reason and versions so a later reader can inspect the decision.
@@ -53,7 +56,8 @@ the actor, reason and versions so a later reader can inspect the decision.
 Use the existing schema 10. Stage the review sample in a file referenced by the running attempt.
 Replace the reference atomically when saving the verdict, summary and end facts. Keep decision
 details in the versioned task record. Recheck the submission and attempt after asynchronous reads.
-A retry gets its own evidence.
+A retry gets its own evidence. Reading an old gate question after a decision returns the
+historical report without instructions to adjudicate again.
 
 ## Verification
 

@@ -169,15 +169,24 @@ struct GitClient {
     }
   }
 
-  /// Porcelain v1 quotes embedded newlines and puts a rename on one line.
-  nonisolated func changedFileCount(at url: URL) async throws -> Int {
+  /// Combining an earlier rev-parse with a later clean status could credit a different commit.
+  /// Porcelain v2 quotes newlines and reports each rename on one line.
+  nonisolated func taskStatus(at url: URL) async throws -> (head: String?, changedFiles: Int) {
     let status = try await runGit(
       operation: .diffNameStatus,
       arguments: [
         "-C", url.path(percentEncoded: false), "--no-optional-locks", "status",
-        "--porcelain=v1", "--renames", "--untracked-files=all", "--ignore-submodules=none",
+        "--porcelain=v2", "--branch", "--no-ahead-behind", "--renames", "--untracked-files=all",
+        "--ignore-submodules=none",
       ])
-    return status.split(separator: "\n").count
+    let lines = status.split(separator: "\n")
+    let changes = lines.count { !$0.hasPrefix("# ") }
+    let prefix = "# branch.oid "
+    let heads = lines.filter { $0.hasPrefix(prefix) }
+    guard heads.count == 1, let head = heads.first?.dropFirst(prefix.count),
+      head.count == 40 || head.count == 64, head.allSatisfy(\.isHexDigit)
+    else { return (nil, changes) }
+    return (String(head), changes)
   }
 
   nonisolated func isBareRepository(for repoRoot: URL) async throws -> Bool {

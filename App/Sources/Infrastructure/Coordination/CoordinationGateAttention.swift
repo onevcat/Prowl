@@ -2,11 +2,47 @@ import Foundation
 import ProwlCLIShared
 
 extension CoordinationStore {
+  /// Retry from the live session. A resume or cancellation can already have won in the reducer
+  /// while its ordered persistence effect is still behind the failed write.
+  func retryGateProgress(current: (UUID) -> WorkflowHistoryIndex?) -> Bool {
+    for (id, status) in pendingGateProgress {
+      guard let row = current(id), row.status == status else {
+        pendingGateProgress[id] = nil
+        continue
+      }
+      do {
+        guard try gateForRun(id)?.state == .running else {
+          pendingGateProgress[id] = nil
+          continue
+        }
+        try saveWorkflowRun(row)
+      } catch {
+        ProwlLogger("GateRecovery").warning("Could not save gate progress.", error: error)
+      }
+    }
+    return pendingGateProgress.isEmpty
+  }
+
   /// A running gate borrows its notice slot until the workflow resumes or the final notice replaces it.
   func withGateAttention(_ run: WorkflowHistoryIndex, commit: () throws -> Void) throws {
     guard let gate = try gateForRun(run.id), gate.state == .running else {
       return try database.transaction { try commit() }
     }
+    do {
+      try saveGateProgress(run, gate: gate, commit: commit)
+      pendingGateProgress[run.id] = nil
+    } catch {
+      // Terminal saves have their own retry after the executor releases the run.
+      if run.finishedAt == nil, pendingGateProgress.updateValue(run.status, forKey: run.id) == nil {
+        gatesChanged()
+      }
+      throw error
+    }
+  }
+
+  private func saveGateProgress(
+    _ run: WorkflowHistoryIndex, gate: GateAttempt, commit: () throws -> Void
+  ) throws {
     guard run.state == "needs_attention" else {
       try database.transaction {
         try clearGateAttention(gate)

@@ -282,6 +282,38 @@ extension GateAttemptTests {
     return try #require(try store.latestGate(first))
   }
 
+  @Test(arguments: ["needs_attention", "running", "completed"])
+  func retryOnlyTheCurrentGateNotice(_ state: String) async throws {
+    let store = team.store
+    #expect(await answer(first) == nil)
+    let gate = try #require(try store.latestGate(first))
+    let id = UUID()
+    let date = Date()
+    func row(_ value: String) -> WorkflowHistoryIndex {
+      WorkflowHistoryIndex(
+        id: id, name: "Review", worktreeID: "tree", root: "/project",
+        status: .init(state: value, step: "review", dependent: nil, attention: nil),
+        startedAt: date, updatedAt: date, finishedAt: value == "completed" ? date : nil,
+        directory: "missing", sourcePaneID: dev, participants: [:], sessions: [:])
+    }
+    try store.saveWorkflowRun(row("running"), gate: gate)
+    try store.database.run(
+      "CREATE TRIGGER refuse BEFORE INSERT ON inbox_items BEGIN SELECT RAISE(ABORT, 'full'); END")
+    var scheduled = false
+    store.gatesChanged = { scheduled = true }
+    #expect(throws: (any Error).self) { try store.saveWorkflowRun(row("needs_attention")) }
+    #expect(scheduled)
+    #expect(try store.workflowRun(id: id)?.state == "running")
+    #expect(!store.retryGateProgress { _ in row("needs_attention") })
+    try store.database.run("DROP TRIGGER refuse")
+    #expect(store.retryGateProgress { _ in row(state) })
+    #expect(store.retryGateProgress { _ in row("needs_attention") })
+    let notices = try store.unreadInbox(for: gate.giver).filter { $0.task?.id == first }
+    #expect(notices.count == (state == "needs_attention" ? 1 : 0))
+    let payload = try await team.run(TaskInput(action: .read, id: first), from: lead).get(TaskReadPayload.self)
+    #expect((payload.gate?.attention != nil) == (state == "needs_attention"))
+  }
+
   @Test func gateAttentionNotifiesOnceAndRetractsOnResume() async throws {
     let store = team.store
     #expect(await answer(first) == nil)
@@ -353,6 +385,19 @@ extension GateAttemptTests {
     #expect(try store.question(id: item.id).state == .withdrawn)
     let updated = try #require(try store.readInbox(id: item.id, for: gate.giver)?.body)
     #expect(updated.contains("attempt 2: queued"))
+  }
+
+  @Test func anAcceptedGateQuestionNoLongerAsksForADecision() async throws {
+    let gate = try await review("needs user decision")
+    let store = team.store
+    let item = try #require(try store.unreadInbox(for: gate.giver).first { $0.kind == .question })
+    let accept = TaskInput(
+      action: .accept, id: first, assignment: 1, submission: 1, reason: "Checked", attempt: 1)
+    #expect(await team.run(accept, from: lead).error == nil)
+    let read = try #require(try store.readInbox(id: item.id, for: gate.giver))
+    #expect(read.item.historical == true)
+    #expect(read.body.contains("No decision required"))
+    #expect(!read.body.contains("--retry"))
   }
 
   @Test func acceptanceKeepsTheVersionsAndTheReason() async throws {
