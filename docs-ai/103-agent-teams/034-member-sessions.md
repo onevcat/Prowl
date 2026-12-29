@@ -7,7 +7,7 @@ has the commands.
 
 | | Part 1 | Part 2 |
 | --- | --- | --- |
-| Scope | `mission assign --resume` and `--new`, the return of the lead, the notice to the parent, the limit of six | `mission dismiss`, `task move --to <seat or member>`, "the lead is gone" in Needs You |
+| Scope | `mission assign --resume` and `--new`, the return of the lead, the notice to the parent, the limit of six | `mission dismiss`, `task move --to <seat or member>` |
 | Accepted when | The scenario `member-sessions` passes in the harness and with stub agents, and one live run closes and resumes a member | The scenario also has the steps for a dismissal and a move |
 
 ## Shape
@@ -31,8 +31,10 @@ has the commands.
   names `--new`. A new session has lost its context, and the lead must know this.
 - **No idle session.** Without a task in the command, the member must have open work: a task, a result to decide or a
   question. The exception is the person, who can start the lead and type.
-- **`--new` does not stop work.** It is refused while the member works. For a member that does not work, it closes the pane
-  without undo, because two sessions must not have one identity.
+- **`--new` does not stop work.** It is refused while the member works: its turn did not end, also when it waits for a
+  permission, or it has a background job. `mission dismiss` has the same check, and it is the one of a `result` report
+  (`CoordinationStore.memberActivity`). For a member that does not work, `--new` closes the pane without undo, because
+  two sessions must not have one identity.
 - **The command says what it did.** `started dev-2` and `dev-1 has a new session` are different results of a similar
   command. When a seat gets one more member while another one is gone, a warning tells how to bring that one back.
 - **A member that is gone has no place.** The limit of six counts starting and live members, as the limit of 20 does. So
@@ -40,17 +42,33 @@ has the commands.
 - **A member reads its messages before its tasks.** The line after a resume had the tasks first. In three live runs with
   an unread message, the Codex member did the task and did not read the message. With the messages first, it read the
   message first in two runs. An agent that tried to read it in the closed pane, and was refused there, did not try again
-  (one run). Agents outside Missions keep the released order until onevcat decides.
+  (one run). A refusal that told it to read the item again after the resume changed nothing (one run), so the text stays.
+  The item stays unread. When the member is live again, an unread message that wakes it blocks a normal report of the
+  lead, which lists the open work. A member that is not live and a silent message are not in that check. Agents outside
+  Missions keep the released order until onevcat decides.
 - **The worktree is the one of the Mission.** Members change the branch, so a resume compares the folder and its creation
   date, not the branch. An unknown date does not stop an explicit command.
 - **A resumed pane is not the member until its session reports.** It has the place and the limits of the member at once.
   Until then no task goes there, because the task would belong to no agent: `mission assign`, `task move` and
   `agents dispatch` refuse the pane (`WorktreeTerminalManager.currentTaskBinding`). Commands from that pane have no authority
   of the member either (`MissionCommandGuard`): the lead assigns, reviews and reports only after the confirmation.
+  `mission status` shows such a member as `unconfirmed`.
 - **A new session gets its first task before the Mission runs again.** An `interrupted` Mission takes the task and stays
   `interrupted` until the lead has its pane. A launch that fails leaves it so.
+- **A dismissal is a state of the member and not its end.** It is in the body of the Mission, so the store keeps its
+  version. The member keeps its agent ID and can come back by its name. A seat never means a dismissed member, because the
+  lead decided to end its work.
+- **A dismissal is refused for open work, and `--force` always works.** Prowl ends the questions, cancels the tasks and
+  marks the member in this order. When one step fails, the same command continues. `--force` does not touch a Mission that
+  the member started: the person can decide its result, so a warning is sufficient.
+- **A submission is a reason for a session.** The lead can return it only to a member that has one, so `--resume` and
+  `--new` need no task then. The submission keeps its old pane, and only a return takes the task to the new one. A
+  resume that moved it would make the task pending, and the member could change an answer that waits for a decision.
+- **`task move` starts no member.** A new member needs a place, a Profile and a folder that is trusted, and each of them can
+  fail after the task left its holder. The lead starts the member first.
 - **The parent agent hears about its lead one time**, also when the brief is submitted. It hears nothing for a completed
-  Mission. The person sees the state in `mission status`, until part 2.
+  Mission. The person sees the state in `mission status`. The item "the lead is gone" in Needs You follows after the
+  list has its first form (B2).
 
 ## Limits
 

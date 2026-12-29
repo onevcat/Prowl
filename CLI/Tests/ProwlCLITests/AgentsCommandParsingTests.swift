@@ -25,7 +25,7 @@ final class AgentsCommandParsingTests: XCTestCase {
     XCTAssertNil(try TaskCommand.Move.parse(args).submission)
     XCTAssertEqual(try TaskCommand.Move.parse(args + ["--submission", "1"]).submission, 1)
     XCTAssertThrowsError(try TaskCommand.Move.parse(["j123", "--assignment", "1"]))
-    XCTAssertNotNil(TaskInput(action: .move, id: "j123", assignment: 1, destination: "focused").validationErrorMessage)
+    XCTAssertNotNil(TaskInput(action: .move, id: "j123", assignment: 1, destination: "Focused").validationErrorMessage)
     XCTAssertNotNil(TaskInput(action: .read, id: "j123", destination: "p2").validationErrorMessage)
     let options = ["--prompt", "-", "--serves", "j123"]
     let dispatch = try AgentsDispatchCommand.parse(["p3"] + options)
