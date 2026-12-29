@@ -35,10 +35,13 @@ person takes part in it.
 ## What makes a reminder
 
 - **An item in Needs You**, as before. It is now in the number of the Dock.
-- **A prompt in the pane of a member, of a workflow role, or of a coordinator.** The Mission needs you, and the person
-  gets one notification with the name of the Mission. When the agent reports its prompt itself, the first of the two is
-  the only one, within 5 seconds. After the answer, also from a phone, this notification is read. An older one of the
-  pane stays unread after an answer from a phone. A key press on the Mac reads all of the pane, as before.
+- **A prompt in the pane of a member or of a workflow role.** The Mission needs you: its row and `prowl mission status`
+  say so (103.036), and the person gets one notification with the name of the Mission.
+- **A prompt in the pane of a coordinator.** The person gets the same notification, and the Dock counts it. But the
+  coordinator is in no Mission, so the row of the Mission does not show "needs you".
+- **One prompt makes one notification.** When the agent reports its prompt itself, the first of the two is the only one,
+  within 5 seconds. After the answer, also from a phone, this notification is read. An older one of the pane stays
+  unread after an answer from a phone. A key press on the Mac reads all of the pane, as before.
 - **The number of the Dock** is the number of worktrees with unread notifications, plus the open items, plus the panes
   that show a prompt. The notification about a prompt does not count again. The setting of the Dock number applies to
   all of these.

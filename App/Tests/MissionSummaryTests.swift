@@ -510,6 +510,8 @@ struct MissionSummaryTests {
     #expect(
       blocked.text
         == "The agent of the workflow role “reviewer” shows a prompt in its pane and waits for your answer.")
+    let status = try await fixture.run(.status(id: mission), from: fixture.person).get(MissionStatusPayload.self)
+    #expect(status.missions.first?.summary == .init(state: .needsYou, reason: blocked.text, seen: nil))
     // Nobody works, so the person must look at the pane that the run waits for.
     fixture.store.memberActivity = { _ in .init() }
     #expect(
