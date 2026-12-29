@@ -98,7 +98,22 @@ struct CLICloseRulesTests {
     func pane(_ id: UUID) -> WorkflowPaneIdentity {
       WorkflowPaneIdentity(surfaceID: id, tabID: UUID(), handle: "p1", displayName: "Agent", agent: "claude")
     }
-    let definition = try #require(WorkflowDocumentParser.parse(WorkflowStartContextTests.autoFlow).definition)
+    let yaml = """
+      schema: prowl.workflow/v1
+      id: review-flow
+      name: Review Flow
+      roles:
+        author:
+          source: current
+        reviewer:
+          source: launch
+      steps:
+        - id: review
+          launch: reviewer
+          prompt: Review the change.
+          expect: { delivery: report }
+      """
+    let definition = try #require(WorkflowDocumentParser.parse(yaml).definition)
     var run = try WorkflowRunMachine.start(
       WorkflowRunStartRequest(
         definition: definition, runID: UUID(),
