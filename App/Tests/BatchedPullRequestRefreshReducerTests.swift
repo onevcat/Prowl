@@ -354,6 +354,56 @@ struct BatchedPullRequestRefreshReducerTests {
     #expect(store.state.pullRequestRefreshForcedWorktreeIDs == [context.featureWorktree.id])
   }
 
+  @Test func aBranchWithoutAnAnswerFromGitlabSaysSoUntilTheNextAnswer() async {
+    let context = makeContext()
+    let host = "git.example.com"
+    var initialState = context.state
+    initialState.worktreeInfoByID[context.featureWorktree.id] = WorktreeInfoEntry(pullRequest: makePullRequestFixture())
+    let store = TestStore(initialState: initialState) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.date.now = refreshDate
+      $0.pullRequestRefreshCoordinator = .unimplemented
+    }
+    store.exhaustivity = .off
+    func info(_ worktree: Worktree) -> WorktreeInfoEntry? { store.state.worktreeInfoByID[worktree.id] }
+    func receive(_ outcome: PullRequestRefreshCoordinator.Outcome) async {
+      await store.send(.githubIntegration(.pullRequestRefreshBatchOutcome(outcome)))
+      await store.finish()
+      await store.skipReceivedActions(strict: false)
+    }
+
+    await receive(
+      .failed(
+        repositoryID: context.repository.id, worktreeIDs: context.worktreeIDs, message: "slow",
+        uncheckedGitlabHost: host))
+    // The old state stays and the row can say that it is old. The other branch does not look like one with no request.
+    #expect(info(context.featureWorktree)?.pullRequest != nil)
+    #expect(info(context.featureWorktree)?.uncheckedGitlabHost == host)
+    #expect(info(context.mainWorktree)?.pullRequest == nil)
+    #expect(info(context.mainWorktree)?.uncheckedGitlabHost == host)
+
+    // One remote answered with a merge request, and a different one did not answer.
+    await receive(
+      .refreshed(
+        repositoryID: context.repository.id, worktreeIDs: context.worktreeIDs,
+        prsByBranch: ["feature": makePullRequestFixture()], confirmedNoPrBranches: [], isPartial: true,
+        uncheckedGitlabHost: host))
+    #expect(info(context.featureWorktree)?.uncheckedGitlabHost == nil)
+    #expect(info(context.mainWorktree)?.uncheckedGitlabHost == host)
+
+    await receive(
+      .refreshed(
+        repositoryID: context.repository.id, worktreeIDs: context.worktreeIDs, prsByBranch: [:],
+        confirmedNoPrBranches: ["main", "feature"]))
+    #expect(info(context.featureWorktree) == nil && info(context.mainWorktree) == nil)
+
+    // GitHub failures keep their own way to tell it.
+    await receive(
+      .failed(repositoryID: context.repository.id, worktreeIDs: context.worktreeIDs, message: "host down"))
+    #expect(info(context.mainWorktree) == nil)
+  }
+
   @Test func pullRequestActionMarksItsWorktreeForTheNextRefresh() async {
     let context = makeContext()
     let store = TestStore(initialState: context.state) {

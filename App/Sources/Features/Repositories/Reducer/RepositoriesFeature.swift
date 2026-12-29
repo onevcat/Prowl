@@ -565,6 +565,8 @@ struct RepositoriesFeature {
     /// A failure means branch status on that host is unknown, so confirmed-no-PR
     /// clears from the healthy hosts must be suppressed regardless of arrival order.
     var prRefreshFailedBatchRepositoryIDs: Set<Repository.ID> = []
+    /// The GitLab host that did not answer in the current refresh cycle.
+    var prRefreshUncheckedHostByRepositoryID: [Repository.ID: String] = [:]
     /// Cross-host PR refresh batches complete independently; keep the intended remote
     /// order so same-branch collisions are resolved by priority, not arrival time.
     var prRefreshRemotePrioritiesByRepositoryID: [Repository.ID: [String: Int]] = [:]

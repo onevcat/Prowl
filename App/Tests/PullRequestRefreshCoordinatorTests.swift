@@ -603,7 +603,7 @@ struct PullRequestRefreshCoordinatorTests {
 
     let snapshots = await outcomes.snapshot()
     let refreshed = snapshots.compactMap { outcome -> (Repository.ID, [String])? in
-      if case .refreshed(let id, _, let prs, _, _) = outcome {
+      if case .refreshed(let id, _, let prs, _, _, _) = outcome {
         return (id, Array(prs.keys))
       }
       return nil
@@ -650,7 +650,7 @@ struct PullRequestRefreshCoordinatorTests {
     #expect(calls.first?.requests.allSatisfy { $0.allowedHeadRepositories == expectedAllowedHeadRepositories } == true)
 
     let refreshed = await outcomes.snapshot().compactMap { outcome -> [String: GithubPullRequest]? in
-      if case .refreshed("local", _, let prsByBranch, _, _) = outcome {
+      if case .refreshed("local", _, let prsByBranch, _, _, _) = outcome {
         return prsByBranch
       }
       return nil
@@ -800,6 +800,38 @@ struct PullRequestRefreshCoordinatorTests {
     await neverFinish.signal()
   }
 
+  /// `GitlabCLI` sends one query for each project and limits each of them.
+  @Test func aSlowGitlabProjectDoesNotFailTheOthers() async throws {
+    let clock = TestClock()
+    let probe = CoordinatorProbe()
+    let outcomes = OutcomeCollector()
+    let slow = AsyncStreamFlag()
+    let host = "git.coordinator-tests.example"
+    await GitlabHosts.$current.withValue(GitlabHosts([GitlabHost(host: host)])) {
+      let coordinator = makeCoordinator(
+        probe: probe, clock: clock, outcomes: outcomes, softTimeout: .seconds(6),
+        batched: { _, _ in
+          await slow.wait()
+          return CrossRepoPullRequestResult(
+            successByRepo: [RepoKey(owner: "khoi", repo: "alpha"): [:]],
+            failedRepos: [RepoKey(owner: "khoi", repo: "beta"): .commandFailed("GitLab did not answer in time.")])
+        })
+      coordinator.enqueue(request(repo: "alpha", host: host))
+      coordinator.enqueue(request(repo: "beta", host: host))
+      await advanceCoordinatorClock(clock, by: .milliseconds(250))
+      await waitUntil { await probe.batchedCalls().count == 1 }
+      // Longer than the limit of a GitHub batch.
+      await advanceCoordinatorClock(clock, by: .seconds(8))
+      await slow.signal()
+      await waitUntil { await outcomes.snapshot().count == 2 }
+    }
+    #expect(await outcomes.refreshedRepositories() == ["alpha"])
+    #expect(await outcomes.failedRepositories() == ["beta"])
+    #expect(await probe.legacyCalls().isEmpty)
+    let unchecked = await outcomes.snapshot().compactMap(\.unchecked)
+    #expect(unchecked.map(\.repositoryID) == ["beta"] && unchecked.map(\.host) == [host])
+  }
+
   @Test func resetCancelsPendingDebouncesAndInflight() async throws {
     let clock = TestClock()
     let probe = CoordinatorProbe()
@@ -888,7 +920,7 @@ struct PullRequestRefreshCoordinatorTests {
     let snapshots = await outcomes.snapshot()
     let refresh = try #require(
       snapshots.compactMap { snapshot -> (String, [String: GithubPullRequest])? in
-        if case .refreshed(let id, _, let prs, _, _) = snapshot {
+        if case .refreshed(let id, _, let prs, _, _, _) = snapshot {
           return (id, prs)
         }
         return nil
@@ -1099,7 +1131,7 @@ nonisolated private struct RefreshedAnswer: Sendable {
   let isPartial: Bool
 
   init?(outcome: PullRequestRefreshCoordinator.Outcome, repositoryID: Repository.ID) {
-    guard case .refreshed(repositoryID, _, let prsByBranch, let confirmedNoPrBranches, let isPartial) = outcome
+    guard case .refreshed(repositoryID, _, let prsByBranch, let confirmedNoPrBranches, let isPartial, _) = outcome
     else {
       return nil
     }
@@ -1122,7 +1154,7 @@ actor OutcomeCollector {
 
   func refreshedRepositories() -> [String] {
     outcomes.compactMap {
-      if case .refreshed(let id, _, _, _, _) = $0 {
+      if case .refreshed(let id, _, _, _, _, _) = $0 {
         return id
       }
       return nil
@@ -1131,7 +1163,7 @@ actor OutcomeCollector {
 
   func failedRepositories() -> [String] {
     outcomes.compactMap {
-      if case .failed(let id, _, _) = $0 {
+      if case .failed(let id, _, _, _) = $0 {
         return id
       }
       return nil

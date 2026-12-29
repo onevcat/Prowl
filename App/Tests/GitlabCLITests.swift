@@ -1,3 +1,5 @@
+import Clocks
+import ConcurrencyExtras
 import Foundation
 import Testing
 
@@ -222,6 +224,58 @@ struct GitlabCLITests {
         Self.host, [CrossRepoPullRequestRequest(owner: "group/sub", repo: "app", branches: ["feat"])], nil)
       #expect(result.failedRepos[Self.remote.key]?.allowsFallback == false)
     }
+  }
+
+  @Test func aProjectThatDoesNotAnswerDoesNotTakeTheOthersWithIt() async throws {
+    let output = response([mergeRequest(iid: 7)])
+    let clock = TestClock()
+    let isWaiting = LockIsolated(false)
+    let shell = ShellClient(
+      run: { _, arguments, _ in ShellOutput(stdout: "/usr/bin/\(arguments[0])", stderr: "", exitCode: 0) },
+      runLoginImpl: { _, arguments, _, _ in
+        if arguments.contains(where: { $0.contains("group/slow") }) {
+          isWaiting.setValue(true)
+          try await Task.sleep(for: .seconds(600))
+        }
+        return ShellOutput(stdout: output, stderr: "", exitCode: 0)
+      })
+    let client = GithubCLIClient.live(shell: shell, fallbackExecutableURLs: [])
+      .routingGitlabHosts(to: GitlabCLI(shell: shell, clock: clock, fallbackExecutableURLs: []))
+    try await withHost {
+      async let answer = client.batchPullRequestsAcrossRepositories(
+        Self.host,
+        [
+          CrossRepoPullRequestRequest(owner: "group", repo: "slow", branches: ["feat"]),
+          CrossRepoPullRequestRequest(owner: "group/sub", repo: "app", branches: ["feat"]),
+        ], nil)
+      while !isWaiting.value { try await Task.sleep(for: .milliseconds(5)) }
+      // The timer can start after the query.
+      let timer = Task {
+        while !Task.isCancelled {
+          await clock.advance(by: GitlabCLI.queryLimit)
+          try? await Task.sleep(for: .milliseconds(5))
+        }
+      }
+      let result = try await answer
+      timer.cancel()
+      #expect(result.successByRepo[Self.remote.key]?["feat"]?.number == 7)
+      #expect(Array(result.failedRepos.keys) == [RepoKey(owner: "group", repo: "slow")])
+    }
+  }
+
+  @Test func aMergeRequestHasTheReferenceOfGitlab() async throws {
+    let output = response([mergeRequest(iid: 7)])
+    let client = client { _ in output }
+    try await withHost {
+      let result = try await client.batchPullRequests(Self.host, "group/sub", "app", ["feat"], [], nil)
+      let mergeRequest = try #require(result["feat"])
+      #expect(mergeRequest.isMergeRequest && mergeRequest.reference == "!7")
+      let display = WorktreePullRequestDisplay(worktreeName: "feat", pullRequest: mergeRequest)
+      #expect(display.pullRequestBadgeStyle?.text == "!7")
+      #expect(PullRequestStatusModel(pullRequest: mergeRequest)?.badgeText == "!7")
+    }
+    let pullRequest = makeFixturePullRequest(repo: "app")
+    #expect(!pullRequest.isMergeRequest && pullRequest.reference == "#1")
   }
 
   @Test func actionsRunGlabForGitlabAndGhForGithub() async throws {

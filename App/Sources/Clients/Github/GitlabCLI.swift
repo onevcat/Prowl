@@ -7,16 +7,21 @@ import Foundation
 nonisolated struct GitlabCLI: Sendable {
   private static let logger = ProwlLogger("GitlabCLI")
   private static let maxConcurrentQueries = 4
+  /// For each query, so that one slow project does not take the answers of the other ones with it.
+  static let queryLimit: Duration = .seconds(10)
 
   private let shell: ShellClient
+  private let clock: any Clock<Duration>
   private let resolver: GithubCLIExecutableResolver
   private let isMissing = LockIsolated(false)
 
   init(
     shell: ShellClient,
+    clock: any Clock<Duration> = ContinuousClock(),
     fallbackExecutableURLs: [URL] = GithubCLIExecutableResolver.defaultFallbackExecutableURLs(executableName: "glab")
   ) {
     self.shell = shell
+    self.clock = clock
     resolver = GithubCLIExecutableResolver(
       executableName: "glab", fallbackExecutableURLs: fallbackExecutableURLs)
   }
@@ -122,7 +127,7 @@ nonisolated struct GitlabCLI: Sendable {
     detailBranches: [String],
     sourceProjects: Set<RepoKey>
   ) async throws -> [String: GitlabMergeRequestResponse.MergeRequest] {
-    let output = try await run([
+    let output = try await runWithLimit([
       "api", "graphql", "--hostname", remote.host,
       "-f", "query=\(Self.query(remote: remote, branches: branches, detailBranches: detailBranches))",
     ])
@@ -244,6 +249,19 @@ nonisolated struct GitlabCLI: Sendable {
 
   private static func repoArgument(_ remote: GithubRemoteInfo) -> [String] {
     ["--repo", "https://\(remote.host)/\(remote.owner)/\(remote.repo)"]
+  }
+
+  private func runWithLimit(_ arguments: [String]) async throws -> String {
+    try await withThrowingTaskGroup(of: String.self) { group in
+      defer { group.cancelAll() }
+      group.addTask { try await run(arguments) }
+      group.addTask {
+        try await clock.sleep(for: Self.queryLimit)
+        throw GithubCLIError.commandFailed(String(localized: "GitLab did not answer in time."))
+      }
+      guard let output = try await group.next() else { throw CancellationError() }
+      return output
+    }
   }
 
   private func run(_ arguments: [String]) async throws -> String {

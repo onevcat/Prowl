@@ -74,13 +74,24 @@ final class PullRequestRefreshCoordinator {
       worktreeIDs: [Worktree.ID],
       prsByBranch: [String: GithubPullRequest],
       confirmedNoPrBranches: Set<String>,
-      isPartial: Bool = false
+      isPartial: Bool = false,
+      uncheckedGitlabHost: String? = nil
     )
+    // uncheckedGitlabHost: the host of the batch when it is a GitLab host that did not answer about each project.
     case failed(
       repositoryID: Repository.ID,
       worktreeIDs: [Worktree.ID],
-      message: String
+      message: String,
+      uncheckedGitlabHost: String? = nil
     )
+
+    var unchecked: (repositoryID: Repository.ID, host: String)? {
+      switch self {
+      case .refreshed(let repositoryID, _, _, _, _, let host?), .failed(let repositoryID, _, _, let host?):
+        (repositoryID, host)
+      default: nil
+      }
+    }
   }
 
   private let githubCLI: GithubCLIClient
@@ -258,6 +269,7 @@ final class PullRequestRefreshCoordinator {
     }
     // Each call below sends exactly one query, so the gap spaces every query rather than only every
     // batch: a batch of many repositories, or a fallback, cannot turn into back-to-back requests.
+    let isGitlab = GitlabHosts.contains(key.host)
     var pacer = QueryPacer(gap: minimumQueryGap, clock: clock)
     var prsByRepo: [RepoKey: [String: GithubPullRequest]] = [:]
     var failedMessagesByRepo: [RepoKey: String] = [:]
@@ -269,14 +281,17 @@ final class PullRequestRefreshCoordinator {
         let result = try await runBatchWithTimeout(
           host: key.host,
           requests: chunk,
-          accountOverride: key.accountOverride
+          accountOverride: key.accountOverride,
+          // `GitlabCLI` limits each query. A limit for all of them would drop the answers that are there.
+          limit: isGitlab ? nil : softTimeout
         )
         prsByRepo.merge(result.successByRepo) { _, new in new }
         // A smaller query cannot fix a rate limit or a repository GitHub cannot resolve for the account,
         // so only the other failures fall back per repository.
         for (repoKey, error) in result.failedRepos {
           failedMessagesByRepo[repoKey] = String(describing: error)
-          if error.allowsFallback {
+          // A GitLab batch already sends one query for each project, so the fallback would only repeat it.
+          if error.allowsFallback, !isGitlab {
             fallbackKeys.append(repoKey)
           }
         }
@@ -291,7 +306,7 @@ final class PullRequestRefreshCoordinator {
       } catch {
         for request in chunk {
           failedMessagesByRepo[request.key] = String(describing: error)
-          fallbackKeys.append(request.key)
+          if !isGitlab { fallbackKeys.append(request.key) }
         }
       }
     }
@@ -309,6 +324,7 @@ final class PullRequestRefreshCoordinator {
     }
     emitOutcomes(
       requests,
+      gitlabHost: isGitlab ? key.host : nil,
       prsByRepo: prsByRepo,
       failedMessagesByRepo: failedMessagesByRepo
     )
@@ -348,18 +364,21 @@ final class PullRequestRefreshCoordinator {
   private func runBatchWithTimeout(
     host: String,
     requests: [CrossRepoPullRequestRequest],
-    accountOverride: GithubAccountOverride?
+    accountOverride: GithubAccountOverride?,
+    limit: Duration?
   ) async throws -> CrossRepoPullRequestResult {
-    try await withThrowingTaskGroup(of: BatchTimeoutOutcome.self) { group in
+    guard let limit else {
+      return try await githubCLI.batchPullRequestsAcrossRepositories(host, requests, accountOverride)
+    }
+    return try await withThrowingTaskGroup(of: BatchTimeoutOutcome.self) { group in
       let githubCLI = self.githubCLI
-      let softTimeout = self.softTimeout
       let clock = self.clock
       group.addTask {
         let value = try await githubCLI.batchPullRequestsAcrossRepositories(host, requests, accountOverride)
         return .completed(value)
       }
       group.addTask {
-        try await clock.sleep(for: softTimeout)
+        try await clock.sleep(for: limit)
         return .timedOut
       }
       defer { group.cancelAll() }
@@ -377,6 +396,7 @@ final class PullRequestRefreshCoordinator {
 
   private func emitOutcomes(
     _ requests: [Request],
+    gitlabHost: String?,
     prsByRepo: [RepoKey: [String: GithubPullRequest]],
     failedMessagesByRepo: [RepoKey: String]
   ) {
@@ -391,7 +411,8 @@ final class PullRequestRefreshCoordinator {
           .failed(
             repositoryID: request.repositoryID,
             worktreeIDs: request.worktreeIDs,
-            message: failureMessage(for: candidateKeys, failedMessagesByRepo: failedMessagesByRepo)
+            message: failureMessage(for: candidateKeys, failedMessagesByRepo: failedMessagesByRepo),
+            uncheckedGitlabHost: gitlabHost
           )
         )
       } else {
@@ -409,7 +430,8 @@ final class PullRequestRefreshCoordinator {
             worktreeIDs: request.worktreeIDs,
             prsByBranch: prsByBranch,
             confirmedNoPrBranches: confirmedNoPrBranches,
-            isPartial: !allCandidatesSucceeded
+            isPartial: !allCandidatesSucceeded,
+            uncheckedGitlabHost: allCandidatesSucceeded ? nil : gitlabHost
           )
         )
       }

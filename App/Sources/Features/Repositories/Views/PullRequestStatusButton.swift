@@ -109,11 +109,11 @@ struct PullRequestStatusModel: Equatable {
   }
 
   var badgeText: String {
-    PullRequestBadgeStyle.style(state: state, number: number)?.text ?? "#\(number)"
+    PullRequestBadgeStyle.style(state: state, reference: pullRequest.reference)?.text ?? pullRequest.reference
   }
 
   var badgeColor: Color {
-    PullRequestBadgeStyle.style(state: state, number: number)?.color ?? .secondary
+    PullRequestBadgeStyle.style(state: state, reference: pullRequest.reference)?.color ?? .secondary
   }
 
   static func shouldDisplay(state: String?, number: Int?) -> Bool {

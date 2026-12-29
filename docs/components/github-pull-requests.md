@@ -118,6 +118,16 @@ applies, with these differences:
 - **Re-run Failed Jobs** retries the failed and canceled jobs of the head pipeline.
   **Copy CI Failure Logs** copies the logs of its failed jobs, but not those of
   child pipelines. Both need a source branch in the same project, not in a fork.
+- Rows show `MR !12`, and the toolbar shows `!12`. Menus and commands still say "Pull Request".
+- Prowl waits 10 seconds for each project. A project that does not answer does not hold back the
+  others. Its rows say **MR not checked**, or **Not updated** next to the last known status, until
+  GitLab answers. Hold the pointer over the row to see the host. A row without this text and
+  without a merge request has none.
+- With the merge strategy **Rebase**, `glab` first rebases the source branch on the server. This
+  rewrites the commits of the remote branch, also when the merge then fails. The local branch
+  does not change.
+- Prowl reads the 100 merge requests with the latest changes for each group of up to 25 branches.
+  A branch can have an older one that does not show.
 - The rate-limit handling below is only for GitHub.
 - The host in the git remote must be the host of the GitLab web address, or the
   `ssh_host` set for it in `glab`. The web address must use the default HTTPS port.
