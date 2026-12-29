@@ -68,5 +68,5 @@ if __name__ == "__main__":
             print(f"{name}={str(enabled).lower()}", file=output)
     if draft:
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as output:
-            print("**Draft: the app build and the tests did not run.** "
+            print("**Draft: the app build, the app tests and the CLI tests are deferred.** "
                   "Mark the pull request as ready for review to run them.", file=output)

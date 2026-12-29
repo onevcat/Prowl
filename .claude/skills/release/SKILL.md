@@ -55,7 +55,7 @@ after the other: two at once in one checkout can hang.
   the gateway as SKIPPED, and tell the user.
 - **Acceptance.** Pull requests do not run the pack. Start it with
   `gh workflow run acceptance-daily.yml --ref main` after `main` has the code of the release, and check that the run
-  has that commit. Stop if it fails. A daily run of the same commit counts too.
+  has that commit. Continue only if it passes.
 - **Docs.** Run the `sync-docs` skill. It sets `last_synced_commit` to the current HEAD (the
   code about to ship). Commit only `docs/**` as its own commit, e.g.
   `git commit -m "Sync docs for <VERSION>"`. Resolve or defer its "needs human decision" items.
