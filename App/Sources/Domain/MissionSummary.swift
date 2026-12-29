@@ -29,6 +29,7 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     case question(String, from: Party)
     case approval(String, from: Party)
     case prompt([Party])
+    case rolePrompt(String)
     case several(Reason, others: Int)
     // Problem
     case interrupted
@@ -39,6 +40,8 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     case memberGone(Party, tasks: Int)
     case memberGoneWithQuestion(Party, asker: Party)
     case taskInterrupted(Party)
+    case runtimeError(Party)
+    case roleError(String)
     case unseen(Party)
     case unseenRole(String)
     // Running
@@ -165,6 +168,8 @@ nonisolated struct MissionFacts: Equatable, Sendable {
   var items: [Item] = []
   /// The roles of open workflow runs whose agent Prowl did not see in time.
   var unseenRoles: [String] = []
+  var blockedRoles: [String] = []
+  var failedRoles: [String] = []
   /// What stops the result of this Mission, and its accept.
   var openWork: [MissionOpenWork] = []
 }
@@ -195,7 +200,7 @@ nonisolated extension MissionFacts {
   fileprivate var needsYou: Reason? {
     guard let item = items.first else {
       let blocked = parties(where: \.isBlocked)
-      return blocked.isEmpty ? nil : .prompt(blocked)
+      return blocked.isEmpty ? blockedRoles.first.map(Reason.rolePrompt) : .prompt(blocked)
     }
     let reason: Reason =
       switch item {
@@ -261,6 +266,8 @@ nonisolated extension MissionFacts {
         return .memberGoneWithQuestion(party, asker: question.asker)
       }
     }
+    if let role = failedRoles.first { return .roleError(role) }
+    if let party = parties(where: \.failed).first { return .runtimeError(party) }
     if let member = members.first(where: \.isUnseen) { return .unseen(member.party) }
     if let role = unseenRoles.first { return .unseenRole(role) }
     // A member that starts again continues its task.
@@ -365,6 +372,13 @@ nonisolated extension MissionSummary.Reason {
     case .interrupted, .leadNotStarted, .leadGone, .leadGoneWithNoTask, .memberGone, .memberGoneWithQuestion,
       .taskInterrupted, .unseen, .unseenRole:
       problemText
+    case .rolePrompt(let role):
+      String(
+        localized: "The agent of the workflow role “\(role)” shows a prompt in its pane and waits for your answer.")
+    case .roleError(let role):
+      String(localized: "The workflow role “\(role)” stopped with an error. Check its pane before you try again.")
+    case .runtimeError(let member):
+      String(localized: "\(member.start) stopped with an error. Check its pane before you try again.")
     case .starting(let members):
       if members.count == 1 {
         String(localized: "\(members[0].start) is starting.")

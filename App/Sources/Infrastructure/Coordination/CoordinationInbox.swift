@@ -42,6 +42,35 @@ extension CoordinationStore {
       """, [agentID])
   }
 
+  /// End one prompt, or all the prompts of the previous app process. No pane survives a quit.
+  func retirePermissionNotice(id: String? = nil) throws {
+    try database.run(
+      """
+      UPDATE inbox_items SET header = json_set(header, '$.historical', json('true'))
+      WHERE \(id == nil ? "" : "id = ? AND ")json_valid(header) AND json_extract(header, '$.kind') = 'member_blocked'
+        AND json_extract(header, '$.historical') IS NULL
+      """, id.map { [$0] } ?? [])
+  }
+
+  func notifyLeadOfPermission(at pane: UUID, id: String) throws {
+    let mission: String
+    let name: String
+    let sender: String?
+    switch try missionPane(at: pane) {
+    case .member(let member) where member.pane == pane && member.state == .live && !member.isLead:
+      (mission, name, sender) = (member.missionID, member.name, member.agentID)
+    case .other(let id, _):
+      guard let role = try missionWorkflowPanes(of: id).first(where: { $0.surfaceID == pane }) else { return }
+      (mission, name, sender) = (id, "Workflow role “\(role.pane.role)”", nil)
+    default: return
+    }
+    guard let lead = try missionMembers(of: mission).first(where: \.isLead)?.agentID else { return }
+    var item = InboxItem(id: id, kind: .memberBlocked, sender: "Prowl", senderAgentID: sender, wake: true)
+    item.missionID = mission
+    let text = "\(name) needs permission. Only the person can answer in that pane. Other work can continue."
+    try send([TaskNotice(recipient: lead, item: item, body: text)], actor: "app")
+  }
+
   // Project the status at query time. A notice remains in the inbox after its task changes.
   private static let historicalSubmission = """
     json_extract(header, '$.kind') IN ('submission', 'reminder')
@@ -75,7 +104,7 @@ extension CoordinationStore {
       """
       SELECT header, \(forDelivery ? "0" : Self.historicalSubmission) FROM inbox_items
       WHERE agent_id = ? AND json_extract(header, '$.state') != 'read'
-        AND (json_extract(header, '$.kind') != 'member_gone' OR json_extract(header, '$.historical') IS NULL)
+        AND json_extract(header, '$.historical') IS NULL
         AND (json_extract(header, '$.kind') NOT IN ('question', 'reminder')
           OR json_extract(header, '$.question.id') IS NULL
           OR EXISTS (SELECT 1 FROM questions
@@ -110,6 +139,7 @@ extension CoordinationStore {
   }
 
   private func historicalBody(_ item: InboxItem) throws -> String {
+    if item.kind == .memberBlocked { return "This permission request is no longer active." }
     if item.kind == .memberGone { return "The member returned after this notice. Check the current Mission status." }
     let note = "Historical submission. No decision required for this version."
     guard let version = item.task, let number = version.submission, number > 0,

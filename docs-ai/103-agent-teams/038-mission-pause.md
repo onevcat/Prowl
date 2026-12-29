@@ -116,6 +116,33 @@ prompt do not repeat the notice. When the prompt clears, a later prompt can prod
 Other members can continue. Use the live prompt state for Needs You and `AgentTurnEnd.failed` for a
 runtime error. Do not infer errors from text on the screen.
 
+### Which signals count
+
+Use the decision for the current pane, not words on the screen, a log message, or the title of a
+window. A permission request is a verified OSC 7501 decision with `kind=permission` from the root
+or a blocked child. The runtime supplies the kind, so it can include a directory trust prompt. The
+[producer measurements](../079-program-status-osc-7501/producer-baseline.md) cover these cases:
+
+| Runtime | Permission evidence |
+| --- | --- |
+| Claude Code | Tool approval (`osc.blocked.permission`). |
+| Pi | An extension's confirmation dialog. The built-in tools do not request permission. |
+| Oh My Pi | Tool approval with the approval mode set to ask. |
+| Antigravity, Grok Build | Tool approval or directory trust. |
+| Devin, Droid | Tool approval. Droid asks above the selected autonomy level. |
+| Copilot, Qwen Code | Tool approval. Authentication is a different kind. |
+| Qoder | Tool approval or directory trust. |
+| Codex, Amp | No permission kind in the measured versions. A generic block is not evidence of permission. |
+| Gemini, Cursor, Cline, OpenCode, Kimi, Trae | No verified OSC permission source. |
+| `prowl-stub` | The private Debug test runtime sends `osc.blocked.permission`. |
+
+The table describes the versions measured, not a version check. Without a permission signal there is
+no permission notice. The same rule applies to a member and a workflow role.
+A question, sign-in request or block without a kind can still show the existing
+generic prompt state. The lead cannot approve a request for another member. Do not send the lead a
+notice about its own pane. A notice is current only while that prompt lasts. A new prompt can produce
+a new notice. A failed turn is different: show a problem until the next turn starts or the pane ends.
+
 ## Verification
 
 - `pause`: let a turn finish, queue work, lift the two holds separately and deliver each line once.

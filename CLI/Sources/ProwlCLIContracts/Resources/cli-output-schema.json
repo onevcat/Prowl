@@ -4011,6 +4011,7 @@
             "accepted",
             "moved",
             "member_gone",
+            "member_blocked",
             "member_new_session",
             "result_void",
             "progress",

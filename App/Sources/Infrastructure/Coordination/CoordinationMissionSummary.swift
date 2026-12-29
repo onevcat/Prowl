@@ -26,9 +26,13 @@ extension CoordinationStore {
     // A member that started a workflow can end its turn while the agent of a role works.
     var helped: Set<String> = []
     var unseenRoles: [String] = []
+    var blockedRoles: [String] = []
+    var failedRoles: [String] = []
     for (pane, surfaceID) in try missionWorkflowPanes(of: mission.id) {
       // A pane that is not there yet starts its agent.
       let activity = surfaceID.map(memberActivity) ?? .init(launch: .opening)
+      if activity.isBlocked { blockedRoles.append(pane.role) }
+      if activity.failed { failedRoles.append(pane.role) }
       // A short role can do its work and end before Prowl sees its agent, and the person can delete an ended run.
       let isOpen = try workflowRun(id: pane.runID).map { $0.finishedAt == nil } ?? false
       let launch = isOpen ? activity.launch : nil
@@ -66,7 +70,8 @@ extension CoordinationStore {
         case .result: .result
         }
       },
-      unseenRoles: unseenRoles, openWork: try openWork(of: mission.id))
+      unseenRoles: unseenRoles, blockedRoles: blockedRoles, failedRoles: failedRoles,
+      openWork: try openWork(of: mission.id))
   }
 
   /// The last event that made the Mission `interrupted`.

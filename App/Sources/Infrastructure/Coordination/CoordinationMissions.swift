@@ -151,6 +151,7 @@ extension CoordinationStore {
       {
         try event("member.gone", id: row[0], actor: actor)
       }
+      try retirePermissionNotice()
       try saveMembersAtQuit()
       interruptedWorkflowPanes = try openMissions().flatMap { mission in
         try missionWorkflowPanes(of: mission.id).map { (mission.id, $0.pane) }

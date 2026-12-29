@@ -52,6 +52,10 @@ any state. Any caller can read.
   parent agent, not reports that the person can already read and decide. `reason` tells the person how to
   end the pause in Active Agents or the Command Palette. No agent command can end a pause. The text
   output shows this reason once. The summary starts with it and keeps the current description of the work.
+- A permission request in a member or workflow pane sends the lead one `member_blocked` inbox item.
+  The lead cannot answer it. When the prompt clears, the notice leaves the unread list. A read by ID
+  returns `historical: true`. The lead does not receive a notice about its own pane. A failed turn
+  shows a problem in the summary until a new turn starts or the pane closes.
 - `worktree.branch` is the branch at the start.
 - `parent.kind` is `person` or `agent`. Only an agent has `agent_id`.
 - A member is `starting`, `live`, `unconfirmed`, `gone` or `dismissed`. An `unconfirmed` member has an open pane, but

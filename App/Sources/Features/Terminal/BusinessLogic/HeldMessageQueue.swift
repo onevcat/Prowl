@@ -118,6 +118,8 @@ final class HeldMessageQueue {
   private var working: Set<String> = []
   /// They show a prompt. The turn did not end, so they are also in `working`.
   private var blocked: Set<String> = []
+  private var permissions: [String: String] = [:]
+  private var failed: Set<String> = []
   private var awaitingTurnEnd: [String: [Message]] = [:]
   // A full queue defers reminders until older entries leave. Never displace a task.
   private var dueReminders: [String: [Message]] = [:]
@@ -367,7 +369,7 @@ final class HeldMessageQueue {
 
   /// The target's agent changed: try its messages now rather than at the next tick.
   func targetChanged(
-    _ target: String, state: AgentDisplayState, hookCountsTurns: Bool = false,
+    _ target: String, state: AgentDisplayState, reason: AgentStateDecisionReason? = nil, hookCountsTurns: Bool = false,
     turnEnd: () -> AgentTurnEnd = { .finished }
   ) {
     if [.working, .done].contains(state) { launches[target] = nil } else { launches[target]?.isSeen = true }
@@ -377,8 +379,13 @@ final class HeldMessageQueue {
       turnEnded(target, end)
     }
     if state == .blocked { blocked.insert(target) } else { blocked.remove(target) }
+    let permission =
+      reason == .programStatus(.blocked(.permission)) || reason == .programStatus(.childBlocked(.permission))
+    permissionChanged(in: target, active: state == .blocked && permission)
     switch state {
-    case .working: working.insert(target)
+    case .working:
+      failed.remove(target)
+      working.insert(target)
     case .blocked: break
     case .idle, .done:
       if working.remove(target) != nil, let pending = awaitingTurnEnd.removeValue(forKey: target) {
@@ -387,6 +394,24 @@ final class HeldMessageQueue {
       }
     }
     flushSoon(target)
+  }
+
+  /// A prompt is a level, not a new request on each screen update. A delayed write must still belong to it.
+  private func permissionChanged(in target: String, active: Bool) {
+    guard let store, let pane = UUID(uuidString: target) else { return }
+    if active {
+      guard permissions[target] == nil else { return }
+      let id = UUID().uuidString
+      permissions[target] = id
+      pendingWrites.save(id: id, onFailure: "Could not notify the lead of a permission request.") { [weak self] in
+        guard self?.permissions[target] == id else { return }
+        try store.notifyLeadOfPermission(at: pane, id: id)
+      }
+    } else if let id = permissions.removeValue(forKey: target) {
+      pendingWrites.save(id: "end:" + id, onFailure: "Could not retire a permission request.") {
+        try store.retirePermissionNotice(id: id)
+      }
+    }
   }
 
   /// What the agent of the pane does now, as far as its screen and its hooks tell.
@@ -399,7 +424,7 @@ final class HeldMessageQueue {
     return .init(
       launch: launch, isWorking: working.contains(target),
       hasBackgroundWork: background.contains(target), isBlocked: blocked.contains(target),
-      heldMessages: delivering.contains(target) ? 0 : messages(for: target).count)
+      failed: failed.contains(target), heldMessages: delivering.contains(target) ? 0 : messages(for: target).count)
   }
 
   /// The hook of a runtime that names its turns reports the end of one.
@@ -416,6 +441,7 @@ final class HeldMessageQueue {
   private func turnEnded(
     _ target: String, _ end: AgentTurnEnd, hasBackgroundWork: Bool = false, except waiting: Set<String> = []
   ) {
+    if end == .failed { failed.insert(target) }
     guard let owner = inboxOwner(target), let pane = UUID(uuidString: target), !awaitingRecovery(pane) else { return }
     reclaimSpace(target)
     // A held child must not make every turn of the parent stop counting. A line from another
@@ -818,6 +844,8 @@ final class HeldMessageQueue {
     launches[target] = nil
     working.remove(target)
     blocked.remove(target)
+    failed.remove(target)
+    permissionChanged(in: target, active: false)
     let hadBackgroundWork = background.remove(target) != nil
     awaitingTurnEnd[target] = nil
     collectingNotices.remove(target)
@@ -890,6 +918,6 @@ enum InboxPointer {
   static func message(_ item: InboxItem, recipient: String, target: String) -> CoordinationStore.HeldMessage {
     .init(
       id: item.id, sender: item.sender, target: target, text: line([item.id]), recipient: recipient,
-      hasNudge: [.question, .submission, .reminder].contains(item.kind))
+      hasNudge: [.question, .submission, .reminder, .memberBlocked].contains(item.kind))
   }
 }

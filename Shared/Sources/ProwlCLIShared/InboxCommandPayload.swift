@@ -50,6 +50,8 @@ public struct InboxItem: Codable, Sendable, Equatable {
     case moved
     /// A member of a Mission is gone, and it still held tasks of the recipient.
     case memberGone = "member_gone"
+    /// A member waits for the person to answer a permission request.
+    case memberBlocked = "member_blocked"
     /// The last session of a member could not continue after a quit, so it works on in a new one.
     case memberNewSession = "member_new_session"
     /// The Mission got new work after its result, so the result needs no decision. A new one follows.
@@ -87,7 +89,7 @@ public struct InboxItem: Codable, Sendable, Equatable {
   /// The submission that has no decision, when a `noAction` notice is about one. `task` is then
   /// the task that it serves.
   public var undecided: TaskVersion?
-  /// The submission no longer awaits a decision, or the missing member returned.
+  /// The submission or the notice about a member is no longer current.
   public var historical: Bool?
   public var question: QuestionReceipt?
   /// The Mission whose lead sent this report or passed this question on.

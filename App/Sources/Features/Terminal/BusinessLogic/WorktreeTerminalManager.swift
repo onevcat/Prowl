@@ -1258,7 +1258,8 @@ final class WorktreeTerminalManager {
       agentRecords.detected(entry)
       let hookCountsTurns = agentObservationStore.hookNamesTurns(surfaceID: entry.surfaceID)
       heldMessages.targetChanged(
-        entry.surfaceID.uuidString, state: entry.displayState, hookCountsTurns: hookCountsTurns
+        entry.surfaceID.uuidString, state: entry.displayState, reason: entry.stateDecision?.reason,
+        hookCountsTurns: hookCountsTurns
       ) {
         if case .programStatus(let status) = entry.stateDecision?.reason, status != .done {
           return status == .error ? .failed : .interrupted
