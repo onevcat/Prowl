@@ -13,7 +13,7 @@ nonisolated struct MissionPauseCommand: Identifiable, Equatable, Sendable {
   var icon: String { paused ? "pause.circle" : "play.circle" }
 
   /// Use the manager's feature-gated store. Even with no open Missions the global switch must be reachable.
-  @MainActor static func commands(in store: CoordinationStore?) throws -> [Self] {
+  @MainActor static func commands(in store: CoordinationStore?) -> [Self] {
     guard let store else { return [] }
     let pauses = store.pauses
     let global = Self(
@@ -22,7 +22,14 @@ nonisolated struct MissionPauseCommand: Identifiable, Equatable, Sendable {
       detail: pauses.all
         ? String(localized: "Missions paused separately will stay paused.")
         : String(localized: "Stop new starts and automatic delivery. Current turns can finish."))
-    let missions = try store.openMissions().filter { $0.state != .starting }
+    // The global switch comes from committed state, even when the roster cannot be read.
+    let missions: [MissionRecord]
+    do {
+      missions = try store.openMissions().filter { $0.state != .starting }
+    } catch {
+      ProwlLogger("Missions").warning("Could not load individual pause controls.", error: error)
+      return [global]
+    }
     return [global]
       + missions.map { mission in
         let held = pauses.individual.contains(mission.id)

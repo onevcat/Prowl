@@ -1762,8 +1762,8 @@ final class WorktreeTerminalManager {
   private static let previewBaselineFontSize: Float32 = 13
 
   private func refreshMissionPauseCommands() {
-    guard let missions, let commands = try? MissionPauseCommand.commands(in: missions) else { return }
-    emit(.missionPauseCommandsChanged(commands))
+    guard let missions else { return }
+    emit(.missionPauseCommandsChanged(MissionPauseCommand.commands(in: missions)))
   }
 
   private func emit(_ event: TerminalClient.Event) {
