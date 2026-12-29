@@ -344,7 +344,8 @@ worktree that is busy. The meaning is that of `prowl close --force`.
   never archive the worktree of a finished agent without `--force`. The archive closes
   that pane, and the success has an `unseen_result` warning whose message names the pane
   ids. With recent input, the pane is protected (`recent_input`). The close confirmation of
-  the app and `prowl close` do not change.
+  the app does not change, also for a `prowl close` from a person or from a caller that
+  Prowl cannot identify. For a close from an agent, see [close.md](close.md).
 - **Work that is not protected.** The rule is that of `prowl close` and of the app, and the
   command adds nothing to it. A command that does not report progress is not protected, for
   how long it has run: a build or a test run without a progress report, a development

@@ -15,7 +15,7 @@ extension WorktreeCommandHandler {
     let repository: RepositoryReference
   }
 
-  /// The terminal work of a worktree that an archive closes.
+  /// The terminal work of a worktree that an archive closes. A close from an agent also uses it.
   nonisolated struct ArchiveTerminalWork: Equatable, Sendable {
     /// The panes that Prowl does not close without a confirmation, or `--force`.
     var protectedPanes: [WorktreeProtectedPane] = []

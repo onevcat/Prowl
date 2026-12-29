@@ -14,8 +14,8 @@ struct TerminalCloseProtectedPanesTests {
     _ = try addTab(to: state, panes: 2)
     _ = try addTab(to: state, panes: 1)
 
-    #expect(state.archiveCloseCheck() == TerminalArchiveCloseCheck())
-    #expect(makeState().archiveCloseCheck() == TerminalArchiveCloseCheck())
+    #expect(state.archiveCloseCheck() == TerminalUnattendedCloseCheck())
+    #expect(makeState().archiveCloseCheck() == TerminalUnattendedCloseCheck())
   }
 
   /// The selected tab has no work. A tab that is not selected has a split with a command
@@ -96,6 +96,25 @@ struct TerminalCloseProtectedPanesTests {
         TerminalCloseProtectedPane(surfaceID: done.id, tabID: tab.tabID, reasons: [.recentInput])
       ])
     #expect(check.unseenResultPanes == [.init(surfaceID: done.id, tabID: tab.tabID)])
+  }
+
+  /// A close from an agent looks only at what it closes: one pane, or each split of one tab.
+  @Test func aCloseLooksOnlyAtItsTarget() throws {
+    let state = makeState()
+    let tab = try addTab(to: state, panes: 3)
+    let other = try addTab(to: state, panes: 1)
+    let (working, done, idle) = (tab.surfaces[0], tab.surfaces[1], tab.surfaces[2])
+    for surface in [working, other.surfaces[0]] {
+      state.surfaceAgentStates[surface.id] = PaneAgentState(detectedAgent: .codex, state: .working, seen: true)
+    }
+    state.surfaceAgentStates[done.id] = PaneAgentState(detectedAgent: .claude, state: .idle, seen: false)
+
+    let all = state.unattendedCloseCheck(of: [tab.tabID])
+    #expect(all.protectedPanes.map(\.surfaceID) == [working.id])
+    #expect(all.unseenResultPanes.map(\.surfaceID) == [done.id])
+    let one = state.unattendedCloseCheck(of: [tab.tabID], pane: done.id)
+    #expect(one.protectedPanes.isEmpty && one.unseenResultPanes.map(\.surfaceID) == [done.id])
+    #expect(state.unattendedCloseCheck(of: [tab.tabID], pane: idle.id) == TerminalUnattendedCloseCheck())
   }
 
   private struct Tab {
