@@ -105,6 +105,27 @@ nonisolated final class CoordinationDatabase {
 
   func migrate() throws {
     let version = try run("PRAGMA user_version").first?.first
+    if version == "10" { return }
+    try migrateToNine(version)
+    try transaction {
+      try run(
+        """
+        CREATE TABLE IF NOT EXISTS gate_attempts(
+          position INTEGER PRIMARY KEY, task TEXT NOT NULL, assignment INTEGER NOT NULL,
+          submission INTEGER NOT NULL, attempt INTEGER NOT NULL, mission TEXT NOT NULL,
+          member TEXT NOT NULL, giver TEXT NOT NULL, workflow TEXT NOT NULL,
+          state TEXT NOT NULL, run TEXT NOT NULL DEFAULT '', result TEXT NOT NULL DEFAULT '',
+          notice TEXT NOT NULL DEFAULT '',
+          UNIQUE(task, submission, attempt))
+        """)
+      try run("CREATE UNIQUE INDEX IF NOT EXISTS gate_open ON gate_attempts(task) WHERE state IN ('queued','running')")
+      try run("CREATE UNIQUE INDEX IF NOT EXISTS gate_owner ON gate_attempts(member) WHERE state = 'running'")
+      try run("CREATE UNIQUE INDEX IF NOT EXISTS gate_run ON gate_attempts(run) WHERE run != ''")
+      try run("PRAGMA user_version = 10")
+    }
+  }
+
+  private func migrateToNine(_ version: String?) throws {
     guard let version, ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"].contains(version) else {
       throw CoordinationStore.Failure.database
     }

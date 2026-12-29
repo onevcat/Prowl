@@ -357,7 +357,7 @@ final class MissionTeamFixture {
         return binding
       },
       available: { [unowned self] in agentID($0.surfaceID) != nil },
-      isPerson: { (try? missionGuard.caller($0)) == .person })
+      missionsEnabled: true, isPerson: { (try? missionGuard.caller($0)) == .person })
     self.taskHandler = taskHandler
     let resolvePane: @MainActor (String) -> Result<TabResolvedTarget, TargetResolverError> = { [unowned self] pane in
       openPanes.contains { $0.uuidString == pane }

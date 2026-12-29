@@ -823,6 +823,37 @@ struct WorkflowRunsFeatureTests {
     #expect(store.state.sessions[runID]?.run.status == .cancelled)
   }
 
+  @Test(.dependencies, arguments: [true, false])
+  func aPausedGateWaitsForReleaseOrCancellation(cancel: Bool) async throws {
+    let fixture = try Fixture()
+    defer { fixture.cleanUp() }
+    let coordination = try CoordinationStore(baseDirectory: fixture.root.appending(path: "store"))
+    try coordination.setPaused(true)
+    let (initial, effects) = try fixture.session()
+    var session = initial
+    let id = session.run.id
+    session.gate = GateAttempt(
+      task: "t", assignment: 1, submission: 1, mission: "m", member: "dev", giver: "lead", workflow: "pair")
+    try await withDependencies {
+      $0[WorkflowRunIndexClient.self] = .store(coordination)
+    } operation: {
+      let store = makeStore(fixture, queue: WorkflowEffectQueue().client)
+      await store.send(.started(session, effects: effects))
+      await store.receive(.event(runID: id, .roleIdle(ordinal: 1)))
+      await waitUntil { coordination.gateWaiters[id] != nil }
+      #expect(fixture.typed.isEmpty)
+      if !cancel {
+        try coordination.setPaused(false)
+        await store.receive(.event(runID: id, .injectionSucceeded(ordinal: 1, dispatchID: "dispatch-1")))
+      }
+      await store.send(.userAction(runID: id, .cancel))
+      await store.finish()
+      #expect(coordination.gateWaiters.isEmpty)
+      #expect(fixture.typed.count == (cancel ? 0 : 1))
+      #expect(fixture.notifications.isEmpty)
+    }
+  }
+
   /// A fence that rises between the batch check and the issuance opens no record at all.
   @Test(.dependencies) func aFenceBeforeTheIssuanceOpensNoRecord() async throws {
     let fixture = try Fixture()

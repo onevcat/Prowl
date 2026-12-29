@@ -27,9 +27,11 @@ extension MissionTeamCommands {
 
     let held = try heldTasks(of: agentID, in: member.missionID)
     let given = try givenTasks(by: agentID)
+    let gates = try store.openGates(in: member.missionID).filter { $0.member == agentID }
     if !input.force {
       let open =
         try (held + given).compactMap(Self.item)
+        + gates.map(\.item)
         + store.openQuestions(to: agentID).map { .init(kind: .question, member: member.name, id: $0) }
         + work(of: member, agentID: agentID).map { .init(kind: $0, member: member.name) }
       guard open.isEmpty else { throw Self.refusal(open, of: member) }
@@ -37,6 +39,7 @@ extension MissionTeamCommands {
     // The member is dismissed last, so the same command can continue after a failure.
     let unanswered = try store.endQuestions(of: agentID)
     for item in held { try cancel(item, by: pane.surfaceID) }
+    for gate in gates { try store.cancelGate(gate) }
     try store.dismiss(member)
     if member.state == .live, let pane = member.pane { sessions.closePane(pane) }
     return MissionDismissPayload(

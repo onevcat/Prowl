@@ -137,6 +137,7 @@ struct MissionDismissTests {
         && error?.message.contains(
           "prowl task move \(task) --assignment 1 --submission 1 --to <member>") == true
     )
+    #expect(error?.message.hasSuffix("prowl task cancel \(task) --assignment 1 --submission 1") == true)
     #expect(try team.tasks(mission) == before)
     // One more member of the seat takes the submission.
     #expect(try await team.assign("dev", "Two", from: lead).member == "dev-2")

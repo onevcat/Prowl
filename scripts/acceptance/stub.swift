@@ -174,6 +174,9 @@ final class Stub {
       try command(["task", "read", String(id), "--json"], output: "tasks.jsonl")
       trigger = "[Prowl] Task"
     }
+    if trigger.hasPrefix("[Prowl] Prepare the brief."), trigger.contains("PROWL_WORKFLOW_TOKEN=") {
+      trigger = "[Prowl] Prepare the brief."
+    }
     guard let actions = commands[trigger] else { throw StubError.unexpectedInput(text) }
     composer = ""
     for action in actions {

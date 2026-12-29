@@ -72,7 +72,14 @@ struct WorkflowHistoryOperations: DependencyKey, Sendable {
     @Dependency(WorkflowRunIndexClient.self) var index
     @Dependency(\.date.now) var now
     if let limit = index.limit() { throw WorkflowHistoryUnavailable(limit: limit) }
-    let history = WorkflowHistory(storage: .configured, runs: try index.all().map(\.historyRun))
+    let protected = try index.protectedRuns()
+    let runs = try index.all().map { row -> WorkflowHistoryRun in
+      guard protected.contains(row.id) else { return row.historyRun }
+      return WorkflowHistoryRun(
+        id: row.id, directory: row.directory, name: row.name, root: row.root, state: "running",
+        startedAt: row.startedAt, finishedAt: nil)
+    }
+    let history = WorkflowHistory(storage: .configured, runs: runs)
     let timestamp = now
     return try await Task.detached(priority: .utility) { try operation(history, timestamp) }.value
   }
