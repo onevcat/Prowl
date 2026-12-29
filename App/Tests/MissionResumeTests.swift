@@ -342,6 +342,8 @@ struct MissionResumeTests {
     #expect(payload.missions[0].state == .interrupted)
     #expect(try tree.state() == .interrupted && tree.state(tree.child) == .interrupted)
     #expect(try team.log(tree.mission).last { $0.hasPrefix("mission.") } == "mission.resume_failed")
+    let status = try await team.run(.status(id: tree.mission), from: team.person).get(MissionStatusPayload.self)
+    #expect(status.missions[0].summary?.reason == MissionSummary.Reason.leadLeftResume.text)
     #expect(try team.store.missionPanesInUse() == 0)
     team.duringResume = { _, _ in }
     #expect(try await tree.resume().missions.flatMap(\.members).allSatisfy { $0.result == .resumed })
@@ -380,10 +382,8 @@ struct MissionResumeTests {
       }
     }
     let payload = try await tree.failedResume(code: CLIErrorCode.missionStateConflict)
-    #expect(results(payload.missions.first) == ["lead": .failed, "dev-1": .failed, "dev-2": .failed])
     #expect(payload.missions[0].state == .closed && payload.missions[0].problem?.contains("closed") == true)
-    #expect(payload.missions[0].members.allSatisfy { $0.problem?.contains("prowl mission assign") == false })
-    #expect(payload.missions[1].members.isEmpty)
+    #expect(payload.missions.flatMap(\.members).isEmpty)
     for id in [tree.mission, tree.child] {
       #expect(try team.store.mission(id: id)?.membersAtQuit.isEmpty == true)
     }
@@ -413,8 +413,9 @@ struct MissionResumeTests {
     let error = try #require(await first.value.error)
     #expect(error.code == CLIErrorCode.missionStateConflict)
     let payload = try #require(error.details).decode(as: MissionResumePayload.self)
-    // The pane of the lead belongs to the reopen.
-    #expect(payload.missions.flatMap(\.members).allSatisfy { $0.result == .failed && $0.target == nil })
+    // The lead runs because of the reopen, so the old command says nothing about it.
+    #expect(payload.missions.flatMap(\.members).isEmpty)
+    #expect(payload.missions[0].problem?.contains("prowl mission status \(mission)") == true)
     #expect(try team.store.mission(id: mission)?.membersAtQuit.isEmpty == true)
     #expect(try members() == [.live, .gone] && team.store.mission(id: mission)?.state == .running)
   }
@@ -431,7 +432,7 @@ struct MissionResumeTests {
     let launches = team.launches.count
     let id = namesTheChild ? tree.child : tree.mission
     let refusal = await team.run(.resume(id: id), from: team.person).error
-    #expect(refusal?.message == "A different command starts the Mission \(id) now. Try again in a moment.")
+    #expect(refusal?.message == "A different command was starting the Mission \(id) when this one began. Try again.")
     let payload = try await tree.failedResume(id)
     #expect(results(payload.missions.first) == ["lead": .waiting, "dev-1": .gone, "dev-2": .gone])
     #expect(payload.missions[0].problem != nil && payload.missions[1].problem != nil)
@@ -442,6 +443,53 @@ struct MissionResumeTests {
     #expect(await first.value.error != nil)
     #expect(try team.store.missionPanesInUse() == 0)
     #expect(try await tree.resume().missions.flatMap(\.members).allSatisfy { $0.result == .resumed })
+  }
+
+  /// The start of the lead ends while this command waits for the coordinator. The command still fails, and the line of
+  /// the lead says what happened.
+  @Test(arguments: [true, false])
+  func aStartOfAnotherCommandThatEndsFirstIsStillItsStart(succeeds: Bool) async throws {
+    let tree = try await Tree()
+    let team = tree.team
+    try team.restart()
+    team.holdsPreparations = true
+    let input = MissionAssignInput(target: "lead", mission: tree.mission, session: .resume)
+    let first = await team.runToPreparation(.assign(input), from: team.person)
+    team.holdsResumes = ["root"]
+    let second = Task { await team.run(.resume(id: tree.mission), from: team.person) }
+    for _ in 0..<1_000 where team.heldResumes.isEmpty { await Task.yield() }
+    team.holdsPreparations = false
+    team.finishPreparation(succeeds: succeeds)
+    #expect(await (first.value.error == nil) == succeeds)
+    try #require(team.heldResumes.first).resume()
+    let error = try #require(await second.value.error)
+    let began = "A different command was starting the Mission \(tree.mission) when this one began. Try again."
+    #expect(error.message == began)
+    let payload = try #require(error.details).decode(as: MissionResumePayload.self)
+    #expect(results(payload.missions.first) == ["lead": succeeds ? .live : .gone, "dev-1": .gone, "dev-2": .gone])
+    #expect(
+      payload.missions[0].problem?.hasSuffix("A different command was starting the lead when this one began.") == true)
+    let problem = payload.missions[0].members[0].problem
+    #expect(succeeds ? problem == nil : problem?.contains("A different command did not start it.") == true)
+  }
+
+  /// The lead of one child Mission fails, and a different command starts the lead of the other one.
+  @Test func theFailureNamesOnlyTheMissionOfTheCaller() async throws {
+    let tree = try await Tree()
+    let team = tree.team
+    let other = try await team.start(
+      from: team.pane(of: "lead", in: tree.mission), place: .new(.init(repository: "repo"))
+    ).mission.id
+    team.failingResumes = [try tree.agentID("lead", in: tree.child)]
+    try team.restart()
+    team.holdsPreparations = true
+    let input = MissionAssignInput(target: "lead", mission: other, session: .resume)
+    let first = await team.runToPreparation(.assign(input), from: team.person)
+    team.holdsPreparations = false
+    let error = try #require(await team.run(.resume(id: tree.child), from: team.person).error)
+    #expect(error.message == "The Mission \(tree.child) has no lead, so its work does not continue.")
+    team.finishPreparation(succeeds: true)
+    _ = await first.value
   }
 
   @Test func aRecordThatCannotBeReadStartsNothing() async throws {
@@ -496,16 +544,40 @@ struct MissionResumeTests {
     let lead = try #require(try team.store.missionMembers(of: mission).first?.agentID)
     try team.restart()
     team.holdsResumes = [lead]
-    let first = Task { await team.run(.resume(id: mission), from: team.person) }
+    let input = MissionAssignInput(target: "lead", mission: mission, session: .resume)
+    let first = Task { await team.run(.assign(input), from: team.person) }
     for _ in 0..<1_000 where team.heldResumes.isEmpty { await Task.yield() }
     let second = Task { await team.run(.resume(id: mission), from: team.person) }
     for _ in 0..<1_000 where team.heldResumes.count < 2 { await Task.yield() }
     try #require(team.heldResumes.count == 2)
     team.heldResumes[0].resume()
-    #expect(try await first.value.get(MissionResumePayload.self).missions[0].members[0].result == .resumed)
+    #expect(await first.value.error == nil)
     team.heldResumes[1].resume()
     let member = try await second.value.get(MissionResumePayload.self).missions[0].members[0]
     #expect(member.result == .live && member.problem == nil && member.target != nil)
+  }
+
+  /// The first command waits for the coordinator, for the lead or for a member. The second one always fails, also when
+  /// it names a Mission below.
+  @Test(arguments: ["root", "lead", "dev-1"], [false, true])
+  func aSecondResumeOfTheTreeIsRefused(_ waitsFor: String, namesTheChild: Bool) async throws {
+    let tree = try await Tree()
+    let team = tree.team
+    team.holdsResumes = [waitsFor == "root" ? waitsFor : try tree.agentID(waitsFor)]
+    try team.restart()
+    let first = Task { await team.run(.resume(id: tree.mission), from: team.person) }
+    for _ in 0..<1_000 where team.heldResumes.isEmpty { await Task.yield() }
+    let launches = team.launches.count
+    let id = namesTheChild ? tree.child : tree.mission
+    let error = await team.run(.resume(id: id), from: team.person).error
+    #expect(error?.code == CLIErrorCode.missionMemberUnavailable)
+    #expect(error?.message == "A different command starts the Mission \(id) now. Try again in a moment.")
+    #expect(team.launches.count == launches)
+    team.holdsResumes = []
+    try #require(team.heldResumes.first).resume()
+    #expect(await first.value.error == nil)
+    let again = try await tree.resume(id)
+    #expect(again.missions.flatMap(\.members).allSatisfy { $0.result == .live && $0.problem == nil })
   }
 
   @Test func aMissingWorktreeStopsOnlyItsPartOfTheTree() async throws {

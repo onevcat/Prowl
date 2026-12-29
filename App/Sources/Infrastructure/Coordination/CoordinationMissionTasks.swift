@@ -170,7 +170,7 @@ extension CoordinationStore {
       guard let task = item.binding?.task else { continue }
       let version = "\(item.record.id) --assignment \(task.assignment)"
       // A brief belongs to the lead, so it cannot move.
-      if task.isBrief != true { lines.append("prowl task move \(version) --to <pane>") }
+      if task.isBrief != true { lines.append("prowl task move \(version) --to <member>") }
       lines.append("prowl task cancel \(version)")
     }
     lines.append("Examine the worktree before you give the work to a different agent: a part of it can be there.")

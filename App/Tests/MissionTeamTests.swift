@@ -727,7 +727,8 @@ struct MissionTeamTests {
     #expect(items.count == 1 && items.first?.wake == true)
     let body = try #require(try team.store.readInbox(id: items[0].id, for: "lead")?.body)
     #expect(body.contains("dev-1") && body.contains(closes ? "pane closed" : "agent ended"))
-    #expect(body.contains("prowl task move \(one)") && body.contains("prowl task cancel \(two)"))
+    #expect(body.contains("prowl task move \(one) --assignment 1 --to <member>\n"))
+    #expect(body.contains("prowl task cancel \(two)"))
     #expect(try team.store.unreadInbox(for: "root").isEmpty)
     let input = MissionAssignInput(target: "dev", prompt: "More")
     #expect(await team.run(.assign(input), from: lead).error?.code == CLIErrorCode.missionMemberUnavailable)
@@ -751,6 +752,21 @@ struct MissionTeamTests {
     let report = try #require(try team.store.unreadInbox(for: "root").first { $0.kind == .noAction })
     let body = try #require(try team.store.readInbox(id: report.id, for: "root")?.body)
     #expect(body.contains("or cancel the brief:\nprowl task cancel") && !body.contains("prowl task move"))
+  }
+
+  @Test func aReportAboutATaskOfAMissionNamesAMember() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission
+    let task = try await team.assignTask("dev", "One", from: team.pane(of: "lead", in: mission.id))
+    _ = try await team.read(task, from: team.pane(of: "dev-1", in: mission.id))
+    let dev = try #require(try team.store.missionMembers(of: mission.id).first { $0.name == "dev-1" }?.agentID)
+    for _ in 0..<2 {
+      try team.store.turnEnded(for: dev)
+      for item in try team.store.unreadInbox(for: dev) { _ = try team.store.readInbox(id: item.id, for: dev) }
+    }
+    let report = try #require(try team.store.unreadInbox(for: "lead").first { $0.kind == .noAction })
+    let body = try #require(try team.store.readInbox(id: report.id, for: "lead")?.body)
+    #expect(body.contains("prowl task move \(task) --assignment 1 --to <member>\n"))
   }
 
   @Test func aMemberWithoutOpenTasksGivesNoNotice() async throws {
