@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Run two-workers one time with real agents on their cheapest models, and record the run.
 
-Start it by hand. It uses the sign-in of the person, costs model use, and can take the focus. The app
-copy, its data, socket and preferences are private. See docs-ai/103-agent-teams/018-t3-recorder.md.
+Start it by hand. It uses the sign-in of the person and costs model use. The app copy, its data, socket and
+preferences are private, and it stays in the background without `--foreground`. See docs-ai/103-agent-teams/018-t3-recorder.md.
 """
 
 from __future__ import annotations
@@ -296,7 +296,7 @@ def play(app, repo, deadline):
     return panes
 
 
-def main(bundle, output):
+def main(bundle, output, background=True):
     refuse_ci(os.environ)
     refuse_other_skills(Path.home())
     output.mkdir(parents=True, exist_ok=True)
@@ -306,23 +306,26 @@ def main(bundle, output):
     before = {str(folder): snapshot(folder) for folder in personal}
     root = Path(tempfile.mkdtemp(dir="/tmp", prefix="prowl-live-")).resolve()
     (root / "logs").mkdir()
+    capture = root / "capture"
+    capture.mkdir()
     report = {"passed": False, "models": MODELS, "roles": ROLES}
     completed = False
     print(f"Live run: {root}", flush=True)
     app = None
     try:
-        with run.private_bundle(bundle, root) as copy, workspace(copy) as repo:
+        with run.private_bundle(bundle, root, background) as copy, workspace(copy) as repo:
             app = LiveInstance(copy, root)
             panes = {}
             try:
                 panes = play(app, repo, clock + LIMIT)
             finally:
                 try:
-                    if app.process:
+                    # After an activation, a pane can contain the input of the person. Do not read it.
+                    if app.process and not app.interrupted_a_person:
                         for agent in app.run("agents")["agents"]:
-                            (output / f"screen-{agent['id'][:8]}.txt").write_text(app.screen(agent["id"]))
+                            (capture / f"screen-{agent['id'][:8]}.txt").write_text(app.screen(agent["id"]))
                         events, commands = app.export()
-                        (output / "recording.json").write_text(json.dumps(
+                        (capture / "recording.json").write_text(json.dumps(
                             dict(panes=panes, events=events, commands=commands), indent=1))
                 finally:
                     app.stop()
@@ -334,9 +337,12 @@ def main(bundle, output):
         report |= {"passed": completed and not left and not changed, "seconds": round(time.monotonic() - clock), "killed": left,
                    "personal_data_changed": sorted({path for path, _ in changed}),
                    "sessions": session_records(WORKSPACE / "repo", started), "trusted_folder": str(WORKSPACE / "repo")}
-        for name in ("cli.jsonl", "app.log"):
-            if (root / "logs" / name).exists():
-                shutil.copy2(root / "logs" / name, output / name)
+        kept = [root / "logs/app.log"]
+        # The activation can also occur during the capture, so decide only after the quit.
+        if app is None or not app.interrupted_a_person:
+            kept += [root / "logs/cli.jsonl", *capture.iterdir()]
+        for path in filter(Path.exists, kept):
+            shutil.copy2(path, output / path.name)
         (output / "report.json").write_text(json.dumps(report, indent=1))
         shutil.rmtree(root, ignore_errors=True)
         print(json.dumps(report, indent=1), flush=True)
@@ -350,7 +356,8 @@ if __name__ == "__main__":
     parser.add_argument("app", type=Path)
     parser.add_argument("--output", type=Path, default=Path("build/acceptance-live") / time.strftime("%Y%m%d-%H%M%S"),
                         help="Raw data with prompts and paths. Do not commit it.")
+    parser.add_argument("--foreground", action="store_true", help=run.FOREGROUND_HELP)
     args = parser.parse_args()
     bundle = args.app.resolve()
     require(bundle.name == "Prowl Debug.app" and bundle.parent.name == "Debug", "Expected a Debug product")
-    main(bundle, args.output.resolve())
+    main(bundle, args.output.resolve(), background=not args.foreground)

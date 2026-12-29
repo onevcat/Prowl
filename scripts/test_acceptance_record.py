@@ -370,10 +370,52 @@ class TestLiveGuards(unittest.TestCase):
         self.assertEqual(owned.wait(5), -signal.SIGKILL)
         self.assertEqual([process.poll() for process in others], [None] * 3)
 
+    def test_a_run_that_came_to_the_front_keeps_no_input_of_the_person(self):
+        for front in (None, "play", "screen", "stop"):
+            with self.subTest(front=front), tempfile.TemporaryDirectory() as folder:
+                app = MagicMock(interrupted_a_person=front == "play")
+                app.run.return_value = {"agents": [{"id": "pane"}]}
+                app.export.return_value = ([], [])
+
+                def at(step, answer=None):
+                    def answered(*args):
+                        app.interrupted_a_person |= front == step
+                        return answer
+                    return answered
+
+                app.screen.side_effect = at("screen", "typed by a person")
+                app.stop.side_effect = at("stop")
+
+                def play(app, repo, deadline):
+                    for name in ("cli.jsonl", "app.log"):
+                        (logs / name).write_text(name)
+                    raise run.CameToFront("app.log")
+
+                def private_bundle(bundle, root, background):
+                    nonlocal logs
+                    logs = root / "logs"
+                    return nullcontext(root)
+
+                logs = None
+                with patch.object(live, "refuse_ci"), patch.object(live, "refuse_other_skills"), \
+                        patch.object(live, "snapshot", return_value={}), \
+                        patch.object(live, "session_records", return_value=[]), \
+                        patch.object(live, "workspace", return_value=nullcontext(Path(folder))), \
+                        patch.object(live.run, "private_bundle", private_bundle), \
+                        patch.object(live, "LiveInstance", return_value=app), patch.object(live, "play", play), \
+                        patch.object(live, "end_survivors", return_value={}), patch("sys.stdout", io.StringIO()), \
+                        self.assertRaises(run.CameToFront):
+                    live.main(Path(folder), Path(folder) / "out")
+                self.assertEqual(app.screen.called, front != "play")
+                kept = {path.name for path in (Path(folder) / "out").iterdir()}
+                content = {"screen-pane.txt", "recording.json", "cli.jsonl"}
+                self.assertEqual(kept, {"report.json", "app.log"} | (set() if front else content))
+                app.stop.assert_called_once()
+
     def test_a_report_passes_only_after_the_export_and_the_checks(self):
         def report(export=((), ()), stop=None, left=None, change=False):
             with tempfile.TemporaryDirectory() as folder:
-                app = MagicMock()
+                app = MagicMock(interrupted_a_person=False)
                 app.run.return_value = {"agents": []}
                 app.export.side_effect = [export]
                 app.stop.side_effect = stop
