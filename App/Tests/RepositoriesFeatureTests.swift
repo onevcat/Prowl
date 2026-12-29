@@ -6683,6 +6683,42 @@ struct RepositoriesFeatureTests {
     await store.finish()
   }
 
+  @Test func gitlabHostsThatArriveLateRefreshRepositoriesWithoutAKnownHost() async {
+    let gitlabRoot = "/tmp/gitlab"
+    let githubRoot = "/tmp/github"
+    let gitlab = makeRepository(
+      id: gitlabRoot, worktrees: [makeWorktree(id: gitlabRoot, name: "main", repoRoot: gitlabRoot)])
+    let github = makeRepository(
+      id: githubRoot, worktrees: [makeWorktree(id: githubRoot, name: "main", repoRoot: githubRoot)])
+    var initialState = makeState(repositories: [gitlab, github])
+    initialState.githubHostsByRepositoryID[github.id] = ["github.com"]
+    let store = TestStore(initialState: initialState) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.githubIntegration.isAvailable = { true }
+      $0.githubCLI.loadGitlabHosts = { true }
+      $0.gitClient.githubRemoteInfos = { _ in [] }
+      $0.gitClient.repositoryWebURL = { _ in nil }
+      $0.githubCLI.resolveRemoteInfo = { _ in nil }
+    }
+
+    await store.send(.githubIntegration(.refreshGithubIntegrationAvailability)) {
+      $0.githubIntegrationAvailability = .checking
+    }
+    // GitHub refreshes can start before the GitLab hosts are known.
+    await store.receive(\.githubIntegration.githubIntegrationAvailabilityUpdated) {
+      $0.githubIntegrationAvailability = .available
+    }
+    await store.receive(\.githubIntegration.gitlabHostsFound)
+    await store.receive(\.githubIntegration.repositoryPullRequestRefreshRequested) {
+      $0.inFlightPullRequestRefreshRepositoryIDs = [gitlab.id]
+    }
+    await store.receive(\.githubIntegration.repositoryPullRequestRefreshCompleted) {
+      $0.inFlightPullRequestRefreshRepositoryIDs = []
+    }
+    await store.finish()
+  }
+
   @Test func githubIntegrationAvailabilityUnavailablePromotesQueuedRefreshesToPending() async {
     let repoRoot = "/tmp/repo"
     let mainWorktree = makeWorktree(id: repoRoot, name: "main", repoRoot: repoRoot)

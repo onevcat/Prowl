@@ -23,7 +23,7 @@ struct PullRequestChecksPopoverButton<Label: View>: View {
     .buttonStyle(.plain)
     .contentShape(.rect)
     .help(openPullRequestHelpText)
-    .accessibilityLabel("Open pull request on GitHub")
+    .accessibilityLabel("Open pull request on \(pullRequest.codeHostName)")
     .onHover { hovering in
       isHoveringButton = hovering
       updatePresentation()
@@ -71,8 +71,8 @@ struct PullRequestChecksPopoverButton<Label: View>: View {
 
   private var openPullRequestHelpText: String {
     if let display = openPullRequestShortcut?.display {
-      return String(localized: "Open pull request on GitHub (\(display)). Hover to show checks.")
+      return String(localized: "Open pull request on \(pullRequest.codeHostName) (\(display)). Hover to show checks.")
     }
-    return String(localized: "Open pull request on GitHub. Hover to show checks.")
+    return String(localized: "Open pull request on \(pullRequest.codeHostName). Hover to show checks.")
   }
 }
