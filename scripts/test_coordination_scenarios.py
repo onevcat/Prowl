@@ -112,7 +112,7 @@ class ScenarioTests(unittest.TestCase):
             points, merged = run.stops(case), run.merged_stops(case)
             daily = run.variants(case, every=True)
             with self.subTest(name=name):
-                if case.get("trace") != "mission":
+                if case.get("trace") != "mission" or "mergeAfterRestart" in case:
                     self.assertEqual(merged, {})
                     continue
                 ends = set(itertools.accumulate(map(len, run.mission_effects(case["steps"])))) - {0}
@@ -124,7 +124,8 @@ class ScenarioTests(unittest.TestCase):
                     self.assertEqual(points[stop], min(end for end in ends if end >= points[event]))
                 for stop in case["restarts"]:
                     self.assertIn(merged.get(stop, stop), daily)
-        self.assertEqual(run.merged_stops(case | {"trace": "mission", "merge": "archive"}), {})
+        case = run.load_scenario("member-sessions") | {"mergeAfterRestart": []}
+        self.assertEqual(run.merged_stops(case), {})
 
     def test_daily_keeps_the_restarts_outside_the_default_pack(self):
         daily_only = {

@@ -402,8 +402,8 @@ def stops(scenario):
 def merged_stops(scenario):
     """The names of the same stop. `MissionReplay` stops at the end of a step, so the last event of the step stands
     for the others."""
-    # A merge during the restart gives a meaning to the event.
-    if scenario.get("trace") != "mission" or "merge" in scenario:
+    # In these scenarios the event also selects a merge before or after the restart.
+    if scenario.get("trace") != "mission" or "mergeAfterRestart" in scenario:
         return {}
     names, merged = iter(stops(scenario)), {}
     for events in mission_effects(scenario["steps"]):
@@ -2590,6 +2590,9 @@ def run_pack(bundle, names, export_window=None, shard=None, every=False):
         tag = f"[shard {index}/{count}] "
         names = shards.assign(plan(names, every), count, every=every)[index]
         print(f"{tag}{', '.join(names)}", flush=True)
+    for name in names if every else ():
+        for event, stop in merged_stops(load_scenario(name)).items():
+            print(f"{tag}{run_label(name, event)}: the same stop as {stop}", flush=True)
     failed = []
     facts = Counter()
     with tempfile.TemporaryDirectory(dir=output) as build:
@@ -2597,8 +2600,6 @@ def run_pack(bundle, names, export_window=None, shard=None, every=False):
         compile_stub(stub)
         for name in names:
             case = load_scenario(name)
-            for event, stop in merged_stops(case).items() if every else ():
-                print(f"{tag}{run_label(name, event)}: the same stop as {stop}", flush=True)
             for stop, prefix in variants(case, every).items():
                 label = run_label(name, stop)
                 try:
