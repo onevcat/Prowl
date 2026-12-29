@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Run two-workers one time with real agents on their cheapest models, and record the run.
 
-Start it by hand. It uses the sign-in of the person, costs model use, and can take the focus. The app
-copy, its data, socket and preferences are private. See docs-ai/103-agent-teams/018-t3-recorder.md.
+Start it by hand. It uses the sign-in of the person and costs model use. The app copy, its data, socket and
+preferences are private, and it stays in the background. See docs-ai/103-agent-teams/018-t3-recorder.md.
 """
 
 from __future__ import annotations

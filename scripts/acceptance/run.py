@@ -110,7 +110,7 @@ def remove_private_bundle(domain, preferences, app, cache):
 
 
 @contextmanager
-def private_bundle(source, root):
+def private_bundle(source, root, background=True):
     # cfprefsd can ignore HOME and CFFIXED_USER_HOME. Give it a disposable
     # domain for both launches, so it never reads or writes the developer's.
     domain = "com.onevcat.prowl.acceptance." + uuid.uuid4().hex
@@ -126,6 +126,11 @@ def private_bundle(source, root):
         subprocess.run(["cp", "-cR", source, app], check=True)
         subprocess.run(["plutil", "-replace", "CFBundleIdentifier", "-string", domain,
                         app / "Contents/Info.plist"], check=True)
+        if background:
+            # A person can use this Mac during the run. macOS never puts such an app in front: not at launch,
+            # and not when Prowl activates itself, as `prowl open` does.
+            subprocess.run(["plutil", "-replace", "LSBackgroundOnly", "-bool", "YES", app / "Contents/Info.plist"],
+                           check=True)
         # A plain ad hoc signature drops the entitlements and the flags of the Debug build.
         subprocess.run(["codesign", "--force", "--sign", "-", "--preserve-metadata=entitlements,flags", app],
                        check=True)
@@ -192,6 +197,13 @@ class Instance(ProwlInstance):
             wait_for("Missing private window export", lambda: image.exists() and image.stat().st_size > 8)
             require(image.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"), image)
         return listing["items"]
+
+    def require_background(self):
+        """Input that a person types elsewhere goes into a pane when the app comes to the front. The result is then
+        about that input and not about Prowl, so end the run. Do not clear or send anything again."""
+        log = self.logs / "app.log"
+        require(not log.exists() or b"applicationDidBecomeActive" not in log.read_bytes(),
+                f"The app came to the front, so input of a person can be in a pane. This run is not valid: {log}")
 
     def log_name(self, *parts):
         return re.sub(r"[^A-Za-z0-9.-]+", "-", "-".join(map(str, parts)) + ".txt")
@@ -261,8 +273,10 @@ class Instance(ProwlInstance):
             survivors = sorted(filter(alive, children))
             self.record_survivors(survivors)
             raise TimeoutError(f"{error}: {survivors} of {sorted(children)}") from None
+        self.require_background()
 
     def run(self, *args, text=None, error=None, startup_timeout=None):
+        self.require_background()
         # send polls stdin without waiting. A child can run before communicate() writes
         # a pipe, so finish writing and rewind before starting the CLI.
         with tempfile.TemporaryFile(dir=self.root) if text is not None else nullcontext() as source:

@@ -4,7 +4,9 @@ Run `make acceptance` in a macOS window session. The target builds Prowl Debug a
 the full trace of each scenario, and the restarts that the scenario files list.
 Add `ACCEPTANCE_ARGS=--all` to quit at every distinct recovery point. Do this when you change what the app does at a quit or at a restart.
 It needs no model, account, Accessibility permission or installed CLI.
-The app opens a window and can take focus.
+The app copy opens a window, but it stays in the background: macOS never gives it the focus, so you can
+use the Mac during a run. If the copy comes to the front anyway, the run ends with a failure, because
+your typing can be in one of its panes. `make acceptance-live` obeys the same rule.
 
 In CI, `scripts/ci_test_scope.py` selects changes that need acceptance. The pack includes each
 full trace and its listed restarts. The job **build (0)** packs the Debug app that it tested. When both

@@ -229,6 +229,28 @@ class TestInstance(unittest.TestCase):
              self.assertRaisesRegex(AssertionError, "Ghostty overrides"):
             self.app.start()
 
+    def test_a_command_stops_the_run_when_the_app_came_to_the_front(self):
+        (self.app.logs / "app.log").write_text("applicationDidFinishLaunching\n")
+        answer = subprocess.CompletedProcess([], 0, json.dumps({"ok": True, "data": {}}))
+        with patch.object(run.subprocess, "run", return_value=answer) as cli:
+            self.app.run("list")
+            with (self.app.logs / "app.log").open("a") as log:
+                log.write("applicationDidBecomeActive hasVisibleMainWindow=true\n")
+            with self.assertRaisesRegex(AssertionError, "came to the front"):
+                self.app.run("send", text="next line")
+        self.assertEqual(cli.call_count, 1)
+
+    def test_stop_reports_that_the_app_came_to_the_front_after_the_cleanup(self):
+        process = Mock(pid=1234)
+        process.poll.side_effect = [None, 0]
+        process.wait.return_value = 0
+        self.app.process = process
+        (self.app.logs / "app.log").write_text("applicationDidBecomeActive hasVisibleMainWindow=true\n")
+        with patch.object(run, "descendants", return_value=set()), patch.object(run.subprocess, "run"), \
+             self.assertRaisesRegex(AssertionError, "came to the front"):
+            self.app.stop()
+        self.assertIsNone(self.app.process)
+
     def test_command_results_skip_other_output(self):
         log = self.app.root / "commands.jsonl"
         caller = {"caller": {"pane": {"id": "worker"}}}
@@ -300,19 +322,26 @@ class TestPrivateBundle(unittest.TestCase):
                 self.assertFalse(owned.exists())
                 self.assertEqual((neighbor / "marker").read_text(), "keep")
 
+    def test_the_copy_can_come_to_the_front_only_on_request(self):
+        for options, background in (({}, True), ({"background": False}, False)):
+            with self.subTest(options=options), tempfile.TemporaryDirectory() as tmp:
+                commands = self.run_bundle(Path(tmp), Path.mkdir, **options)
+                edits = [c.args[0] for c in commands.call_args_list if "LSBackgroundOnly" in c.args[0]]
+                self.assertEqual(bool(edits), background)
+
     def bundle_paths(self, root):
         cache = root / "cache"
         domain = (root / "logs/domain").read_text()
         return root / "Library/Preferences" / f"{domain}.plist", root / "Debug.app", cache / domain
 
-    def run_bundle(self, root, body, run_side_effect=None):
+    def run_bundle(self, root, body, run_side_effect=None, **options):
         (root / "logs").mkdir()
         cache = root / "cache"
         cache.mkdir()
         with patch.object(run.subprocess, "check_output", return_value=str(cache) + "\n"), \
              patch.object(run.subprocess, "run", side_effect=run_side_effect) as commands, \
              patch.object(run.Path, "home", return_value=root):
-            with run.private_bundle(Path("Debug.app"), root) as app:
+            with run.private_bundle(Path("Debug.app"), root, **options) as app:
                 body(app)
         return commands
 
