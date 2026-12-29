@@ -2376,11 +2376,19 @@ class MissionReplay(InboxCommands):
             self.change_pause("pause-child", child, True)
             self.end_turn("lead")
             self.ask("other", "Done", "mission", "report", "--kind", "result", "--summary", "-")
-            status, = self.app.run("mission", "status", child)["missions"]
-            require(status["pause"]["waiting_reports"] == 1, status)
-            summary = status["summary"]
-            require(summary["state"] == "problem" and summary["reason"].startswith(status["pause"]["reason"] + " ")
-                    and "accept or return" in summary["reason"], status)
+
+            def paused_child(detail):
+                status, = self.app.run("mission", "status", child)["missions"]
+                require(status["pause"]["waiting_reports"] == 1, status)
+                summary = status["summary"]
+                require(summary["state"] == "problem" and summary["reason"].startswith(status["pause"]["reason"] + " ")
+                        and detail in summary["reason"], status)
+                return status
+
+            # Reporting a result does not end the turn.
+            paused_child("The lead is working.")
+            self.end_turn("other")
+            status = paused_child("accept or return")
             parent = self.status()["summary"]
             require(parent["state"] == "waiting" and status["name"] in parent["reason"]
                     and "paused" in parent["reason"], parent)
