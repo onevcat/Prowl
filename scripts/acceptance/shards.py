@@ -31,6 +31,7 @@ PR_SECONDS = {
     "close-reopen": (100, 52),
     "delivery-states": (25, 17),
     "forced-result": (38, 32),
+    "gate-run": (66, 19),  # Local runs scaled by 1.61 until the first CI sample.
     "inbox-states": (35, 20),
     "manual-start": (25, 21),
     "member-sessions": (88, 25),

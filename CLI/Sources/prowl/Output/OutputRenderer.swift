@@ -103,7 +103,7 @@ enum OutputRenderer {
         return
       }
 
-      if ["task.read", "task.accept", "task.return", "task.cancel", "task.move"].contains(response.command), let data = response.data,
+      if ["task.read", "task.accept", "task.return", "task.cancel", "task.move", "task.gate"].contains(response.command), let data = response.data,
         let task = try? data.decode(as: TaskReadPayload.self)
       {
         print(taskReadText(task))
@@ -584,6 +584,7 @@ enum OutputRenderer {
     var lines = [
       "Task \(task.id) (\(task.state.rawValue)), assignment \(task.assignment), from \(task.giver)\(warning)"
     ]
+    if let gate = task.gate { lines.append(gate.description) }
     if task.awaitingDecision == true {
       if task.viewer == .giver {
         lines.append(

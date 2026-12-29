@@ -130,9 +130,13 @@ extension CoordinationStore {
         FROM dispatches d
         WHERE d.state = 'completed' AND json_extract(d.binding, '$.task.giverAgentID') = ?1
           AND json_extract(d.binding, '$.task.decision') IS NULL AND \(Self.followsTask)
+          AND NOT EXISTS (SELECT 1 FROM gate_attempts WHERE task = d.id AND state IN ('queued','running'))
         UNION ALL
         SELECT 'held', d.id, json_extract(d.binding, '$.task.assignment'),
           ?2 = '1' OR \(asked) OR \(askedBelow) OR EXISTS (
+            SELECT 1 FROM gate_attempts g JOIN dispatches s ON s.id = g.task
+            WHERE g.state IN ('queued','running') AND json_extract(s.binding, '$.task.serves') = d.id)
+          OR EXISTS (
             SELECT 1 FROM dispatches s
             WHERE s.state = 'pending' AND json_extract(s.binding, '$.task.serves') = d.id
               AND COALESCE(json_extract(s.binding, '$.agent_id'), '') != ?1), d.rowid
@@ -254,7 +258,8 @@ extension CoordinationStore {
     }
     guard let answer = task.current, let number = task.number else { throw Failure.invalidRecord }
     let submission = TaskChange.submissionBody(
-      id: id, submission: number, returns: task.returns, answer: answer, summary: summary)
+      id: id, submission: number, returns: task.returns, answer: answer, summary: summary,
+      attempt: try latestGate(id, submission: number)?.attempt)
     return TaskNotice(recipient: agent, item: item, body: NudgeText.undecided + "\n" + submission)
   }
 

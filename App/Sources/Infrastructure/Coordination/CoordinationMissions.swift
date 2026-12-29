@@ -6,6 +6,7 @@ nonisolated private struct MissionBody: Codable, Equatable {
   let name: String
   let worktree: MissionWorktree
   let seats: [MissionSeat]
+  var submitGates: [String: String]?
   var protocolBody: String?
   /// Set at each accept. A new task leaves it.
   var isSeen: Bool?
@@ -23,6 +24,13 @@ nonisolated private struct MissionBody: Codable, Equatable {
 /// A row with the state `ended` counts no more, but its pane keeps its identity: it can hold a shell, and
 /// Undo Close can bring it back.
 extension CoordinationStore {
+  func submitGate(for member: MissionMember) throws -> String? {
+    guard let row = try database.run("SELECT body FROM missions WHERE id = ?", [member.missionID]).first else {
+      throw Failure.invalidRecord
+    }
+    return try JSONDecoder().decode(MissionBody.self, from: Data(row[0].utf8)).submitGates?[member.seat]
+  }
+
   // MARK: - Start and close
 
   /// Registers the use of the worktree and reserves the place of the lead, in one step without a suspension.
@@ -244,6 +252,7 @@ extension CoordinationStore {
       }
     }
     if mission.state == .starting { missionListChanged() }
+    if launch.memberID != nil { gatesChanged() }
   }
 
   /// Gives a place back after a failed launch. A new member goes with it, and for the lead of a new Mission
@@ -375,7 +384,7 @@ extension CoordinationStore {
     }
   }
 
-  private func requireLivePlace() throws {
+  func requireLivePlace() throws {
     let count = try database.run("SELECT count(*) FROM mission_panes WHERE state != 'ended'").first?.first
     guard let live = count.flatMap(Int.init) else { throw Failure.invalidRecord }
     guard live < MissionLimits.live else { throw MissionRefusal.liveLimit }

@@ -27,6 +27,7 @@ final class WorkflowRuntimeCoordinator {
     let rendezvous: WorkflowCLIRendezvous
     let makeRequestID: @Sendable () -> UUID
     var missionGuard: MissionCommandGuard?
+    var gateStore: CoordinationStore?
 
     init(
       admissionEnvironment: @escaping @MainActor () -> WorkflowAdmissionEnvironment,
@@ -49,7 +50,8 @@ final class WorkflowRuntimeCoordinator {
     }
   }
 
-  private let dependencies: Dependencies
+  let dependencies: Dependencies
+  var gateRunner: GateRunner?
   /// The verified caller role of each outstanding `run` / `deliver`, so the answer spells completion
   /// commands only to the pane that owns the activation (never to a manual or forced caller).
   private var callerRoles: [UUID: String] = [:]
@@ -509,7 +511,26 @@ final class WorkflowRuntimeCoordinator {
           "Workflow run \(runID.uuidString) already ended (\(WorkflowRunMachine.describe(session.run.status)))."
       )
     }
-    if let refusal = missionRefusal(.cancelWorkflow, on: session, context: context) { return refusal }
+    if let gate = session.gate {
+      guard let store = dependencies.gateStore else {
+        return Self.failure(code: CLIErrorCode.workflowFailed, message: "The gate store is not available.")
+      }
+      do {
+        let party: TaskParty
+        if try dependencies.missionGuard?.caller(context) == .person {
+          party = .person
+        } else if let pane = callerPane {
+          party = .pane(pane.surfaceID)
+        } else {
+          throw AgentDispatchStoreError.sourceMismatch
+        }
+        try store.authorizeGate(gate, party: party)
+      } catch {
+        return Self.failure(code: CLIErrorCode.missionNotPermitted, message: "Only the giver or person cancels a gate.")
+      }
+    } else if let refusal = missionRefusal(.cancelWorkflow, on: session, context: context) {
+      return refusal
+    }
     dependencies.send(.userAction(runID: runID, .cancel))
     let cancelled = dependencies.sessions().first { $0.run.id == runID }?.run ?? session.run
     let role = callerPane.flatMap { Self.role(of: $0.surfaceID, in: session) }

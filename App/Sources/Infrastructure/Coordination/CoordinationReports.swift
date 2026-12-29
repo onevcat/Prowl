@@ -265,7 +265,10 @@ extension CoordinationStore {
     guard let id = try database.run("SELECT task_id FROM questions WHERE id = ?", [questionID]).first?.first,
       let item = try dispatch(id: id), let task = item.binding?.task, let number = task.number
     else { return "" }
-    let version = "\(id) --assignment \(task.assignment) --submission \(number)"
+    let attempt = try latestGate(id, submission: number)?.attempt
+    let version =
+      "\(id) --assignment \(task.assignment) --submission \(number)"
+      + (attempt.map { " --attempt \($0)" } ?? "")
     var lines = ["Read the task: prowl task read \(id) --json"]
     if case .completed(_, .succeeded, _, _, _) = item.record {
       lines.append("If the last result is correct: prowl task accept \(version)")

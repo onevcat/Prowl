@@ -20,6 +20,23 @@ final class AgentsCommandParsingTests: XCTestCase {
       try CreateLaunchOptions.parse(["--profile", "worker", "--notify"]).resolve())
   }
 
+  func testGateUsesAllThreeVersions() throws {
+    let args = ["t1", "--assignment", "2", "--submission", "3", "--attempt", "4"]
+    let retry = try TaskCommand.Gate.parse(args + ["--retry"])
+    XCTAssertTrue(retry.retry)
+    XCTAssertFalse(retry.cancel)
+    XCTAssertTrue(try TaskCommand.Gate.parse(args + ["--cancel"]).cancel)
+    XCTAssertThrowsError(try TaskCommand.Gate.parse(Array(args.dropLast(2)) + ["--cancel"]))
+    XCTAssertNil(TaskInput(action: .gate, id: "t1", assignment: 2, submission: 3, gate: .retry, attempt: 4).validationErrorMessage)
+    XCTAssertNotNil(TaskInput(action: .gate, id: "t1", assignment: 2, submission: 3, attempt: 4).validationErrorMessage)
+    XCTAssertNil(TaskInput(action: .accept, id: "t1", assignment: 2, submission: 3, attempt: 4).validationErrorMessage)
+    XCTAssertNotNil(TaskInput(action: .accept, id: "t1", assignment: 2, submission: 3, attempt: 0).validationErrorMessage)
+    for decision in ["accept", "return", "cancel", "move"] {
+      let rest = decision == "return" ? ["--reason", "-"] : (decision == "move" ? ["--to", "p2"] : [])
+      XCTAssertNoThrow(try ProwlCommand.parseAsRoot(["task", decision] + args + rest))
+    }
+  }
+
   func testMoveVersionsAndParentTask() throws {
     let args = ["j123", "--assignment", "3", "--to", "p2"]
     XCTAssertNil(try TaskCommand.Move.parse(args).submission)
