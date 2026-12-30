@@ -24,6 +24,8 @@ nonisolated struct MissionRow: Equatable, Identifiable, Sendable {
   var isLeadWorking = false
   /// The person started it in New Mission, and it does not run yet.
   var isNewStart = false
+  /// A quiet line, never a reason to move the row or call the person.
+  var closeNotice: MissionCloseNotice?
 
   /// The full line, with the start of the question.
   var help: String { [summary.text, question].compactMap(\.self).joined(separator: "\n") }

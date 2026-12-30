@@ -14,6 +14,7 @@ nonisolated private struct CodexLaunchOptionScanner {
   var profileName: String?
   var configOverrides: [String] = []
   var explicitNotifyOverride: String?
+  var sandbox = CodexSandboxOptions()
   private var index = 0
 
   init(arguments: [String], promptArgumentIndex: Int?) {
@@ -35,7 +36,25 @@ nonisolated private struct CodexLaunchOptionScanner {
       if try consumeCWD(argument) { continue }
       if try consumeProfile(argument) { continue }
       if try consumeConfigOverride(argument) { continue }
+      consumeSandboxOption(argument)
       index += 1
+    }
+  }
+
+  /// Takes no step: the loop also looks at the value of an option that it does not know.
+  private mutating func consumeSandboxOption(_ argument: String) {
+    let next = arguments.indices.contains(index + 1) && index + 1 != promptArgumentIndex ? arguments[index + 1] : nil
+    let parts = argument.split(separator: "=", maxSplits: 1).map(String.init)
+    let value = parts.count == 2 ? parts[1] : next
+    switch parts.first {
+    case "-s", "--sandbox":
+      sandbox.mode = value ?? ""
+    case "--dangerously-bypass-approvals-and-sandbox", "--yolo", "--full-auto", "--remote":
+      sandbox.hasOtherRules = true
+    case "--enable", "--disable":
+      if value == "network_proxy" { sandbox.hasOtherRules = true }
+    default:
+      if argument.hasPrefix("-s"), !argument.hasPrefix("--") { sandbox.mode = String(argument.dropFirst(2)) }
     }
   }
 
@@ -113,6 +132,12 @@ nonisolated private struct CodexLaunchOptionScanner {
   }
 }
 
+/// The options of the command line that decide about the sandbox. `config/read` does not know them.
+nonisolated struct CodexSandboxOptions: Equatable, Sendable {
+  var mode: String?
+  var hasOtherRules = false
+}
+
 nonisolated struct CodexLaunchContext: Equatable, Sendable {
   let inheritedCWD: URL
   let effectiveCWD: URL
@@ -120,6 +145,7 @@ nonisolated struct CodexLaunchContext: Equatable, Sendable {
   let configOverrides: [String]
   let profileName: String?
   let explicitNotifyOverride: String?
+  let sandbox: CodexSandboxOptions
 
   init(
     inheritedCWD: URL,
@@ -127,7 +153,8 @@ nonisolated struct CodexLaunchContext: Equatable, Sendable {
     codexHome: URL,
     configOverrides: [String],
     profileName: String?,
-    explicitNotifyOverride: String?
+    explicitNotifyOverride: String?,
+    sandbox: CodexSandboxOptions = CodexSandboxOptions()
   ) {
     self.inheritedCWD = inheritedCWD.standardizedFileURL
     self.effectiveCWD = effectiveCWD.standardizedFileURL
@@ -135,6 +162,7 @@ nonisolated struct CodexLaunchContext: Equatable, Sendable {
     self.configOverrides = configOverrides
     self.profileName = profileName
     self.explicitNotifyOverride = explicitNotifyOverride
+    self.sandbox = sandbox
   }
 
   var profileURL: URL? {
@@ -186,7 +214,8 @@ nonisolated struct CodexLaunchContext: Equatable, Sendable {
       codexHome: codexHome,
       configOverrides: options.configOverrides,
       profileName: options.profileName,
-      explicitNotifyOverride: options.explicitNotifyOverride
+      explicitNotifyOverride: options.explicitNotifyOverride,
+      sandbox: options.sandbox
     )
   }
 }
@@ -246,26 +275,23 @@ nonisolated enum CodexConfigReadProtocol {
   }
 
   static func decodeNotify(from transcript: Data) throws -> [String]? {
+    guard let config = try result(from: transcript)["config"] as? [String: Any] else {
+      throw CodexConfigReadError.malformedResponse
+    }
+    guard let notify = config["notify"], !(notify is NSNull) else { return nil }
+    guard let argv = notify as? [String] else { throw CodexConfigReadError.malformedResponse }
+    return argv
+  }
+
+  static func result(from transcript: Data) throws -> [String: Any] {
     for line in transcript.split(separator: UInt8(ascii: "\n")) {
       guard let object = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else {
         continue
       }
       let id = object["id"] as? Int ?? (object["id"] as? NSNumber)?.intValue
       guard id == 2 else { continue }
-      guard let result = object["result"] as? [String: Any],
-        let config = result["config"] as? [String: Any]
-      else {
-        throw CodexConfigReadError.malformedResponse
-      }
-      guard let notify = config["notify"], !(notify is NSNull) else { return nil }
-      guard let values = notify as? [Any] else { throw CodexConfigReadError.malformedResponse }
-      var argv: [String] = []
-      argv.reserveCapacity(values.count)
-      for value in values {
-        guard let value = value as? String else { throw CodexConfigReadError.malformedResponse }
-        argv.append(value)
-      }
-      return argv
+      guard let result = object["result"] as? [String: Any] else { throw CodexConfigReadError.malformedResponse }
+      return result
     }
     throw CodexConfigReadError.missingResponse
   }
@@ -291,8 +317,25 @@ nonisolated struct CodexEffectiveNotifyResolver {
   }
 
   func resolve(_ context: CodexLaunchContext) async -> CodexEffectiveNotifyResult {
+    await resolveWithSandbox(context).notify
+  }
+
+  /// The same answers of Codex give both. The settings of the sandbox are nil when they are not readable.
+  func resolveWithSandbox(
+    _ context: CodexLaunchContext
+  ) async -> (notify: CodexEffectiveNotifyResult, sandbox: CodexSandboxSettings?) {
+    var sandbox: CodexSandboxSettings?
+    let notify = await resolve(context, sandbox: &sandbox)
+    if let mode = context.sandbox.mode { sandbox?.mode = mode }
+    if context.sandbox.hasOtherRules { sandbox?.hasOtherRules = true }
+    return (notify, sandbox)
+  }
+
+  private func resolve(
+    _ context: CodexLaunchContext, sandbox: inout CodexSandboxSettings?
+  ) async -> CodexEffectiveNotifyResult {
     do {
-      let base = try await resolveQuery(
+      let baseAnswer = try await query(
         CodexConfigQuery(
           kind: .base,
           codexHome: context.codexHome,
@@ -300,9 +343,13 @@ nonisolated struct CodexEffectiveNotifyResolver {
           overrides: context.configOverrides
         )
       )
-      var effective = base
+      sandbox = CodexSandboxSettings.decode(from: baseAnswer)
+      var effective = try CodexConfigReadProtocol.decodeNotify(from: baseAnswer)
       if let profileURL = context.profileURL {
-        let profile = try await resolveQuery(
+        // Without the profile the settings are not complete.
+        let base = sandbox
+        sandbox = nil
+        let profileAnswer = try await query(
           CodexConfigQuery(
             kind: .profile(profileURL),
             codexHome: context.codexHome,
@@ -310,7 +357,10 @@ nonisolated struct CodexEffectiveNotifyResolver {
             overrides: []
           )
         )
-        if profile != nil { effective = profile }
+        if let base, let profile = CodexSandboxSettings.decode(from: profileAnswer) {
+          sandbox = base.adding(profile: profile)
+        }
+        if let profile = try CodexConfigReadProtocol.decodeNotify(from: profileAnswer) { effective = profile }
       }
       if let explicit = context.explicitNotifyOverride {
         effective = try await resolveQuery(

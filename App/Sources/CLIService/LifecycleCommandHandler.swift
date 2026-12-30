@@ -24,7 +24,7 @@ struct CLIProfileLaunchRequest: Sendable, Equatable {
   /// explicitly rather than inheriting the dispatch protocol by accident.
   let dispatchID: String?
   /// Frozen async preflight result. Nil before preparation and in legacy unit seams.
-  let preparedLaunch: PreparedAgentProfileLaunch?
+  var preparedLaunch: PreparedAgentProfileLaunch?
   /// Present only for `prowl agents resume`; the launch has no prompt then.
   let resume: CLIProfileResume?
   /// Only for the launch of a member of a Mission.
@@ -37,6 +37,8 @@ struct CLIProfileLaunchRequest: Sendable, Equatable {
   var restartedAgentID: String?
   /// Replaces the prompt that the plan was made with. The ID of a task is not known before the launch.
   var firstText: String?
+  /// False only when Prowl let nothing but its own socket through (docs-ai 103.045). Known after the preparation.
+  var hasNetwork: Bool { preparedLaunch?.context.request.plan.reachesOnlyProwl != true }
 
   init(
     resource: LifecycleResource,

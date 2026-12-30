@@ -2047,6 +2047,9 @@ class MissionReplay(InboxCommands):
         app = self.app
         app.env["PROWL_MISSIONS"] = "1"
         has_workflow = any(step[0] == "workflow" for step in self.case["steps"])
+        if app.label == "timers":
+            app.env["PROWL_ACCEPTANCE_TIMERS"] = "1"
+            app.env["PROWL_ACCEPTANCE_REMINDERS"] = "1"
         if self.case.get("reminders") or has_workflow or ["release-loop"] in self.case["steps"]:
             app.env["PROWL_ACCEPTANCE_REMINDERS"] = "1"
         if self.case.get("reminders"):
@@ -2360,6 +2363,20 @@ class MissionReplay(InboxCommands):
         require(counts[1] - counts[0] == dock, (dock, counts, new))
         self.last_reminders = found
         return new
+
+    def check_timers(self):
+        before, log, reminders = self.status(), self.log(), self.reminders()
+        require(not before["needs_you"] and before["state"] == "completed", before)
+        trace = self.app.logs / "timers"
+        (self.app.root / "advance-timers").touch()
+        wait_for("The close timer did not run", trace.exists)
+        steps = trace.read_text().splitlines()
+        require(steps == ["quiet", "notice 259200", "quiet", "notice 432060", "notice 432060", "due"], steps)
+        after = self.status()
+        require(after["state"] == "completed" and after["summary"] == before["summary"], after)
+        require(not after["needs_you"] and self.log() == log, after)
+        require(self.reminders() == reminders, self.reminders())
+        self.app.env.pop("PROWL_ACCEPTANCE_TIMERS")
 
     def check_reminders(self):
         # From the first task to the result: no notification, and no change of a count.
@@ -3106,6 +3123,10 @@ class MissionReplay(InboxCommands):
             require(log[:start] == self.seen_log[:start] if start else True, log)
             require(sorted(log[start:]) == sorted(events), (step, log))
             self.seen_log = log
+            if self.app.label == "timers" and step[0] == "start":
+                (self.app.root / "running-team").touch()
+                wait_for("A running Mission got a timer", (self.app.logs / "no-timer").exists)
+                require(self.status()["state"] == "running", "The running Mission did not stay open")
             if self.case.get("reminders") and step[0] == "start":
                 self.begin_silence()
             # One command can make several events, so a stop is at the end of its step.
@@ -3122,6 +3143,8 @@ class MissionReplay(InboxCommands):
                 wait_for("The summary did not settle", lambda: summary() == self.case.get("summary"))
             except TimeoutError:
                 require(False, (summary(), self.case.get("summary")))
+            if self.app.label == "timers":
+                self.check_timers()
             if self.case.get("reminders"):
                 self.check_reminders()
         if merge and not deferred:
@@ -3854,7 +3877,7 @@ if __name__ == "__main__":
     require({"delivery-states", "two-workers", "message-states", "task-and-workflow", "two-tasks", "adjudicate",
              "resume", "inbox-states", "questions", "nudges", "adhoc-mission", "manual-start", "reports",
              "forced-result", "boundaries", "member-sessions", "merged-while-working",
-             "close-reopen", "restart-tree", "pause", "message-loop", "blocked-member", "person-decides", "gate-run", "the-spike"}.issubset(names),
+             "close-reopen", "restart-tree", "pause", "message-loop", "blocked-member", "person-decides", "timers", "gate-run", "the-spike"}.issubset(names),
             "Missing required scenarios")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)

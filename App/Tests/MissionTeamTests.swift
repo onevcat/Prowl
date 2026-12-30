@@ -67,6 +67,34 @@ struct MissionTeamTests {
     #expect(team.launches.allSatisfy { $0.allowedCommands == MissionLauncher.allowedCommands })
   }
 
+  @Test func theCardNamesAMissingNetworkOnlyWhenProwlLetsOnlyItsSocketThrough() async throws {
+    let team = try MissionTeamFixture()
+    let sentence = "This session has no network."
+    let other = try await team.start(from: team.person)
+    #expect(team.launches.last?.firstText?.contains(sentence) == false)
+    #expect(
+      try await !team.run(.card, from: team.pane(of: "lead", in: other.mission.id)).get(MissionCardPayload.self)
+        .text.contains(sentence))
+
+    let limited = try MissionTeamFixture()
+    limited.reachesOnlyProwl = true
+    let mission = try await limited.start(from: limited.person).mission.id
+    let lead = try limited.pane(of: "lead", in: mission)
+    let text = try #require(limited.launches.last?.firstText)
+    #expect(text.contains(sentence) && text.contains("ask your parent: prowl mission report --kind question"))
+    _ = try await limited.assign("dev", "Fix it", from: lead)
+    let member = try #require(limited.launches.last?.firstText)
+    #expect(member.contains(sentence) && member.contains("prowl task fail"))
+
+    // A resumed session has the old card, but the command shows the text for the new pane.
+    let dev = try limited.pane(of: "dev-1", in: mission)
+    limited.close(dev)
+    _ = try await limited.reopen("dev-1", .resume, from: lead)
+    #expect(limited.launches.last?.firstText == nil)
+    let next = try limited.pane(of: "dev-1", in: mission)
+    #expect(try await limited.run(.card, from: next).get(MissionCardPayload.self).text.contains(sentence))
+  }
+
   @Test func aRuntimeWithASystemPromptOptionGetsTheCardAsAFile() async throws {
     let team = try MissionTeamFixture(runtime: .claude)
     let payload = try await team.start(from: team.person)
