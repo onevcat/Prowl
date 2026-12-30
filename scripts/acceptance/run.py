@@ -2017,6 +2017,8 @@ def mission_effects(steps):
             briefs.add(alias)
             tasks[alias], holders[alias] = "pending", "lead"
             events += [["bound", alias], ["task.delivered", alias], ["task.read", alias]]
+        elif op == "self-answer":
+            require(args[0] in questions, args)
         elif op in ("refuse-accept", "self-accept", "think", "stale", "abandon"):
             require(tasks[args[0]] == ("pending" if op in ("stale", "abandon") else "completed"), (op, args))
         else:
@@ -2458,7 +2460,17 @@ class MissionReplay(InboxCommands):
                 self.end_turn(name)
 
     def question(self, op, alias, *args):
-        if op == "ask":
+        if op == "ask" and self.parent == "person":
+            result = self.ask("lead", "Which one?", "mission", "report", "--kind", "question", "--text", "-")
+            require(result["person_answers_in"] == "pane", result)
+            self.ids[alias] = self.for_person = result["question"]["id"]
+            self.check_person()
+        elif op == "self-answer":
+            self.refuse_own("before you asked", "Blue", "mission", "reply", self.ids[alias], "--text", "-")
+            self.check_person()
+        elif op == "reply" and args == ("lead",):
+            self.pass_answer(alias)
+        elif op == "ask":
             self.after_local_edit(self.parent)
             self.ask("lead", "Which one?", "mission", "report", "--kind", "question", "--text", "-")
             item, body = self.line(self.parent, "question")
@@ -2505,10 +2517,13 @@ class MissionReplay(InboxCommands):
 
     def self_accept(self, alias, reason):
         """The lead says that the person decided, but nobody typed about this result in the present turn."""
+        self.refuse_own(reason, "", "task", "accept", *self.version(alias))
+
+    def refuse_own(self, reason, text, *args):
         before = self.status()["tasks"]
         path = self.app.logs / self.panes["lead"] / "commands.jsonl"
         start = len(command_results(path))
-        self.write_script("lead", "own", [["refusal", "task", "accept", *self.version(alias), "--from-person"]])
+        self.write_script("lead", "own", [["refuse-input", text, *args, "--from-person"]])
         self.app.send_control(self.panes["lead"], "own")
         result, = wait_for("The lead got no answer", lambda: command_results(path)[start:])
         error = result.get("error", {})
@@ -2525,6 +2540,21 @@ class MissionReplay(InboxCommands):
         kind = {"accept": "dispatch.accepted", "return": "dispatch.returned"}[op]
         event = [event for event in self.app.run("mission", "log", self.mission)["events"] if event["kind"] == kind][-1]
         require(event["actor"] == "person via pane:" + self.panes["lead"], event)
+
+    def pass_answer(self, alias):
+        """The person types the answer into the pane of the lead. The lead knows it, so no line comes."""
+        text, path = "Blue.\nAnd remove the logs.", self.app.logs / self.panes["lead"] / "input"
+        lines = path.read_bytes().count(b"[Prowl]")
+        result = self.ask("lead", text, "mission", "reply", self.ids[alias], "--text", "-", "--from-person")
+        require(result["state"] == "answered", result)
+        self.for_person = None
+        self.check_person()
+        log, inbox, _ = self.inspect()
+        require(("question.answered", self.ids[alias], "person via pane:" + self.panes["lead"]) in log, log)
+        item, = [item for owner, item in inbox if owner == self.agent_ids["lead"] and item["kind"] == "reply"]
+        require(item["state"] == "read" and not item["wake"], item)
+        require(self.ask("lead", "", "inbox", "read", item["id"])["body"] == text, item)
+        require(path.read_bytes().count(b"[Prowl]") == lines, "The lead got a line about its own answer")
 
     def check_open_work(self, items, expected):
         names = {key: alias for alias, key in self.ids.items()}
@@ -2712,8 +2742,9 @@ class MissionReplay(InboxCommands):
     def close(self, role):
         """The panes of the members close, and all other panes stay."""
         members = {member["pane_id"] for member in self.status()["members"]}
-        # The close protects a pane for 10 seconds after an input, and `end` is an input.
-        sent = [moment for name, moment in self.last_send.items() if self.panes[name] in members]
+        # The close protects a pane for 10 seconds after an input, and `end` is an input. The command waits for this too,
+        # and a close of the person proves it.
+        sent = [moment for name, moment in self.last_send.items() if role != "person" and self.panes[name] in members]
         time.sleep(max(0, max(sent, default=0) + 10.5 - time.monotonic()))
         others = {item["pane"]["id"] for item in self.app.run("list")["items"]} - members
         result = self.ask(role, "", "mission", "close", self.mission)
@@ -2851,7 +2882,7 @@ class MissionReplay(InboxCommands):
     def action(self, op, *args):
         if op in ("pause", "queue-task", "continue", "paused-child"):
             self.pause_action(op, *args)
-        elif op in ("ask", "reply", "forward", "limit"):
+        elif op in ("ask", "self-answer", "reply", "forward", "limit"):
             self.question(op, *args)
         elif op == "close-mission":
             self.close(*args)

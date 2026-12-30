@@ -359,8 +359,8 @@ struct ContentView: View {
   }
 
   private var revealInSidebarAction: (() -> Void)? {
-    guard store.repositories.selectedWorktreeID != nil || store.repositories.selectedRepository != nil
-    else { return nil }
+    let folder = store.repositories.selectedRepository
+    guard store.repositories.selectedWorktreeID != nil || folder?.isCoordinatorFolder == false else { return nil }
     return {
       store.send(.showLeftSidebar)
       store.send(.repositories(.revealSelectedWorktreeInSidebar))

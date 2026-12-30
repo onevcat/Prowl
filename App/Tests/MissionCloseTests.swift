@@ -189,10 +189,12 @@ struct MissionCloseTests {
     #expect(try fixture.store.question(id: "q").state == .open)
   }
 
-  @Test func aCloseWaitsOnlyForATurn() async throws {
+  /// The person often types the decision into the pane of the lead and then closes the Mission.
+  @Test(arguments: [[WorktreeProtectedPane.Reason.agentActive], [.recentInput], [.agentActive, .recentInput]])
+  func aCloseWaitsForATurnAndForInput(reasons: [WorktreeProtectedPane.Reason]) async throws {
     let team = try await Team()
     try await team.finish()
-    team.fixture.protected = [team.lead: [.agentActive]]
+    team.fixture.protected = [team.lead: reasons]
     let closing = Task { await team.close(from: team.root) }
     for _ in 0..<3 {
       await Task.megaYield()
@@ -208,11 +210,16 @@ struct MissionCloseTests {
   @Test func aRefusalForRecentInputSaysHowLongToWait() async throws {
     let team = try await Team()
     try await team.finish()
+    // No wait: a command can run for a long time.
+    team.fixture.protected = [team.dev: [.longRunningCommand], team.lead: [.recentInput]]
+    #expect(await team.close(from: team.root).error?.code == CLIErrorCode.missionOpenWork)
     team.fixture.protected = [team.dev: [.longRunningCommand]]
     #expect(await team.close(from: team.root).error?.message.contains("10 seconds") == false)
     team.fixture.protected = [team.lead: [.recentInput]]
     for pane in [team.root, team.fixture.person] {
-      let message = try #require(await team.close(from: pane).error?.message)
+      let closing = Task { await team.close(from: pane) }
+      await team.fixture.clock.advance(by: MissionOpenWork.turnTimeout)
+      let message = try #require(await closing.value.error?.message)
       #expect(message.contains("10 seconds after the last input") && message.contains("input method"))
     }
   }
