@@ -166,9 +166,10 @@ struct CodexSocketAllowanceTests {
     return (root, executable)
   }
 
-  private func prepare(
+  func prepare(
     answer: String, arguments: [String] = ["Prompt"], prompt: String? = "Prompt", isMember: Bool = true,
-    version: String? = "codex-cli 0.179.0"
+    version: String? = "codex-cli 0.179.0", gitPaths: [String] = [],
+    worktree: (URL) -> URL? = { $0 }
   ) async throws -> AgentProfileLaunchPlan {
     let (root, executable) = try makeCodex(answer: answer)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -181,11 +182,11 @@ struct CodexSocketAllowanceTests {
     let resources = AgentHookResources(bundledCLIPath: "/usr/bin/true", socketPath: "/tmp/prowl test.sock")
     let home = root.path(percentEncoded: false)
     let preparation = await AgentManagedHookPreparer.prepare(
-      plan: plan, inheritedCWD: root, resources: resources,
+      plan: plan, inheritedCWD: root, gitWorktree: worktree(root), resources: resources,
       codexShellEnvironment: CodexShellLaunchEnvironment(
         executableURL: executable, processEnvironment: ["HOME": home, "CODEX_HOME": home]),
       codexConfigReadProcess: CodexConfigReadProcess(temporaryBaseDirectory: root, timeout: 15),
-      codexVersionQuery: { _, _ in version })
+      codexVersionQuery: { _, _ in version }, codexGitPathsQuery: { _ in gitPaths })
     return plan.applyingManagedHook(
       try #require(preparation.preparedInvocation), resources: resources, launchCWD: root, token: "token",
       coveredEvents: [])

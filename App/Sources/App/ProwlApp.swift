@@ -2301,7 +2301,8 @@ struct ProwlApp: App {
       plan: plan,
       placement: placement,
       workingDirectoryOverride: request.path.map { URL(fileURLWithPath: $0, isDirectory: true) },
-      title: request.profile.name
+      title: request.profile.name,
+      gitWorktree: request.gitWorktreePath.map { URL(fileURLWithPath: $0, isDirectory: true) }
     )
     switch await terminalManager.prepareAgentProfileLaunch(launchRequest, in: worktree) {
     case .failure(let error):

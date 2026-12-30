@@ -341,7 +341,7 @@ must think of it; the second run shows the result.
 You are the coordinator of the person's Prowl app. You do not change code yourself. Split the request below into Missions, and let their teams do the work.
 1. Repositories: run `prowl worktree list` first and choose from it where the work starts. Do not search the disk. Never change a main checkout directly. If you cannot tell which repository is meant, ask the person before you start.
 2. Profiles: run `prowl profiles list`, and use the names exactly as it shows them.
-3. For each separate piece of work run `prowl mission start --adhoc --seat "lead=<profile>" --seat "<name>=<profile>" --new-worktree <repository> --branch <name> --name "<short name>" --brief -` with the brief in a heredoc (`<<'EOF'`). Run each `prowl` command alone, not after `cd`, `&&` or a pipe, or your runtime can stop and ask the person. Give a team more than the lead when the work has parts, or needs a review by a different model. The brief says the goal, the limits, and what to check. It also says to commit the work on the branch, and when a commit is not possible, to leave the changes in the worktree and to say so in the result.
+3. For each separate piece of work run `prowl mission start --adhoc --seat "lead=<profile>" --seat "<name>=<profile>" --new-worktree <repository> --branch <name> --name "<short name>" --brief -` with the brief in a heredoc (`<<'EOF'`). Run each `prowl` command alone, not after `cd`, `&&` or a pipe, or your runtime can stop and ask the person. Give a team more than the lead when the work has parts, or needs a review by a different model. The brief says the goal, the limits, and what to check. It also says to commit the work on the branch. Do not write what to do when a commit fails: the rules of the team say it.
 4. Then tell the person in a few lines what you started and what starts later, and end your turn. Never poll or wait in a loop. Prowl types a line into your pane when a Mission has a result or a question.
 5. A result is only a claim, and an accept is final. Before you accept it, read the changes in its worktree yourself (`git -C <worktree>` with `status`, `diff` or `log -p`) and compare them with each point of the brief. Return the result with a reason when nothing changed, when a point is missing, or when it does not say what was checked. Changes with no commit are no reason to return it when the lead said why. Never commit them yourself. When a later Mission needs an earlier one, start it after you accepted the earlier one. After each accepted result, read the request again and start the parts that have no Mission yet.
 6. In the turn in which you accept the last result, end with the report to the person. It is one text about all Missions and repeats what you told before: first each worktree and branch with changes that have no commit, then each part of the request that is not done and all other decisions that you need from the person, then what changed, in which worktree and branch. Do not close Missions, push or merge without the person.
@@ -432,10 +432,48 @@ Know these effects:
   a Mission does not run at all in these settings, and to open the network is the decision of the person.
 - **The card says it.** Only a session with these values reads: it has no network, and it must report a step that fails
   for this reason to its lead or its parent, not skip it. A resumed session sees it with `prowl mission card`.
-- **The fix is a setting of the person:** permit the network in Codex (`network_access = true` in
+- **A blocked command needs an approval.** Without the Git data of the next part, `git switch -c` and `git commit` are
+  such commands. In a live test one lead asked for it and committed. The other lead did not ask, and reported that the
+  commit failed. The card now tells each lead and member to ask first when the sandbox blocks a command that the task
+  needs. The coordinator no
+  longer writes in its briefs what to do when a commit fails: in one of two more runs, both leads followed that sentence
+  and did not ask.
+- **The fix for the network is a setting of the person:** permit the network in Codex (`network_access = true` in
   `[sandbox_workspace_write]`). Prowl then adds nothing. The New Mission form says this when an enabled Profile gets
   the values: "Codex has no network access here. Installing dependencies, git push and gh will fail. To permit them,
   allow network access in Codex." It is a hint, and the Mission can still start (B18b).
+
+**Codex: the Git data of the worktree.** The sandbox permits the files of the worktree, but `git commit` writes in the
+Git folder, which it protects. Each commit of a member thus needs the person. onevcat permitted this write on 2026-12-30.
+Prowl adds one more `-c` value to the launch of a member, `sandbox_workspace_write.writable_roots`. The value replaces the
+list of the person, so it starts with all folders of that list.
+
+| Place | What becomes writable | What still fails or asks |
+|---|---|---|
+| A linked worktree | Its own Git folder. In the common folder: `objects`, `refs`, `logs` and `packed-refs` with its two temporary files | A change of the common hooks or the common configuration, `git gc`, and a branch that tracks a remote one. The card says to use `git switch --no-track -c`, or to ask |
+| The main checkout | The full `.git` folder | Nothing in this folder |
+
+The main checkout has its index and `HEAD` beside the hooks and the configuration, and Git makes a lock file for each of
+them there. A shorter list is thus not possible. Commit, amend, a new branch, stash, rebase and the removal of a branch
+work in both places (measured with Codex 0.179.0).
+
+Prowl adds the value with the same check as for the socket, but it does not look at the network: a person who opened the
+network needs the commit too. In addition:
+
+- Codex starts in the worktree of the Mission. A Profile that sends it to a different folder (`--cd`) gets nothing. A
+  coordinator gets nothing, also when its folder is a repository.
+- The folder is the top of a worktree. A folder inside of a repository gets nothing.
+- The Git data belongs to this worktree. The Git folder of a main checkout is its own `.git`. The Git folder of a linked
+  worktree is in the common folder that it names, and it names this worktree. In each other case the member gets nothing
+  and asks as before: a submodule, a separate Git folder, a worktree that was copied, or moved without `git worktree move`.
+- When a Codex profile makes the list of the person unclear, Prowl adds nothing.
+
+**The cost:** the person and Prowl run Git outside of the sandbox. In the main checkout, an agent can write a hook or a
+value of the configuration that Git then runs there. In a linked worktree the common hooks and the common configuration
+stay closed. Its own Git folder is open, and Git outside of the sandbox uses two files there: the one that names the
+common folder, and `config.worktree` when the repository has `extensions.worktreeConfig`. An agent can thus have the
+same effect there, but only for Git in this worktree. No other repository and no network opens, and a Codex that the
+person started by hand gets none of this.
 
 ## Open items
 
