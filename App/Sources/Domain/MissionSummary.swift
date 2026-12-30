@@ -9,6 +9,8 @@ nonisolated struct MissionSummary: Equatable, Sendable {
   private let pause: MissionStatusPause?
   /// Only for a completed Mission.
   var isSeen: Bool?
+  /// The Mission has no other problem than a pause that the person made.
+  private(set) var isOnlyPausedByPerson = false
 
   /// An agent or a Mission that somebody waits for.
   enum Party: Equatable, Sendable {
@@ -103,6 +105,8 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     } else {
       (state, self.reason) = (pause == nil ? .waiting : .problem, facts.waiting)
     }
+    let isOnlyPaused = state == .problem && facts.problem == nil
+    isOnlyPausedByPerson = isOnlyPaused && pause?.individual != .automatic
   }
 }
 
