@@ -134,6 +134,41 @@ struct AgentRecordTests {
     #expect(try fixture.events().filter { $0[0] == "agent.gone" } == [["agent.gone", "app.agent-gone", agentID]])
   }
 
+  /// A prompt that returns below a running agent is not the end of the launch.
+  @Test func aLaunchThatAProbeSeesEndsOnlyWithItsProcess() async throws {
+    let fixture = try RecordFixture()
+    let surfaceID = try fixture.launch()
+    let agentID = try #require(fixture.manager.agentRecords.agentID(surfaceID: surfaceID))
+    let surface = try #require(fixture.state.surfaceView(for: surfaceID))
+    let tabID = try #require(fixture.state.tabID(containing: surfaceID))
+    let pid = getpid()
+    var job: ForegroundJob? = ForegroundJob(
+      processGroupID: pid,
+      processes: [
+        ForegroundProcess(pid: pid, parentProcessID: getppid(), name: "claude", argv0: "claude", cmdline: "claude")
+      ])
+    fixture.state.agentProcessProbeForTesting = { _, _, _ in job }
+    // The test makes each poll itself.
+    fixture.state.agentDetectionTasks[surfaceID]?.cancel()
+    fixture.state.agentDetectionTasks[surfaceID] = Task {}
+    func detect() async -> Bool {
+      await fixture.state.detectAgentState(
+        for: surface, tabId: tabID, resolveSession: { _, _, _, _, _ in (nil, 0) }, now: Date())
+    }
+
+    #expect(await detect())
+    #expect(fixture.manager.agentRecords.agentID(surfaceID: surfaceID) == agentID)
+    fixture.state.handleCommandFinished(exitCode: 0, durationNs: 1_000_000, surfaceId: surfaceID)
+    #expect(await detect())
+    #expect(fixture.manager.agentRecords.agentID(surfaceID: surfaceID) == agentID)
+    #expect(try fixture.owner.agents(state: .gone).isEmpty)
+
+    fixture.state.handleCommandFinished(exitCode: 0, durationNs: 1_000_000, surfaceId: surfaceID)
+    job = nil
+    #expect(await detect() == false)
+    #expect(try fixture.owner.agents(state: .gone).map(\.goneReason) == [.agentExit])
+  }
+
   @Test func aRestartRetiresEveryLiveRecordAndGoneRecordsAreNewestFirst() throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
