@@ -8,6 +8,7 @@ struct SidebarMissionsFeature {
   struct State: Equatable {
     /// Nil while the switch of Missions is off. Then the sidebar has no sign of them.
     var rows: [MissionRow]?
+    var coordinators: [MissionCoordinator] = []
     /// The setting of the person.
     var showsRows = true
     var expandedIDs: Set<MissionRow.ID> = []
@@ -18,6 +19,8 @@ struct SidebarMissionsFeature {
     @Presents var adoption: MissionAdoptionFeature.State?
 
     var isVisible: Bool { rows != nil && showsRows }
+
+    var page: MissionPage { .init(missions: rows ?? [], coordinators: coordinators) }
 
     func rows(in worktreeID: Worktree.ID) -> [MissionRow] {
       guard showsRows, let rows, !rows.isEmpty else { return [] }
@@ -36,7 +39,7 @@ struct SidebarMissionsFeature {
   }
 
   enum Action: Equatable {
-    case rowsChanged([MissionRow])
+    case rowsChanged([MissionRow], coordinators: [MissionCoordinator] = [])
     case rowTapped(MissionRow.ID)
     case agentTapped(AgentPane)
     case recoveryTapped(MissionRow.ID, MissionRecovery)
@@ -57,8 +60,9 @@ struct SidebarMissionsFeature {
   var body: some Reducer<State, Action> {
     Reduce { state, action in
       switch action {
-      case .rowsChanged(let rows):
+      case .rowsChanged(let rows, let coordinators):
         state.rows = rows
+        state.coordinators = coordinators
         state.expandedIDs.formIntersection(rows.map(\.id))
         // The next loss of the lead has nothing to do with this failure.
         state.failures = state.failures.filter { id, _ in rows.contains { $0.id == id && !$0.recoveries.isEmpty } }

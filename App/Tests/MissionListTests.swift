@@ -383,4 +383,140 @@ struct MissionListTests {
     #expect(MissionRow.firstLine(of: text) == text)
     #expect(MissionRow.firstLine(of: text + "喵") == text.dropLast() + "…")
   }
+
+  // MARK: - The Missions page (docs-ai 103.045)
+
+  @Test func aRowHasTheTimeOfTheLastEventOfItsMission() async throws {
+    let fixture = try MissionTeamFixture()
+    let team = try await makeTeam(fixture)
+    let other = try await fixture.start(from: fixture.person, place: .new(.init(repository: "repo"))).mission.id
+    team.list.start()
+    func order() -> [String] { MissionPage(missions: team.list.rows ?? []).groups.map(\.id) }
+    func time() -> MissionLastEvent? { team.list.rows?.first { $0.id == team.mission }?.lastEvent }
+    #expect(order() == [other, team.mission])
+    let start = try #require(time())
+    // A turn is no event.
+    fixture.queue.targetChanged(team.lead.uuidString, state: .working)
+    team.list.refresh()
+    #expect(time() == start && team.list.rows?.first { $0.id == team.mission }?.isLeadWorking == true)
+    let dev = try await fixture.assign("dev", "Write it", from: team.lead).target.pane.id
+    team.list.refresh()
+    let assign = try #require(time())
+    #expect(assign.sequence > start.sequence && order() == [team.mission, other])
+    _ = try fixture.store.reportQuestion(
+      id: "q", kind: .judgment, from: (try fixture.pane(of: "lead", in: other), "lead"), taskID: nil, text: "Which?")
+    team.list.refresh()
+    #expect(time() == assign && order() == [other, team.mission])
+    // The event of a member belongs to its Mission.
+    fixture.close(try #require(UUID(uuidString: dev)))
+    team.list.refresh()
+    #expect(try #require(time()).sequence > assign.sequence)
+    #expect(try fixture.store.missionEvents(of: team.mission, after: 0, limit: 100).last?.sequence == time()?.sequence)
+  }
+
+  /// A question between two members names only its asker.
+  @Test func aQuestionIsAnEventOfTheMissionOfItsAsker() async throws {
+    let fixture = try MissionTeamFixture()
+    let team = try await makeTeam(fixture)
+    let dev = try await fixture.assign("dev", "Write it", from: team.lead).target.pane.id
+    team.list.start()
+    let before = try #require(team.list.rows?.first?.lastEvent)
+    let pane = try #require(UUID(uuidString: dev))
+    let (asker, receiver) = (try #require(fixture.agentID(pane)), try #require(fixture.agentID(team.lead)))
+    let item = InboxItem(id: "q", kind: .question, sender: "dev-1", senderAgentID: asker, wake: true)
+    _ = try fixture.store.openQuestion(item, from: asker, to: receiver, text: "Which color?")
+    team.list.refresh()
+    let asked = try #require(team.list.rows?.first?.lastEvent)
+    #expect(asked.sequence > before.sequence)
+    // Prowl repeats the question.
+    _ = try fixture.store.remindQuestion("q") { _ in }
+    team.list.refresh()
+    #expect(team.list.rows?.first?.lastEvent == asked)
+  }
+
+  /// The first read after a start takes the whole log. The events of the quit itself are the same for all Missions.
+  @Test func aRestartKeepsTheTimeAndTheOrder() async throws {
+    let fixture = try MissionTeamFixture()
+    let other: String
+    let first: String
+    let events: [MissionLastEvent?]
+    // A list keeps the store, and the next start needs the store alone.
+    do {
+      let team = try await makeTeam(fixture)
+      first = team.mission
+      other = try await fixture.start(from: fixture.person, place: .new(.init(repository: "repo"))).mission.id
+      _ = try await fixture.assign("dev", "Write it", from: team.lead)
+      team.list.start()
+      events = try #require(team.list.rows).map(\.lastEvent)
+    }
+    #expect(events.count == 2 && events.allSatisfy { $0 != nil })
+    try fixture.restart()
+    let list = MissionList(store: fixture.store)
+    list.start()
+    let rows = try #require(list.rows)
+    #expect(rows.map(\.lastEvent) == events && rows.allSatisfy { $0.summary.reason == .interrupted })
+    #expect(MissionPage(missions: rows).groups.map(\.id) == [first, other])
+    // The next read takes only the new events, and a different Mission keeps its time.
+    try fixture.store.setPaused(true, missionID: other)
+    list.refresh()
+    #expect(list.rows?.first { $0.id == first }?.lastEvent == events[0])
+    // The pause is an event, so its Mission is the latest one now.
+    #expect(MissionPage(missions: list.rows ?? []).groups.map(\.id) == [other, first])
+    let (before, now) = (try #require(events[1]), try #require(list.rows?.first { $0.id == other }?.lastEvent))
+    #expect(now.sequence > before.sequence)
+  }
+
+  /// The list can read the task before its delivery fails.
+  @Test func aTaskThatDidNotReachItsMemberIsNoEvent() async throws {
+    let fixture = try MissionTeamFixture()
+    let team = try await makeTeam(fixture)
+    _ = try await fixture.assign("dev", "Write it", from: team.lead)
+    let other = try await fixture.start(from: fixture.person, place: .new(.init(repository: "repo"))).mission.id
+    team.list.start()
+    let before = try #require(team.list.rows).map(\.lastEvent)
+    func order() -> [String] { MissionPage(missions: team.list.rows ?? []).groups.map(\.id) }
+    #expect(order() == [other, team.mission])
+    let task = try await fixture.assignTask("dev-1", "Test it", from: team.lead)
+    team.list.refresh()
+    #expect(order() == [team.mission, other])
+    fixture.dispatches.cancelIssuance(dispatchID: task)
+    team.list.refresh()
+    #expect(order() == [other, team.mission] && team.list.rows?.map(\.lastEvent) == before)
+    let next = MissionList(store: fixture.store)
+    next.start()
+    #expect(next.rows?.map(\.lastEvent) == before)
+  }
+
+  @Test func aCoordinatorOfTodayIsTheRootOfItsMissions() async throws {
+    let fixture = try MissionTeamFixture()
+    let root = try fixture.openAgent("root")
+    let team = try await makeTeam(from: root, fixture)
+    let second = try await fixture.start(from: root, place: .new(.init(repository: "repo")), brief: "Test it").mission
+      .id
+    team.list.start()
+    let coordinator = try #require(team.list.coordinators.first)
+    #expect(team.list.coordinators.count == 1 && coordinator.state == .waiting)
+    #expect(
+      coordinator.pane?.surfaceID == root && coordinator.runtime == AgentProfileRuntime.stub.rawValue
+        && coordinator.profileID != nil)
+    #expect(coordinator.lastEvent == team.list.rows?.last?.lastEvent)
+    func page() -> MissionPage {
+      .init(missions: team.list.rows ?? [], coordinators: team.list.coordinators)
+    }
+    #expect(page().groups.map(\.id) == [coordinator.id])
+    #expect(page().groups[0].children.map(\.id) == [second, team.mission])
+    // Its turn changes no Mission.
+    let count = team.changes.rows.count
+    fixture.queue.targetChanged(root.uuidString, state: .working)
+    await settle { team.list.coordinators.first?.state == .running }
+    #expect(team.list.coordinators.first?.state == .running && team.changes.rows.count > count)
+    fixture.endAgent(in: root)
+    fixture.store.locateInbox(agentID: "root", at: nil)
+    team.list.refresh()
+    #expect(team.list.coordinators.first?.state == .problem && team.list.coordinators.first?.pane == nil)
+    // With no open Mission it has no row.
+    try fixture.store.database.run("UPDATE missions SET state = 'closed' WHERE kind = 'team'")
+    team.list.refresh()
+    #expect(team.list.rows == [] && team.list.coordinators.isEmpty)
+  }
 }
