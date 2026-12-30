@@ -23,38 +23,42 @@ extension SidebarMissionsFeature {
           await send(.retryOffered(retryID, request, repositories))
         }
       }
+      guard state.newMission == nil else { return .none }
       state.newMission = .init(repositories: repositories, text: state.newMissionDraft)
       return .none
 
     case .retryOffered(let id, let request, let repositories):
+      guard state.newMission == nil else { return .none }
       state.newMission = .init(repositories: repositories, retrying: id, request)
+      let text = state.retryDrafts[id] ?? request.text
+      state.newMission?.text = text
       return .none
 
     case .newMission(.presented(.binding(\.text))):
-      // A retry has its text in its row.
-      if let form = state.newMission, form.retryID == nil { state.newMissionDraft = form.text }
+      state.keepDraft()
       return .none
 
     case .newMission(.presented(.delegate(.openProfileSettings))):
       return .send(.delegate(.openProfileSettings))
 
     case .newMission(.presented(.delegate(.start(let request, let retryID)))):
-      return .run { send in
+      state.newMissionStart += 1
+      return .run { [start = state.newMissionStart] send in
         switch await terminalClient.startCoordinator(request, retryID) {
         case .refused(let message, let needsProfile):
           await send(.newMission(.presented(.refused(message, needsProfile: needsProfile))))
         case .saved(let launch):
-          await send(.newMissionSaved(retrying: retryID))
+          await send(.newMissionSaved(request, retrying: retryID, start: start))
           guard let pane = await launch() else { return }
-          await send(.delegate(.newMissionOpened(pane)))
+          await send(.delegate(.newMissionOpened(pane, start: start)))
         }
       }
 
-    case .newMissionSaved(let retryID):
+    case .newMissionSaved(let request, let retryID, let start):
       state.newMission = nil
-      if retryID == nil { state.newMissionDraft = "" }
+      state.dropDraft(request.text, retrying: retryID)
       state.select(.missions)
-      return .send(.delegate(.newMissionSaved))
+      return .send(.delegate(.newMissionSaved(start: start)))
 
     default:
       return .none
@@ -99,6 +103,22 @@ extension SidebarMissionsFeature {
     case .remove:
       state.removal = .removal(of: row)
       return .none
+    }
+  }
+}
+
+extension SidebarMissionsFeature.State {
+  fileprivate mutating func keepDraft() {
+    guard let form = newMission else { return }
+    if let id = form.retryID { retryDrafts[id] = form.text } else { newMissionDraft = form.text }
+  }
+
+  /// The person can type until the form closes. That text stays for the next form.
+  fileprivate mutating func dropDraft(_ sent: String, retrying id: MissionCoordinator.ID?) {
+    if let id {
+      if retryDrafts[id] == sent { retryDrafts[id] = nil }
+    } else if newMissionDraft == sent {
+      newMissionDraft = ""
     }
   }
 }

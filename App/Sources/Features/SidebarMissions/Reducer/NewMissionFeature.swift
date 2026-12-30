@@ -28,6 +28,8 @@ struct NewMissionFeature {
     /// Not nil while all Missions are paused.
     var endOfPause: MissionPauseCommand?
     var failure: String?
+    /// From Start until the row is saved or the start is refused.
+    var isStarting = false
 
     @SharedReader(.userGlobalSettings) var settings
     @Shared(.appStorage("newMissionProfileID")) var lastProfileID: String?
@@ -44,6 +46,7 @@ struct NewMissionFeature {
       if let limit = request.repositories {
         excluded = Set(repositories.map(\.id)).subtracting(limit.map(PathPolicy.trimmingTrailingSlashes))
       }
+      showsOptions = hasNoRepository
     }
 
     /// Prowl must be able to continue the session of a coordinator, because it is the parent of its Missions.
@@ -57,7 +60,8 @@ struct NewMissionFeature {
         ?? profiles.first
     }
 
-    var hasNoRepository: Bool { !repositories.isEmpty && excluded.count == repositories.count }
+    /// With a limit and no repository, the coordinator could work nowhere.
+    var hasNoRepository: Bool { excluded.count == repositories.count && (hadLimit || !repositories.isEmpty) }
 
     /// A Mission can use each of them, not only the chosen Profile.
     var codexProfiles: [AgentProfile] { settings.agentProfiles.filter { $0.isEnabled && $0.runtime == .codex } }
@@ -70,7 +74,7 @@ struct NewMissionFeature {
         text: text, profileID: profile.id.uuidString, repositories: excluded.isEmpty && !hadLimit ? nil : selected)
     }
 
-    var canStart: Bool { request != nil && endOfPause == nil }
+    var canStart: Bool { request != nil && endOfPause == nil && !isStarting }
   }
 
   enum Action: BindableAction, Equatable {
@@ -149,12 +153,12 @@ struct NewMissionFeature {
 
       case .startTapped:
         guard state.canStart, let request = state.request else { return .none }
-        state.failure = nil
+        (state.failure, state.isStarting) = (nil, true)
         state.$lastProfileID.withLock { $0 = request.profileID }
         return .send(.delegate(.start(request, retrying: state.retryID)))
 
       case .refused(let message, let needsProfile):
-        state.failure = message
+        (state.failure, state.isStarting) = (message, false)
         // The person chooses a different Profile there.
         if needsProfile { state.showsOptions = true }
         // A pause that began while the form was open.
@@ -164,6 +168,7 @@ struct NewMissionFeature {
         return .send(.delegate(.openProfileSettings))
 
       case .cancelTapped:
+        guard !state.isStarting else { return .none }
         return .run { _ in await dismiss() }
       }
     }

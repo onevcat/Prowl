@@ -46,6 +46,10 @@ struct SidebarMissionsFeature {
     @Presents var newMission: NewMissionFeature.State?
     /// The text of a form that closed without a start.
     var newMissionDraft = ""
+    /// The same for Edit and Retry, by the row.
+    var retryDrafts: [MissionCoordinator.ID: String] = [:]
+    /// Counts the starts, so that only the last one can change what the person sees.
+    var newMissionStart = 0
     @Presents var removal: AlertState<RemovalAlert>?
 
     init(rows: [MissionRow]? = nil, coordinators: [MissionCoordinator] = [], showsMissions: Bool = true) {
@@ -98,7 +102,7 @@ struct SidebarMissionsFeature {
     case newMissionOffered([NewMissionRepository], retrying: MissionCoordinator.ID?)
     case retryOffered(MissionCoordinator.ID, NewMissionRequest, [NewMissionRepository])
     case newMission(PresentationAction<NewMissionFeature.Action>)
-    case newMissionSaved(retrying: MissionCoordinator.ID?)
+    case newMissionSaved(NewMissionRequest, retrying: MissionCoordinator.ID?, start: Int)
     case coordinatorActTapped(MissionCoordinator.ID, MissionCoordinatorAction)
     case coordinatorActFinished(MissionCoordinator.ID, failure: String?)
     case removal(PresentationAction<RemovalAlert>)
@@ -110,8 +114,8 @@ struct SidebarMissionsFeature {
     case openPane(AgentPane)
     /// The form needs the repositories, which this feature does not have.
     case newMissionRequested(retrying: MissionCoordinator.ID?)
-    case newMissionSaved
-    case newMissionOpened(AgentPane)
+    case newMissionSaved(start: Int)
+    case newMissionOpened(AgentPane, start: Int)
     case openProfileSettings
   }
 
@@ -127,6 +131,7 @@ struct SidebarMissionsFeature {
         state.update(rows, coordinators: coordinators)
         state.expandedIDs.formIntersection(rows.map(\.id))
         state.closedCoordinatorIDs.formIntersection(coordinators.map(\.id))
+        state.retryDrafts = state.retryDrafts.filter { id, _ in coordinators.contains { $0.id == id } }
         // The next loss of the lead has nothing to do with this failure.
         state.failures = state.failures.filter { id, _ in
           rows.contains { $0.id == id && !$0.recoveries.isEmpty }

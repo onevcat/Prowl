@@ -6,6 +6,13 @@ struct PersonPlace: Equatable {
   let surfaceID: UUID?
 }
 
+/// What the person looked at when the last coordinator started.
+struct NewMissionOrigin: Equatable {
+  /// `SidebarMissionsFeature.State.newMissionStart`
+  let start: Int
+  let place: PersonPlace
+}
+
 extension RepositoriesFeature.State {
   /// The local places that New Mission offers, with the names of the sidebar.
   var newMissionRepositories: [NewMissionRepository] {

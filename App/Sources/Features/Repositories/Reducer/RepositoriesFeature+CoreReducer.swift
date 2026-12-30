@@ -66,23 +66,23 @@ extension RepositoriesFeature {
       let repositories = state.newMissionRepositories
       return .send(.missions(.newMissionOffered(repositories, retrying: retryID)))
 
-    case .missions(.delegate(.newMissionSaved)):
+    case .missions(.delegate(.newMissionSaved(let start))):
       return .run { [selection = state.selection, worktreeID = state.selectedTerminalWorktree?.id] send in
-        await send(.newMissionPlaceRead(await place(selection, worktreeID), pane: nil))
+        await send(.newMissionPlaceRead(.init(start: start, place: await place(selection, worktreeID)), pane: nil))
       }
 
-    case .missions(.delegate(.newMissionOpened(let pane))):
+    case .missions(.delegate(.newMissionOpened(let pane, let start))):
       return .run { [selection = state.selection, worktreeID = state.selectedTerminalWorktree?.id] send in
-        await send(.newMissionPlaceRead(await place(selection, worktreeID), pane: pane))
+        await send(.newMissionPlaceRead(.init(start: start, place: await place(selection, worktreeID)), pane: pane))
       }
 
-    case .newMissionPlaceRead(let place, let pane):
+    case .newMissionPlaceRead(let origin, let pane):
       guard let pane else {
-        state.newMissionOrigin = place
+        if origin.start > state.newMissionOrigin?.start ?? 0 { state.newMissionOrigin = origin }
         return .none
       }
-      // The person selected something different while the agent started.
-      guard state.newMissionOrigin == place else { return .none }
+      // The person selected something different, or started one more, while the agent started.
+      guard state.newMissionOrigin == origin else { return .none }
       return showPane(pane, state: &state)
 
     case .activeAgents(.markAsReadTapped(let id)):

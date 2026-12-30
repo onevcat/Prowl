@@ -30,6 +30,7 @@ struct NewMissionView: View {
         Spacer()
         Button("Cancel") { store.send(.cancelTapped) }
           .keyboardShortcut(.cancelAction)
+          .disabled(store.isStarting)
           .help("Close the form (Esc)")
         Button("Start") { store.send(.startTapped) }
           .keyboardShortcut(.return, modifiers: .command)
@@ -41,6 +42,7 @@ struct NewMissionView: View {
     }
     .padding(20)
     .frame(width: 520)
+    .interactiveDismissDisabled(store.isStarting)
     .onAppear { isTextFocused = true }
     .task(id: store.profile) { await store.send(.profileShown).finish() }
     .task(id: store.codexProfiles) { await store.send(.codexProfilesShown).finish() }
@@ -74,7 +76,14 @@ struct NewMissionView: View {
         .fixedSize()
         .help("The Agent Profile of the coordinator")
         .accessibilityIdentifier("new-mission-profile")
-        if !store.repositories.isEmpty { repositories }
+        if !store.repositories.isEmpty {
+          repositories
+        } else if store.hasNoRepository {
+          Text("The repositories for this request are not in Prowl. Add one first.")
+            .font(.callout)
+            .foregroundStyle(.red)
+            .fixedSize(horizontal: false, vertical: true)
+        }
       }
       .padding(.top, 8)
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -93,7 +102,11 @@ struct NewMissionView: View {
   }
 
   private var profileSelection: Binding<UUID?> {
-    Binding { store.profile?.id } set: { store.send(.profileChosen($0)) }
+    Binding {
+      store.profile?.id
+    } set: {
+      store.send(.profileChosen($0))
+    }
   }
 
   private var repositories: some View {
@@ -135,7 +148,9 @@ struct NewMissionView: View {
     let count = store.repositories.count - store.excluded.count
     let all = store.repositories.count
     let places =
-      count == all ? String(localized: "All repositories") : String(localized: "\(count) of \(all) repositories")
+      store.hasNoRepository
+      ? String(localized: "No repository")
+      : count == all ? String(localized: "All repositories") : String(localized: "\(count) of \(all) repositories")
     return [store.profile?.name, places].compactMap(\.self).joined(separator: " · ")
   }
 
