@@ -750,6 +750,21 @@ struct AgentObservationTests {
     #expect(fixture.manager.recordAgentNativeHook(input, caller: caller) == .unbound)
   }
 
+  /// An agent that ends before a probe sees it has no entry whose removal would revoke the hook. An agent that the
+  /// pane shows is the successor, and keeps its own hook.
+  @Test(arguments: [false, true]) func theEndOfAnUnseenLaunchRevokesItsHook(isSeen: Bool) throws {
+    let fixture = makeFixture()
+    let table = AgentNativeHookDecoder.nativeEvents(for: .omp)
+    let caller = try registerRelayedRuntime(.omp, table: table, fixture: fixture, detected: isSeen)
+    fixture.state.onLaunchedAgentEnded?(fixture.surfaceID)
+    let input = AgentNativeHookInput(
+      runtime: .omp, token: "token-relayed",
+      signal: AgentNativeHookSignal(
+        event: table["session_start"]!, nativeEvent: "session_start", cwd: "/tmp/agent-observation",
+        sessionID: "S1"))
+    #expect(fixture.manager.recordAgentNativeHook(input, caller: caller) == (isSeen ? .current : nil))
+  }
+
   /// Register a single-process relayed runtime (Pi family, OpenCode TUI) on the fixture's pane
   /// and return the exact caller the bridge would present.
   private func registerRelayedRuntime(

@@ -1363,8 +1363,12 @@ final class WorktreeTerminalManager {
       heldMessages.targetClosed(surfaceID.uuidString)
       agentRecords.surfaceClosed(surfaceID)
     }
-    state.onLaunchedAgentEnded = { [weak self] surfaceID in
+    state.onLaunchedAgentEnded = { [weak self, weak state] surfaceID in
       guard let self else { return }
+      // No probe saw the agent, so no entry goes away and revokes its hook. An agent that is there is its successor.
+      if state?.surfaceAgentStates[surfaceID]?.detectedAgent == nil {
+        revokeManagedHook(surfaceID: surfaceID, state: state)
+      }
       // A Mission member keeps its work. Other undelivered task pointers are gone (A4b).
       heldMessages.targetAgentGone(surfaceID.uuidString)
       // Before the record ends: the settlement reads it after the completion window.
