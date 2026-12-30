@@ -12,6 +12,8 @@ extension TerminalClient {
         return nil
       } catch NewMissionRefusal.hasOpenMissions {
         return String(localized: "A Mission of this coordinator is open. Close it first.")
+      } catch NewMissionRefusal.isResuming {
+        return String(localized: "This coordinator is resuming. Try again in a moment.")
       } catch {
         return NeedsYouFailure.other.message
       }

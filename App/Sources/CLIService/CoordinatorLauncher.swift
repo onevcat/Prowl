@@ -12,6 +12,7 @@ final class CoordinatorLauncher {
     /// As for a member of a Mission.
     var launch: MissionLauncher.Environment
     var closePane: @MainActor (UUID) -> Void
+    var isResuming: @MainActor (_ agentID: String) -> Bool
   }
 
   /// The commands that the card names. `send` and `key` are not here: they type into other panes.
@@ -53,7 +54,9 @@ final class CoordinatorLauncher {
 
   /// Closes the pane and the row. Only for an act of the person.
   func remove(_ id: String) throws {
-    let pane = try pane(of: store.coordinator(id: id))
+    let coordinator = try store.coordinator(id: id)
+    guard coordinator.agentID.map(environment.isResuming) != true else { throw NewMissionRefusal.isResuming }
+    let pane = try pane(of: coordinator)
     try store.removeCoordinator(id)
     if let pane { environment.closePane(pane) }
   }

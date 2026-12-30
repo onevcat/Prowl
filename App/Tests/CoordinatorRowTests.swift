@@ -23,6 +23,7 @@ struct CoordinatorRowTests {
         ? AgentPane(worktreeID: "/w", tabID: TerminalTabID(rawValue: $0), surfaceID: $0) : nil
     }
     list.isViewed = { [viewed] in $0.surfaceID == viewed.pane }
+    list.isResuming = { [weak team] in team?.isResuming($0) == true }
     list.canResume = { [weak team] in (try? team?.store.agent(id: $0))?.sessionID != nil }
     list.start()
   }
@@ -170,6 +171,22 @@ struct CoordinatorRowTests {
     #expect(row?.pane?.surfaceID == current)
     try launcher.remove(id)
     #expect(team.openPanes == (oldPaneIsClosed ? [] : [old]))
+  }
+
+  /// The record has the old pane until Prowl knows that the agent continues in the new one.
+  @Test func removeWaitsForTheEndOfAResume() async throws {
+    let (id, old) = try await start()
+    try team.startSession(in: old)
+    let agentID = try #require(team.agentID(old))
+    team.endAgent(in: old)
+    let current = try team.resumeOutside(agentID, waits: true)
+    #expect(row?.actions == [])
+    #expect(throws: NewMissionRefusal.isResuming) { try launcher.remove(id) }
+    #expect(row != nil && team.openPanes == [old, current])
+    try team.confirmResume(agentID)
+    #expect(row?.actions == [.remove])
+    try launcher.remove(id)
+    #expect(team.openPanes == [old] && row == nil)
   }
 
   @Test func aRowRemovedWhileItsLaunchGetsReadyStartsNoAgent() async throws {

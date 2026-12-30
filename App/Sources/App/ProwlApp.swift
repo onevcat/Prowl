@@ -876,7 +876,8 @@ struct ProwlApp: App {
         },
         folder: { try await coordinatorFolder(appStore: appStore) },
         launch: makeMissionLaunch(appStore: appStore, terminalManager: terminalManager),
-        closePane: { terminalManager.closeReplacedPane($0) }))
+        closePane: { terminalManager.closeReplacedPane($0) },
+        isResuming: { terminalManager.agentRecords.isResuming($0) }))
   }
 
   private static func coordinatorFolder(appStore: StoreOf<AppFeature>) async throws -> TabResolvedTarget {

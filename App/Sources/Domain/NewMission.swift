@@ -56,4 +56,6 @@ nonisolated enum NewMissionRefusal: Error, Equatable {
   case hasSession
   /// Without its row, nobody could find the parent of these Missions.
   case hasOpenMissions
+  /// Its pane is not known until the resume ends.
+  case isResuming
 }
