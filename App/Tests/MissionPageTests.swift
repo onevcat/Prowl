@@ -171,6 +171,28 @@ struct MissionPageTests {
     #expect(order(page) == ["m"] && page.groups[0].children.isEmpty)
   }
 
+  @Test func aHeldOrderKeepsThePlacesInAGroupToo() throws {
+    let parent = coordinator("root", .waiting)
+    let old = MissionPage(
+      missions: [
+        try row("a", Self.running, event: 3, parent: "root"), try row("b", Self.running, event: 2, parent: "root"),
+      ], coordinators: [parent])
+    let new = MissionPage(
+      missions: [
+        try row("a", Self.running, event: 3, parent: "root"), try row("b", Self.needsYou, event: 4, parent: "root"),
+        try row("c", Self.problem, event: 5, parent: "root"),
+      ], coordinators: [parent])
+    #expect(order(new) == ["root", "b", "c", "a"])
+    #expect(order(new.keepingOrder(of: old)) == ["root", "a", "b", "c"])
+    #expect(new.keepingOrder(of: new) == new && new.keepingOrder(of: .init(missions: [])) == new)
+  }
+
+  @Test func aCompletedMissionSaysThatItsLeadWorksAgain() throws {
+    #expect(try row("m", Self.done, isLeadWorking: true).reason == "The lead is working again.")
+    #expect(try row("m", Self.done).reason == "The result is accepted.")
+    #expect(try row("m", Self.running, isLeadWorking: true).reason == "The lead is working.")
+  }
+
   // MARK: - The tab
 
   @Test func theTabCountsTheRowsThatNeedThePerson() throws {

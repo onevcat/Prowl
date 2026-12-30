@@ -38,6 +38,7 @@ Its data is invented. Where this text and the mock differ, this text applies.
 - The command that shows the selected worktree in the sidebar goes to the Repos page. A selection by a hotkey does not
   change the page. The order of worktrees and their hotkeys do not know the Missions page.
 - The hidden page takes no focus and no hotkey, and VoiceOver does not read it.
+- A folder that the person drops on the sidebar is added from each page.
 
 ## The list
 
@@ -63,6 +64,9 @@ main item of the page, with one sentence that says what a coordinator does.
   it back are there. The chevron always opens and closes the row. All rows are closed at first.
 - **An open row has**, in this order: the first line of the question or the text of the result, the buttons, and the
   members and workflow roles with their states. A click on a member opens its pane.
+
+B15 has the question, the buttons that exist before it, and the agents. The text of the result comes with its buttons
+(B16).
 
 A coordinator has a row too: its icon, its name, its state, and "Coordinator · 3 Missions". Its chevron hides its
 Missions. It has no worktree in the third line and no list of members. See [The coordinator](#the-coordinator).

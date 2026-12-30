@@ -260,8 +260,8 @@ struct SidebarMissionsSection: View {
   var body: some View {
     if featureFlags.missions {
       Section("Missions") {
-        Toggle("Show Missions and agents in the sidebar", isOn: $isOn)
-          .help("Show each Mission and each agent below its worktree. Active Agents shows the agents in all cases.")
+        Toggle("Show Missions in the sidebar", isOn: $isOn)
+          .help("Show a page with all Missions, and a mark on each worktree that has one.")
       }
     }
   }
