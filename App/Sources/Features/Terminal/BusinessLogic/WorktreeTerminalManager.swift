@@ -734,12 +734,13 @@ final class WorktreeTerminalManager {
     guard agentObservationStore.hookNamesTurns(surfaceID: surfaceID),
       let startedAt = callerAncestry.map(\.startedAt).max()
     else { return }
-    heldMessages.hookEndedTurn(
+    let isNew = heldMessages.hookEndedTurn(
       surfaceID.uuidString,
       turn: .init(
         session: hook.sessionID, id: hook.turnID, hookStartedAt: startedAt,
         hasBackgroundWork: hook.hasBackgroundWork == true),
       end: hook.reportsFailure ? .failed : .finished)
+    if isNew { state(ofSurface: surfaceID)?.turnAuthors[surfaceID]?.hookEndedTurn(startedAt: startedAt) }
   }
 
   /// Reconciles the surface's evidence epoch with the agent generation and session the

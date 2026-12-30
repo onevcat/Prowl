@@ -15,10 +15,13 @@ public struct TaskInput: Codable, Sendable {
   public enum GateAction: String, Codable, Sendable { case retry, cancel }
   public let gate: GateAction?
   public let attempt: Int?
+  /// The lead of a Mission passes on the decision that the person typed in its pane.
+  public let fromPerson: Bool?
 
   public init(
     action: Action, id: String, assignment: Int? = nil, summary: String? = nil, submission: Int? = nil,
-    reason: String? = nil, destination: String? = nil, gate: GateAction? = nil, attempt: Int? = nil
+    reason: String? = nil, destination: String? = nil, gate: GateAction? = nil, attempt: Int? = nil,
+    fromPerson: Bool? = nil
   ) {
     self.action = action
     self.id = id
@@ -29,6 +32,7 @@ public struct TaskInput: Codable, Sendable {
     self.destination = destination
     self.gate = gate
     self.attempt = attempt
+    self.fromPerson = fromPerson
   }
 
   public static func isPane(_ value: String) -> Bool {
@@ -56,6 +60,9 @@ public struct TaskInput: Codable, Sendable {
       return "Only move takes a destination."
     }
     if action != .gate, gate != nil { return "Only gate takes a gate action." }
+    if fromPerson == true, action != .accept, action != .return {
+      return "Only accept and return take --from-person."
+    }
     if let attempt {
       guard [.gate, .accept, .return, .move, .cancel].contains(action), attempt > 0, submission != nil else {
         return "Supply a positive --attempt with --submission only for a gated decision."

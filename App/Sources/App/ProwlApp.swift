@@ -1345,7 +1345,10 @@ struct ProwlApp: App {
         return await factReader.read(url)
       },
       flags: FeatureFlags.liveValue,
-      isPerson: { (try? missionGuard.caller($0)) == .person })
+      missionCaller: { try? missionGuard.caller($0) },
+      personText: { [weak terminalManager] pane in
+        terminalManager?.activeWorktreeStates.lazy.compactMap { $0.turnAuthors[pane]?.textTime }.first
+      })
     terminalManager.heldMessages.reminder = { [weak terminalManager] target in
       guard let pane = UUID(uuidString: target),
         case .member = try? terminalManager?.agentDispatchStore.coordination?.missionPane(at: pane)
