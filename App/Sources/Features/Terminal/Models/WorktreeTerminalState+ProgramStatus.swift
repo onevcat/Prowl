@@ -86,12 +86,20 @@ extension WorktreeTerminalState {
     let revision = programStatusStoresBySurface[surfaceID]?.revision ?? 0
     guard surfaces[surfaceID] != nil, surfaceAgentStates[surfaceID]?.detectedAgent != nil else {
       programStatusStoresBySurface[surfaceID]?.commandFinished(upTo: revision)
+      endUnseenLaunch(surfaceID: surfaceID)
       return
     }
     pendingCommandFinishedBySurface[surfaceID] = PendingCommandFinished(storeRevision: revision)
     if agentExitHandoffBySurface[surfaceID] == nil { agentExitHandoffBySurface[surfaceID] = AgentExitHandoff() }
     agentDetectionFreshProbeRequests.insert(surfaceID)
     wakeAgentDetection(forSurfaceID: surfaceID)
+  }
+
+  /// The launch is the first command of its pane. An agent that fails at once can end before a probe sees it, and then
+  /// no release reports the end.
+  private func endUnseenLaunch(surfaceID: UUID) {
+    guard launchProfilesBySurface.removeValue(forKey: surfaceID) != nil else { return }
+    onLaunchedAgentEnded?(surfaceID)
   }
 
   /// Applies the fresh probe's verdict to the store and, for a successor, retires the
