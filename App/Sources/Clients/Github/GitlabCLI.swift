@@ -272,6 +272,10 @@ nonisolated struct GitlabCLI: Sendable {
     }
   }
 
+  func reportQuery(host: String, query: String) async throws -> String {
+    try await run(["api", "graphql", "--hostname", host, "-f", "query=\(query)"])
+  }
+
   private func run(_ arguments: [String]) async throws -> String {
     do {
       return try await launchGh(shell: shell, resolver: resolver, arguments: arguments, repoRoot: nil)
@@ -290,6 +294,10 @@ extension GithubCLIClient {
     // With only `glab`, the integration is available, but a refresh of a GitHub repository must not
     // look for `gh` each time. The next availability check looks for it again.
     let isGithubMissing = LockIsolated(false)
+    client.reportQuery = { host, query, account in
+      if GitlabHosts.contains(host) { return try await gitlab.reportQuery(host: host, query: query) }
+      return try await github.reportQuery(host, query, account)
+    }
     client.gitlabStatus = { await gitlab.refreshStatus() }
     client.loadGitlabHosts = { await gitlab.loadHostsIfNeeded() }
     client.isAvailable = {

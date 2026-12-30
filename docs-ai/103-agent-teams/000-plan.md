@@ -1036,3 +1036,5 @@ Mission runs normally; a drill-down does not leave the view.
 - Updated 2026-12-30: Store close reasons and prepare paged history and reopening for the Missions sidebar. See [043](043-recently-closed-missions.md).
 - Updated 2026-12-30: Track work and human input separately before an automatic close. See
   [044](044-mission-activity.md).
+- Updated 2026-12-30: Link only results waiting directly for a person to a unique open PR or MR.
+  A supervisor still decides on its own results. See [047](047-mission-report-pull-request.md).
