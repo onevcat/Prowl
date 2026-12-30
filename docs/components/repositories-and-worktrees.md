@@ -306,10 +306,18 @@ Archiving hides a worktree from the main list without deleting it.
 The **main worktree cannot be archived.**
 
 An open **Mission** prevents both archive and delete, even if it stopped after a restart.
-Prowl skips automatic cleanup. The app lists the affected Missions, including child Missions
-in other worktrees. **Close Missions** stops their panes, not other panes. You can use
-`prowl mission reopen <id>` to reopen a Mission before you archive or delete its worktree.
-This does not restore cancelled work. To archive or delete the worktree, ask again.
+If the Mission blocks automatic cleanup after a merge, Prowl checks the local worktree
+once when the last Mission closes. This includes an automatic close after inactivity.
+If the original pull request is still merged and the worktree is clean and unused,
+Prowl can archive or delete it without another prompt, according to your current setting.
+If Prowl cannot verify the merge or finds changes, it keeps the worktree for manual cleanup.
+It does not retry that check on restart.
+
+When you request an archive or deletion yourself, the app lists the affected
+Missions, including child Missions in other worktrees. **Close Missions** stops only their
+panes. You can use `prowl mission reopen <id>` to reopen a Mission before you archive or
+delete its worktree. This does not restore cancelled work. To archive or delete the worktree,
+ask again.
 
 When the Missions have no open work except a successful result that you did not accept, the
 app shows the result and offers **End and Archive** or **End and Delete** instead. This closes

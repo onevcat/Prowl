@@ -138,6 +138,9 @@ final class WorktreeTerminalManager {
     agentRecords.stoppedAgentsChanged = { [weak self] in self?.emit(.stoppedAgentsChanged($0)) }
     agentDispatchStore.offerNotice = { [weak self] in self?.offerNotice($0) }
     agentDispatchStore.coordination?.offerQuestion = agentDispatchStore.offerNotice
+    // Closing the panes emits agent removals synchronously. Use the same stream so the
+    // repositories reducer sees those removals before it checks for other active agents.
+    agentDispatchStore.coordination?.reconsiderMerge = { [weak self] in self?.emit(.reconsiderMerge($0)) }
     needsYou.changed = { [weak self] in self?.showNeedsYou($0, new: $1) }
     heldMessages.activityChanged = { [weak missionList] in missionList?.schedule() }
     missionList.timeToLaunchEnd = { [weak heldMessages] in heldMessages?.timeToLaunchEnd() }
@@ -1880,7 +1883,9 @@ final class WorktreeTerminalManager {
       pendingEvents.append(event)
       return
     }
-    eventContinuation.yield(event)
+    if case .dropped(.reconsiderMerge) = eventContinuation.yield(event) {
+      terminalLogger.warning("Skipped a merge check because the terminal event buffer was full.")
+    }
   }
 
   private func emitNotificationIndicatorCountIfNeeded() {
