@@ -226,7 +226,15 @@ public struct MissionStatusSummary: Codable, Sendable, Equatable {
   /// Only for `completed`: the person saw the end.
   public let seen: Bool?
 
-  public init(state: MissionSummaryState, reason: String, seen: Bool? = nil) {
+  public let mergeCloseReason: String?
+
+  enum CodingKeys: String, CodingKey {
+    case state, reason, seen
+    case mergeCloseReason = "merge_close_reason"
+  }
+
+  public init(state: MissionSummaryState, reason: String, seen: Bool? = nil, mergeCloseReason: String? = nil) {
+    self.mergeCloseReason = mergeCloseReason
     self.state = state
     self.reason = reason
     self.seen = seen

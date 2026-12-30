@@ -768,6 +768,7 @@ enum OutputRenderer {
       if let summary = mission.summary {
         let state = summary.state.rawValue.replacingOccurrences(of: "_", with: " ")
         lines.append("  \(state)\(summary.seen == false ? " (not seen)" : ""): \(summary.reason)")
+        if let reason = summary.mergeCloseReason { lines.append("  \(reason)") }
         // The line about a parent that is gone has the same command.
         if mission.state == .interrupted, summary.state == .problem, mission.parent.gone != true {
           lines.append("  To bring back its sessions: prowl mission resume \(mission.id)")

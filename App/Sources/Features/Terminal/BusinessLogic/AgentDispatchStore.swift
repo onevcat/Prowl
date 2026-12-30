@@ -65,6 +65,7 @@ nonisolated struct AgentDispatchBinding: Codable, Equatable, Sendable {
     let body: String
     var returnBody: String?
     var report: MissionReportEvidence?
+    var reportIssue: MissionReportIssue?
   }
 
   struct Move: Codable, Equatable, Sendable {
@@ -763,6 +764,13 @@ final class AgentDispatchStore {
     closure.notices.forEach(offerNotice)
   }
 
+  func closeIdleMission(_ id: String, activity: UUID, cause: MissionAutomaticClose) throws {
+    guard let coordination else { throw AgentDispatchStoreError.storageFailed }
+    let closure = try coordination.closeMissions([id], actor: "app", automatic: (activity, cause))
+    if let merged = closure.merged { adopt(merged) }
+    closure.notices.forEach(offerNotice)
+  }
+
   /// The person gives a Mission whose parent is gone to a different agent.
   func adoptMission(_ id: String, by agentID: String, actor: String) throws {
     var adoption: MissionAdoption?
@@ -845,8 +853,8 @@ final class AgentDispatchStore {
     let name = UUID().uuidString
     var submission = AgentDispatchBinding.Submission(assignment: assignment, outcome: outcome, facts: facts, body: name)
     if isReport, let checkout, let humanInput {
-      submission.report = try? coordination?.reportEvidence(
-        for: id, task: task, submission: submission,
+      try? coordination?.captureReportEvidence(
+        for: id, task: task, submission: &submission,
         checkout: checkout, humanInput: humanInput)
     }
     task.submissions = (task.submissions ?? []) + [submission]
