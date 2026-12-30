@@ -181,8 +181,9 @@ final class MissionCommandTests: XCTestCase {
       Sent the result as submission 3 of the brief b1 (assignment 2). The person decides. Tell them that the result is \
       ready and that they can answer here. Then end your turn.
       When they clearly accept it: prowl task accept b1 --assignment 2 --submission 3 --from-person
-      When they want changes, pipe their words to: prowl task return b1 --assignment 2 --submission 3 --reason - \
+      When they want changes, first pipe their words to: prowl task return b1 --assignment 2 --submission 3 --reason - \
       --from-person
+      Then do the work and send a new result.
       When their answer is not clear, ask them. Do not guess.
       """)
     XCTAssertFalse(OutputRenderer.missionReportText(report(.failed)).contains("task accept"))

@@ -73,6 +73,16 @@ struct PersonDecisionTests {
     #expect(await decide(.accept, 2).ok)
   }
 
+  /// The lead does what the person asks for, but it did not return the result.
+  @Test func aNewResultNeedsTheReturnOfTheLastOne() async throws {
+    _ = try await team.report("Shipped", from: lead)
+    let report = MissionInput.report(.init(kind: .result, outcome: .succeeded, summary: "Shipped with a test"))
+    let error = await team.run(report, from: lead).error
+    #expect(error?.code == CLIErrorCode.dispatchAlreadyCompleted)
+    let command = "prowl task return \(brief) --assignment 1 --submission 1 --reason - --from-person"
+    #expect(error?.message.contains(command) == true)
+  }
+
   /// The person asks for the work, and the lead does it, submits it and accepts it in that turn.
   @Test func aRequestForTheWorkIsNoDecision() async throws {
     team.personText[lead] = .now

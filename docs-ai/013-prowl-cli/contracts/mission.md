@@ -218,8 +218,9 @@ with `prowl task accept` or `prowl task return`. `task done`, `task fail` and `t
 <a id="the-decision-of-the-person"></a>
 **The decision of the person.** `person_decides` is true when the person gave the brief and the result has no decision.
 It is absent otherwise. The person can decide in the app or with a message in the pane of the lead. After such a
-message the lead runs `prowl task accept` or `prowl task return` with `--from-person`. Prowl refuses it with
-`MISSION_NOT_PERMITTED` when:
+message the lead runs `prowl task accept` or `prowl task return` with `--from-person`. It returns the result before it
+sends a new one: until then a different result gives `DISPATCH_ALREADY_COMPLETED`, and the error has the command.
+Prowl refuses the flag with `MISSION_NOT_PERMITTED` when:
 
 - the caller is not the lead that holds the brief, in its own pane;
 - an agent gave the brief;

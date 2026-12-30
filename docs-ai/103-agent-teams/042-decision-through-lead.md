@@ -35,6 +35,8 @@ The events of the decision have the actor `person via pane:<pane ID>`. A decisio
   is not clear.
 - The card of a lead whose Mission the person started has the same rule.
 - A refusal has words that the lead can repeat to the person: answer here, or decide in the bell menu.
+- A new result while the last one waits for the person is refused, and the error names the return command. In a walk
+  with a small model the person asked for one more line, and the lead did the work and sent it without the return.
 
 ## Limits
 
@@ -51,3 +53,6 @@ The events of the decision have the actor `person via pane:<pane ID>`. A decisio
 `PersonDecisionTests` has the rules, and `PaneTurnAuthorTests` and `MissionReminderTests` have the time of the text. The
 scenario `person-decides` uses real panes: the lead tries to accept its own result, the person returns it, and then
 accepts the next one.
+
+A walk with a real small model had these messages of the person: "looks fine, let me think" (no decision), a request for
+one more line (a return), "ok, accepted" (an accept), and the same words while the lead still worked (an accept).

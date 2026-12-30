@@ -242,8 +242,8 @@ the workflow. Check for side effects of the previous run before retrying.
   revising the work. At most two returns are allowed.
 - As the lead of a Mission that the person started, you do not decide about your own result. When
   the person clearly accepts it in your pane after you sent it, run `task accept` with
-  `--from-person`. When they ask for changes, pipe their words to `task return` with
-  `--from-person`. When their answer is not clear, ask. Do not guess.
+  `--from-person`. When they ask for changes, first pipe their words to `task return` with
+  `--from-person`, then work and send a new result. When their answer is not clear, ask. Do not guess.
 - To change the holder, use `prowl task move <id> --to <pane> --assignment <n>`.
   Include `--submission <s>` for an existing answer. Moving an answer counts
   as one return. Check `status` on return, move or a pending read. If queued,

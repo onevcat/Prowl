@@ -864,7 +864,8 @@ enum OutputRenderer {
         lines.append("When they clearly accept it: prowl task accept \(version) --from-person")
       }
       lines += [
-        "When they want changes, pipe their words to: prowl task return \(version) --reason - --from-person",
+        "When they want changes, first pipe their words to: prowl task return \(version) --reason - --from-person",
+        "Then do the work and send a new result.",
         "When their answer is not clear, ask them. Do not guess.",
       ]
     }

@@ -5,7 +5,7 @@ import ProwlCLIShared
 nonisolated enum PersonDecisionRefusal {
   static let flag =
     "The person decides about this result. When the person told you the decision here, after you sent the result, "
-    + "run the command again with --from-person."
+    + "add --from-person to the command and run it again."
   static let notLead =
     "Only the lead of a Mission uses --from-person, in its own pane and for the result of its own brief."
   static let agentGiver =

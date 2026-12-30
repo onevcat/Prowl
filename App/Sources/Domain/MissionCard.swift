@@ -49,10 +49,10 @@ nonisolated enum MissionCard {
     guard parent == .person else { return "Your parent accepts the result, or returns it with a reason." }
     let version = "<id> --assignment <n> --submission <n>"
     return
-      "The person decides about the result, in the app or with a message to you here. When they clearly accept it: "
-      + "prowl task accept \(version) --from-person . When they want changes, pipe their words to: prowl task return "
-      + "\(version) --reason - --from-person , and do the brief again. When their answer is not clear, ask them. Never "
-      + "decide for them."
+      "The person decides about the result, in the app or with a message to you here. When they clearly accept it, run "
+      + "`prowl task accept \(version) --from-person`. When they want changes, first pipe their words to "
+      + "`prowl task return \(version) --reason - --from-person`. Then do the brief again and send a new result. "
+      + "When their answer is not clear, ask them. Never decide for them."
   }
 
   private static func lead(_ mission: MissionRecord) -> [String] {

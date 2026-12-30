@@ -438,10 +438,16 @@ final class MissionTeamCommands {
         // The submission makes the check again, so the list of this wait has no use.
         _ = try await MissionOpenWork.afterTurns(clock: environment.clock) { try store.openWork(of: mission.id) }
       }
-      let payload = try await environment.report(
-        TaskInput(
-          action: input.outcome == .succeeded ? .done : .fail, id: id, assignment: assignment, summary: input.summary),
-        pane, input.force)
+      let payload: DispatchCompleteCommandPayload
+      do {
+        payload = try await environment.report(
+          TaskInput(
+            action: input.outcome == .succeeded ? .done : .fail, id: id, assignment: assignment,
+            summary: input.summary),
+          pane, input.force)
+      } catch AgentDispatchStoreError.alreadyCompleted {
+        throw waitingResult(id)
+      }
       let task = tasks.snapshot(dispatchID: id)?.binding?.task
       return MissionReportPayload(
         mission: mission.id, kind: input.kind, task: id, assignment: assignment, submission: payload.submission ?? 1,
@@ -470,6 +476,18 @@ final class MissionTeamCommands {
     return try await withBrief(of: mission, lead: lead, pane: pane.surfaceID) { brief in
       try await answer(brief, 1)
     }
+  }
+
+  /// The person asks for a change, and the lead sends a new result without the return.
+  private func waitingResult(_ id: String) -> any Error {
+    guard let task = tasks.snapshot(dispatchID: id)?.binding?.task, task.giver == TaskParty.person.stored,
+      let submission = task.number
+    else { return AgentDispatchStoreError.alreadyCompleted }
+    return CommandFailure(
+      CLIErrorCode.dispatchAlreadyCompleted,
+      "A different result of this brief waits for the decision of the person. When they asked here for changes, first "
+        + "pipe their words to `prowl task return \(id) --assignment \(task.assignment) --submission \(submission) "
+        + "--reason - --from-person`. Then send the new result with the new assignment number.")
   }
 
   // MARK: - Close
