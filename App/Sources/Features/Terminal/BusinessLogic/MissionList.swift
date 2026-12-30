@@ -281,7 +281,7 @@ final class MissionList {
       recoveries: facts.recoveries, isParentGone: facts.isParentGone && mission.state != .starting,
       parentID: mission.parentMissionID, lastEvent: lastEvents[mission.id],
       isLeadWorking: facts.members.first { $0.party == .lead }?.activity.isWorking == true,
-      closeNotice: notice)
+      resultBlocker: facts.resultBlocker?.text, closeNotice: notice)
   }
 
   /// The pane of an agent that ended can have a different agent now, so only a live one counts.

@@ -49,10 +49,7 @@ struct WorktreeDetailView: View {
     let actionTargetWorktree = selectedTerminalWorktree ?? canvasFocusedTerminalWorktree
     let historyContext = workflowHistoryContext(worktree: actionTargetWorktree, repositories: repositories)
     let selectedWorktreeSummaries = selectedWorktreeSummaries(from: repositories)
-    let showsMultiSelectionSummary = shouldShowMultiSelectionSummary(
-      repositories: repositories,
-      selectedWorktreeSummaries: selectedWorktreeSummaries
-    )
+    let showsMultiSelectionSummary = repositories.isShowingMultiSelection
     let loadingInfo = loadingInfo(
       for: selectedRow,
       selectedWorktreeID: repositories.selectedWorktreeID,
@@ -545,15 +542,6 @@ struct WorktreeDetailView: View {
     return pullRequest
   }
 
-  private func shouldShowMultiSelectionSummary(
-    repositories: RepositoriesFeature.State,
-    selectedWorktreeSummaries: [MultiSelectedWorktreeSummary]
-  ) -> Bool {
-    !repositories.isShowingArchivedWorktrees
-      && !repositories.isShowingCanvas
-      && selectedWorktreeSummaries.count > 1
-  }
-
   private func canvasFocusedTerminalWorktree(repositories: RepositoriesFeature.State) -> Worktree? {
     guard repositories.isShowingCanvas,
       let worktreeID = terminalManager.canvasFocusedWorktreeID
@@ -635,10 +623,7 @@ struct WorktreeDetailView: View {
       ArchivedWorktreesDetailView(
         store: store.scope(state: \.repositories, action: \.repositories)
       )
-    } else if shouldShowMultiSelectionSummary(
-      repositories: repositories,
-      selectedWorktreeSummaries: selectedWorktreeSummaries
-    ) {
+    } else if repositories.isShowingMultiSelection {
       MultiSelectedWorktreesDetailView(rows: selectedWorktreeSummaries)
     } else if let loadingInfo {
       WorktreeLoadingView(info: loadingInfo)
