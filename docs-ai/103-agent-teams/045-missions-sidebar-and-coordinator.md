@@ -418,7 +418,11 @@ Know these effects:
   a Mission does not run at all in these settings, and to open the network is the decision of the person.
 - **The card says it.** Only a session with these values reads: it has no network, and it must report a step that fails
   for this reason to its lead or its parent, not skip it. A resumed session sees it with `prowl mission card`.
-- **The fix is a setting of the person:** permit the network in Codex (`network_access = true` in
+- **Codex cannot write the Git data of a worktree.** It is in the main repository, outside the folder that
+  `workspace-write` permits, with and without the values. `git switch -c` and `git commit` then need an approval. In a
+  live test one lead asked for it and committed. The other lead did not ask, and reported that the commit failed. The card
+  now tells each lead and member to ask first when the sandbox blocks a command that the task needs.
+- **The fix for the network is a setting of the person:** permit the network in Codex (`network_access = true` in
   `[sandbox_workspace_write]`). Prowl then adds nothing. The New Mission form says this when a selected Profile gets
   the values: "Codex has no network access here. Installing dependencies, git push and gh will fail. To permit them,
   allow network access in Codex." It is a hint, and the Mission can still start (B18b).
