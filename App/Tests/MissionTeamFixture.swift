@@ -614,7 +614,11 @@ final class MissionTeamFixture {
   func isResuming(_ id: String) -> Bool { waiting[id] != nil }
 
   /// The agent of `resumeOutside(waits: true)` reported its session.
-  func confirmResume(_ id: String) throws { try restart(id, in: #require(waiting.removeValue(forKey: id))) }
+  func confirmResume(_ id: String) throws {
+    let pane = try #require(waiting[id])
+    waiting[id] = nil
+    try restart(id, in: pane)
+  }
 
   /// As in the app: the interrupted tasks move, and one line has them with the unread items.
   private func continueTasks(of id: String, at target: TabResolvedTarget) throws -> AgentDispatchResumption {
