@@ -89,19 +89,30 @@ Missions. It has no worktree in the third line and no list of members. See [The 
 
 ### Buttons in the open row
 
-| State | Buttons |
+Each line below is a fact of its own, so a row can have the buttons of more than one line. For example, a paused Mission
+with a result and no lead has the buttons for the result, for the lead and for the pause.
+
+| Fact | Buttons |
 | --- | --- |
-| The result waits for the person | **Accept**, **Return…** |
+| A result waits for the person | **Accept**, **Return…** |
+| The same, and open work stops the accept | **Return…**, and the line names the open work |
+| A failed result waits for the person | **Return…**, **Cancel Task**, which asks again in the row |
 | A question or a request for the person | **Answer…** opens the item in Needs You |
-| Running or waiting | **Pause** |
-| Paused | **Resume**, or **End Automatic Pause** |
-| Interrupted, or an agent is gone | The buttons of [037](037-resume-tree.md#the-buttons-of-the-app) |
+| The lead is gone, or Prowl quit | The buttons of [037](037-resume-tree.md#the-buttons-of-the-app): **Resume Mission**, **Resume Lead**, **New Session** |
+| The parent agent is gone | **Choose a New Parent…**, as in [037](037-resume-tree.md#a-new-parent) |
+| The Mission has no pause of its own | **Pause** |
+| The Mission has a pause of its own | **End Pause**, or **End Automatic Pause** |
 | Completed | **Close Mission**; with a planned close also **Keep Open 3 Days** |
 
-- The buttons run the same commands as Needs You and the Command Palette, so the rules are the same. Accept and Return
-  carry the version that the row shows. When the item changed, nothing is sent and the row says why.
-- **Return…** asks for the reason in the row. **Close Mission** in the context menu of each other Mission uses the
-  confirmation of [035](035-close-and-reopen.md).
+- The buttons run the same commands as Needs You and the Command Palette, so the rules are the same. The buttons for a
+  result carry the version that the row shows. When the item changed, nothing is sent and the row says why.
+- **To end a pause and to bring sessions back are two things** ([038](038-mission-pause.md)). Thus the button is End
+  Pause here, and not "Resume Mission" as in the menu of today. It ends only the pause of this Mission. While all
+  Missions are paused, the list has a line above the rows with **Resume All**, and each other pause stays.
+- A member that is gone has no button. Its lead gets the notice and decides, and the line says who is gone.
+- **Return…** asks for the reason in the row. **Close Mission** is also in the context menu of each other open
+  Mission. In both places it uses the confirmation and the checks of [035](035-close-and-reopen.md), also for a
+  completed Mission: its lead can work again after the accept.
 - Needs You keeps all its items. A decision in one place ends the item in the other.
 
 ### The planned close
@@ -119,8 +130,11 @@ of all closed Missions says nothing.
 
 - A row has the name, the time of the close, the reason, the repository and the worktree. The section shows 20 teams and
   **Show More**.
-- **Reopen** uses the checks of 043. It is disabled with the reason when the worktree is gone. A failure stays in the
-  row. After a partial reopen, the Mission is a row of the list again, and it names each member that did not come back.
+- **Reopen** uses the checks of 043. It is disabled with the reason when the worktree is gone. After a
+  failure the section reads the history again. If the Mission is still closed, the cause is in its row here. If its lead
+  did not start, the Mission is open and interrupted ([035](035-close-and-reopen.md)): it is a row of the list again,
+  with the cause and the buttons that bring the lead back.
+- After a partial reopen, the Mission is a row of the list too, and it names each member that did not come back.
 - The menu has **Show Log**, a sheet with the events up to this close, and **Copy ID**.
 
 ## The marks of worktrees
@@ -255,8 +269,9 @@ its Missions. Until now a coordinator had no state for a surface ([036](036-miss
 
 ### The folder
 
-All coordinators run in one folder that Prowl makes: `~/.prowl/coordinator/`. Each has its own tab. The folder is a
-project of the kind `plain`, because the state of a terminal needs a worktree.
+All coordinators from New Mission run in one folder that Prowl makes: `~/.prowl/coordinator/`. Each has its own tab. The
+folder is a project of the kind `plain`, because the state of a terminal needs a worktree. An agent that the person
+started stays in its own worktree.
 
 **One folder for all, not one for each.** Claude Code stores the answer to its trust question by folder, and an answer
 for one folder does not cover the folder next to it ([007](007-a9-folder-trust.md)). A new folder for each coordinator
