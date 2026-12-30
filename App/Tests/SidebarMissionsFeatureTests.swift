@@ -469,6 +469,46 @@ struct SidebarMissionsFeatureTests {
     #expect(store.state.failures.isEmpty)
   }
 
+  private static func planned(blockedReason: String? = nil) throws -> MissionRow {
+    var row = try row("a", completed)
+    row.closeNotice = .init(
+      closeAt: Date(timeIntervalSinceReferenceDate: 0), blockedReason: blockedReason, timerID: UUID())
+    return row
+  }
+
+  /// Only a time that was not saved needs the person. The row shows the other results itself.
+  @Test func keepOpenSendsTheNoticeOfTheRowAndSaysWhenItWasNotSaved() async throws {
+    let row = try Self.planned()
+    let notice = try #require(row.closeNotice)
+    let (calls, results) = (LockIsolated<[MissionCloseNotice]>([]), LockIsolated([MissionKeepOpenResult]()))
+    let store = makeStore([row])
+    store.dependencies[TerminalClient.self].keepMissionOpen = { _, notice in
+      calls.withValue { $0.append(notice) }
+      return results.withValue { $0.removeFirst() }
+    }
+    store.exhaustivity = .off
+    for result in [MissionKeepOpenResult.retry, .stale, .retry, .postponed] {
+      results.setValue([result])
+      await store.send(.keepOpenTapped("a", notice))
+      await store.receive(\.keepOpenFinished)
+      #expect((store.state.failures["a"] != nil) == (result == .retry))
+    }
+    #expect(calls.value == Array(repeating: notice, count: 4))
+  }
+
+  @Test func theFailureToKeepOpenStaysWithThePlannedClose() async throws {
+    let store = makeStore([try Self.planned()])
+    store.exhaustivity = .off
+    await store.send(.keepOpenFinished("a", .retry))
+    await store.send(.rowsChanged([try Self.planned(blockedReason: "It has commits that are not pushed.")]))
+    #expect(store.state.failures["a"] != nil)
+    await store.send(.rowsChanged([try Self.row("a", Self.completed)]))
+    #expect(store.state.failures.isEmpty)
+    // The plan ended during the click.
+    await store.send(.keepOpenFinished("a", .retry))
+    #expect(store.state.failures.isEmpty)
+  }
+
   private static func offer(_ agents: [String], questions: [String] = []) -> MissionAdoptionOffer {
     .init(
       missionID: "a", missionName: "a", handover: .init(questions: questions),
@@ -518,7 +558,7 @@ struct SidebarMissionsFeatureTests {
       row: row, place: .init(worktreeID: row.worktreeID, names: names),
       isExpanded: isExpanded, isSelected: false, isHighlighted: false, isRecovering: false, failure: failure,
       needsYou: nil, pause: nil, onClose: {}, onTap: {}, onToggle: {}, onOpenPane: { _ in }, onRecover: { _ in },
-      onChooseParent: {}, onPause: { _ in }, onWriting: { _ in })
+      onChooseParent: {}, onPause: { _ in }, onKeepOpen: { _ in }, onWriting: { _ in })
     return NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: width, height: 2_000)).height
   }
 

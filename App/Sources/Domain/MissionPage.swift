@@ -158,9 +158,15 @@ nonisolated extension MissionRow {
   var place: MissionListPlace { .init(rank: rank, sequence: lastEvent?.sequence ?? 0, id: id) }
 
   /// The reason of the summary. No task records the work after the accept, so the summary does not know it.
-  var reason: String {
-    rank == .inProgress && summary.state == .completed
-      ? String(localized: "The lead is working again.") : summary.text
+  var reason: String { workAfterEnd ?? summary.text }
+
+  /// The line of the Missions page. The tooltip has all of `reason`.
+  var pageReason: String {
+    [closeNotice?.text, workAfterEnd ?? summary.pageText].compactMap(\.self).joined(separator: " ")
+  }
+
+  private var workAfterEnd: String? {
+    rank == .inProgress && summary.state == .completed ? String(localized: "The lead is working again.") : nil
   }
 }
 

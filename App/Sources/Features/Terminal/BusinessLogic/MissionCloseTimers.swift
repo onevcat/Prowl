@@ -28,6 +28,24 @@ nonisolated struct MissionCloseNotice: Equatable, Sendable {
   let timerID: UUID
 }
 
+nonisolated extension MissionCloseNotice {
+  /// The date is the one of the next check when something stops the close.
+  var text: String {
+    if let blockedReason { return String(localized: "Kept open.") + " " + blockedReason }
+    let date = closeAt.formatted(.dateTime.month(.abbreviated).day())
+    return String(localized: "Closes on \(date).")
+  }
+
+  var help: String {
+    let time = closeAt.formatted(date: .abbreviated, time: .shortened)
+    if let blockedReason {
+      return blockedReason + " "
+        + String(localized: "Prowl tries to close this Mission again on \(time). The worktree itself stays.")
+    }
+    return String(localized: "Prowl closes this Mission on \(time) if nobody works in it. The worktree itself stays.")
+  }
+}
+
 nonisolated enum MissionKeepOpenResult: Equatable, Sendable {
   case postponed
   /// The original plan no longer applies. Use the latest row.

@@ -52,6 +52,25 @@ struct AppFeatureSettingsChangedTests {
     await store.finish()
   }
 
+  /// Without the rows nobody can see that a Mission closes soon.
+  @Test(.dependencies, arguments: [true, false])
+  func onlyMissionsInTheSidebarOfferTheNoticeOfAClose(showsMissions: Bool) async {
+    var settings = GlobalSettings.default
+    settings.showSidebarMissions = showsMissions
+    let offers = LockIsolated<[Bool]>([])
+    let store = TestStore(initialState: AppFeature.State()) {
+      AppFeature()
+    } withDependencies: {
+      $0.terminalClient.send = { command in
+        if case .setOffersMissionCloseNotices(let isOn) = command { offers.withValue { $0.append(isOn) } }
+      }
+    }
+    store.exhaustivity = .off
+    await store.send(.settings(.delegate(.settingsChanged(settings))))
+    await store.finish()
+    #expect(offers.value == [showsMissions])
+  }
+
   @Test func initialStateCopiesSidebarChangeCountsSetting() {
     var settings = GlobalSettings.default
     settings.showSidebarChangeCounts = false

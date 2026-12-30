@@ -145,6 +145,7 @@ struct MissionsPageView: View {
       onRecover: { store.send(.missions(.recoveryTapped(row.id, $0))) },
       onChooseParent: { store.send(.missions(.newParentTapped(row.id))) },
       onPause: { store.send(.activeAgents(.missionPauseTapped($0))) },
+      onKeepOpen: { store.send(.missions(.keepOpenTapped(row.id, $0))) },
       onWriting: { store.send(.missions(.writingChanged(row.id, $0))) }
     )
     .id(row.id)

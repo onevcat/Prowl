@@ -110,6 +110,9 @@ struct SidebarMissionsFeature {
     case agentTapped(AgentPane)
     case recoveryTapped(MissionRow.ID, MissionRecovery)
     case recoveryFinished(MissionRow.ID, failure: String?)
+    /// With the notice that the person saw.
+    case keepOpenTapped(MissionRow.ID, MissionCloseNotice)
+    case keepOpenFinished(MissionRow.ID, MissionKeepOpenResult)
     case newParentTapped(MissionRow.ID)
     case adoptionOffered(MissionAdoptionOffer)
     case adoption(PresentationAction<MissionAdoptionFeature.Action>)
@@ -147,9 +150,9 @@ struct SidebarMissionsFeature {
         state.expandedIDs.formIntersection(rows.map(\.id))
         state.closedCoordinatorIDs.formIntersection(coordinators.map(\.id))
         state.retryDrafts = state.retryDrafts.filter { id, _ in coordinators.contains { $0.id == id } }
-        // The next loss of the lead has nothing to do with this failure.
+        // The next loss of the lead, or the next planned close, has nothing to do with this failure.
         state.failures = state.failures.filter { id, _ in
-          rows.contains { $0.id == id && !$0.recoveries.isEmpty }
+          rows.contains { $0.id == id && (!$0.recoveries.isEmpty || $0.closeNotice != nil) }
             || coordinators.contains { $0.id == id && !$0.actions.isEmpty }
         }
         return .none
@@ -215,6 +218,20 @@ struct SidebarMissionsFeature {
         state.recovering.remove(id)
         guard state.rows.contains(where: { $0.id == id }) else { return .none }
         state.failures[id] = failure
+        return .none
+
+      case .keepOpenTapped(let id, let notice):
+        state.failures[id] = nil
+        return .run { send in
+          await send(.keepOpenFinished(id, await terminalClient.keepMissionOpen(id, notice)))
+        }
+
+      case .keepOpenFinished(let id, let result):
+        guard result == .retry, state.rows.contains(where: { $0.id == id && $0.closeNotice != nil }) else {
+          return .none
+        }
+        state.failures[id] = String(
+          localized: "Prowl could not save the new time, so it can still close this Mission as planned. Try again.")
         return .none
 
       case .newParentTapped(let id):

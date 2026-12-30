@@ -286,6 +286,27 @@ struct MissionTimerTests {
     #expect(list.timers.wakeIn == nil)
   }
 
+  /// The person can hide the Missions, and then no row can show the notice.
+  @Test func withoutTheRowsNoTimeOfTheNoticeRuns() async throws {
+    let fixture = try MissionTeamFixture()
+    let id = try await accept(in: fixture)
+    let time = Time()
+    let list = list(fixture, time)
+    time.advance(2 * day)
+    list.refresh()
+    let notice = try #require(list.rows?.first?.closeNotice)
+    time.advance(3600)
+    list.setOffersCloseNotices(false)
+    #expect(list.rows?.first?.closeNotice == nil)
+    #expect(list.keepOpen(id, notice: notice) == .stale)
+    time.advance(9 * day)
+    list.refresh()
+    #expect(list.timers.due.isEmpty && list.timers.wakeIn == nil)
+    list.setOffersCloseNotices(true)
+    #expect(list.rows?.first?.closeNotice?.closeAt == time.date.addingTimeInterval(day - 3600))
+    #expect(list.timers.due.isEmpty)
+  }
+
   @Test func aCrashKeepsOnlyTheNoticeTimeAlreadySaved() async throws {
     let fixture = try MissionTeamFixture()
     let id = try await accept(in: fixture)

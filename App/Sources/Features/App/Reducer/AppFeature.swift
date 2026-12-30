@@ -606,6 +606,9 @@ struct AppFeature {
             await terminalClient.send(.setRemoteAgentDetection(settings.remoteAgentDetection))
           },
           .run { _ in
+            await terminalClient.send(.setOffersMissionCloseNotices(settings.showSidebarMissions))
+          },
+          .run { _ in
             await terminalClient.send(
               .setCommandFinishedNotification(
                 enabled: settings.commandFinishedNotificationEnabled,

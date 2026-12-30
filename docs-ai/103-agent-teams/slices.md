@@ -855,8 +855,8 @@ Added on 2026-12-30 from the acceptance of release 2 by onevcat. The design is
 | B20 | The coordinator asks the person | S–M | B18b | Planned |
 
 **Order.** B15 and B18a start at the same time. B16, B17 and B19 come after B15 and are free of each other; B19 also
-needs B18b, and B20 comes after B19. The planned close in a row waits for the automatic close (the early part of B3b,
-which uses `044-mission-activity.md`). The reason "Closed when the pull request merged" waits for the close after a
+needs B18b, and B20 comes after B19. The planned close in a row uses the automatic close of
+[046](046-mission-close-timers.md) (the early part of B3b, which uses `044-mission-activity.md`). The reason "Closed when the pull request merged" waits for the close after a
 merge. See [047](047-mission-report-pull-request.md) for delivery evidence and [048](048-mission-close-after-merge.md)
 for the close.
 Neither holds a slice: B16 and B17 show what the store has.
@@ -881,8 +881,9 @@ Neither holds a slice: B16 and B17 show what the store has.
 
 - **Scope.** The buttons of 045 with the commands that Needs You, Active Agents and the Command Palette use today. The
   text of the result or the first line of the question in the open row. **Close Mission** in the context menu. The
-  recovery of the lead and **Choose a New Parent…** are there since B15. When the data of the timer is there: the
-  planned date and **Keep Open 3 Days**, as a second pull request.
+  recovery of the lead and **Choose a New Parent…** are there since B15. A second pull request adds the planned date
+  and **Keep Open 3 Days**, and with them the automatic close starts. It also takes the pause of all Missions out of
+  the text of each row.
 - **Verify.** Accept and Return with an old version send nothing. A failed result and a result with open work have no
   Accept. A paused Mission with a result and no lead has all three groups of buttons. An individual pause stays after
   **Resume All**. Close asks when the lead of a completed Mission works again. A decision in the row ends the item in

@@ -38,6 +38,7 @@ struct TerminalClient {
   var openPane: @MainActor @Sendable (UUID) -> AgentPane? = { _ in nil }
   /// The person saw the end of a Mission.
   var markMissionSeen: @MainActor @Sendable (String) -> Void = { _ in }
+  var keepMissionOpen: @MainActor @Sendable (String, MissionCloseNotice) -> MissionKeepOpenResult = { _, _ in .stale }
 
   /// Brings the lead of a Mission back. Returns nil then, or why it is not back.
   var recoverMission: @MainActor @Sendable (String, MissionRecovery) async -> String? = { _, _ in
@@ -112,6 +113,7 @@ struct TerminalClient {
     case setCommandFinishedNotification(enabled: Bool, threshold: Int)
     case setCanvasMode(Bool)
     case setRemoteAgentDetection(RemoteAgentDetectionConsent)
+    case setOffersMissionCloseNotices(Bool)
     case setSelectedWorktreeID(Worktree.ID?)
     case saveLayoutSnapshot
     /// Prowl is active again, so the person sees the focused pane.

@@ -56,6 +56,9 @@ main item of the page, with one sentence that says what a coordinator does.
 
 - The reason has two lines when the row needs the person or has a problem, else one. The tooltip and the open row have
   all of it. The state is a shape and a text, never a color only.
+- While all Missions are paused, one line above the list says so and stays there when the list scrolls. The rows do not
+  repeat it. Each row says only its own pause, if it has one, and its own reason. It does not say where to end a pause,
+  because the page has the buttons. The tooltip and the summary of `mission status` still have the full text.
 - The time is the last event of the Mission in the log, such as a task, a report, a question or an accept. The turn of a
   member is no event, so a Mission that works does not change its place each minute. The events that Prowl writes for a
   quit, and a reminder about an open question, do not count: a restart keeps the times and the order. A coordinator has
@@ -138,13 +141,16 @@ Neither the seen mark nor the position of the row enters the decision. Work or i
 plan ([044](044-mission-activity.md)). When work stops, a new three-day interval starts. An older installation
 without a timer starts that interval on the first observation, not on the date of the last event.
 
-After 48 hours the reason line of the completed row shows the planned date first ("Closes on Dec 31"). It is no
+After 48 hours the reason line of the completed row shows the planned date first ("Closes on Dec 31."). It is no
 item of Needs You, has no notification and does not move the row. **Keep Open 3 Days** starts a new 72-hour interval
-at the click. An action for an old notice cannot change a new plan. If the close cannot happen, the line says why.
+at the click. An action for an old notice cannot change a new plan. If the close cannot happen, the line says why
+("Kept open. …"), and the tooltip has the time of the next check. If Prowl cannot save the new interval, the
+row says that the close is still planned.
 
 The plan needs at least 72 hours of inactivity **and** 24 hours when Prowl can show the notice. The person need
 not open the Missions page, scroll to the row or read it. If Prowl was not running when the notice was due, it
-first offers the notice on the next start and allows a full day. If it quit during that day, only the remaining
+first offers the notice on the next start and allows a full day. While **Show Missions in the sidebar** is off, there
+is no row for the notice, so no Mission closes by itself. If it quit during that day, only the remaining
 time runs after the restart. Neither time outside Prowl nor a build without the notice line supplies notice time.
 A normal quit saves the progress. An unexpected exit can delay a close until Prowl makes up the time since its last
 checkpoint. A timer that is due is not permission to close: the safety checks still apply.
