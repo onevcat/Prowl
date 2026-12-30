@@ -25,6 +25,7 @@ nonisolated struct TaskFactReader: Sendable {
 
   var report: @Sendable (Outcome, Duration) -> Void = TaskFactReader.log
   private let active = LockIsolated(0)
+  typealias CanExtend = @MainActor @Sendable () async -> Bool
   var timeout: Duration = .milliseconds(220)
   struct Reading: Sendable {
     var facts = TaskFacts()
@@ -45,8 +46,10 @@ nonisolated struct TaskFactReader: Sendable {
     await reading(url).facts
   }
 
-  func reading(_ url: URL) async -> Reading {
-    let start = ContinuousClock.now
+  func reading(
+    _ url: URL, canExtend: CanExtend? = nil, clock: some Clock<Duration> = ContinuousClock()
+  ) async -> Reading {
+    let start = clock.now
     guard
       active.withValue({ count in
         guard count < 4 else { return false }
@@ -54,7 +57,7 @@ nonisolated struct TaskFactReader: Sendable {
         return true
       })
     else {
-      report(.capacity, start.duration(to: .now))
+      report(.capacity, start.duration(to: clock.now))
       return .init()
     }
     // Only report the winning result. A Git command can outlive the deadline.
@@ -68,18 +71,42 @@ nonisolated struct TaskFactReader: Sendable {
           continuation.resume(returning: facts)
         }
       }
+      let first = start.advanced(by: timeout)
+      let limit = canExtend == nil ? first : first.advanced(by: timeout)
+      // A close gives a pending answer 300 ms. Ask once before extending the wait.
+      let decision = canExtend.map { check in
+        Task {
+          do { try await clock.sleep(until: first, tolerance: nil) } catch { return false }
+          guard clock.now < limit, await check() else {
+            finish(nil)
+            return false
+          }
+          return true
+        }
+      }
+      // The main actor may still be busy with the check when the final deadline arrives.
       let timer = Task {
-        do { try await Task.sleep(for: timeout) } catch { return }
+        do { try await clock.sleep(until: limit, tolerance: nil) } catch { return }
         finish(nil)
+        decision?.cancel()
       }
       Task.detached {
         let facts = await measure(url)
         active.withValue { $0 -= 1 }
-        timer.cancel()
+        defer {
+          timer.cancel()
+          decision?.cancel()
+        }
+        if clock.now >= first {
+          guard let decision, clock.now < limit, await decision.value, clock.now < limit else {
+            finish(nil)
+            return
+          }
+        }
         finish(facts)
       }
     }
-    report(sample.map { Outcome.sampled($0.facts) } ?? .timeout, start.duration(to: .now))
+    report(sample.map { Outcome.sampled($0.facts) } ?? .timeout, start.duration(to: clock.now))
     return sample ?? .init()
   }
 }

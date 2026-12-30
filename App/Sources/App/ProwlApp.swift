@@ -1392,7 +1392,7 @@ struct ProwlApp: App {
         let current = agentConditionSnapshot(target)
         return current.isLive && current.agent != nil && current.agent?.remote == nil
       },
-      facts: { target in
+      facts: { target, canExtend in
         guard
           let tree = resolveCLITerminalWorktree(
             id: target.worktree.id, repositories: Array(appStore.state.repositories.repositories)),
@@ -1402,7 +1402,7 @@ struct ProwlApp: App {
           return .init()
         }
         let original = try? CoordinationStore.currentWorktree(tree)
-        var reading = await factReader.reading(url)
+        var reading = await factReader.reading(url, canExtend: canExtend)
         if let current = try? CoordinationStore.currentWorktree(tree), original?.isSame(as: current) == true {
           reading.worktree = current
         }
