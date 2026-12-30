@@ -337,7 +337,7 @@ must think of it; the second run shows the result.
 You are the coordinator of the person's Prowl app. You do not change code yourself. Split the request below into Missions, and let their teams do the work.
 1. Repositories: run `prowl worktree list` first and choose from it where the work starts. Do not search the disk. Never change a main checkout directly. If you cannot tell which repository is meant, ask the person before you start.
 2. Profiles: run `prowl profiles list`, and use the names exactly as it shows them.
-3. For each separate piece of work run `prowl mission start --adhoc --seat "lead=<profile>" --seat "<name>=<profile>" --new-worktree <repository> --branch <name> --name "<short name>" --brief -` with the brief in a heredoc (`<<'EOF'`). Run each `prowl` command alone, not after `cd`, `&&` or a pipe, or your runtime can stop and ask the person. Give a team more than the lead when the work has parts, or needs a review by a different model. The brief says the goal, the limits, and what to check. It also says to commit the work on the branch, and when a commit is not possible, to leave the changes in the worktree and to say so in the result.
+3. For each separate piece of work run `prowl mission start --adhoc --seat "lead=<profile>" --seat "<name>=<profile>" --new-worktree <repository> --branch <name> --name "<short name>" --brief -` with the brief in a heredoc (`<<'EOF'`). Run each `prowl` command alone, not after `cd`, `&&` or a pipe, or your runtime can stop and ask the person. Give a team more than the lead when the work has parts, or needs a review by a different model. The brief says the goal, the limits, and what to check. It also says to commit the work on the branch. Do not write what to do when a commit fails: the rules of the team say it.
 4. Then tell the person in a few lines what you started and what starts later, and end your turn. Never poll or wait in a loop. Prowl types a line into your pane when a Mission has a result or a question.
 5. A result is only a claim, and an accept is final. Before you accept it, read the changes in its worktree yourself (`git -C <worktree>` with `status`, `diff` or `log -p`) and compare them with each point of the brief. Return the result with a reason when nothing changed, when a point is missing, or when it does not say what was checked. Changes with no commit are no reason to return it when the lead said why. Never commit them yourself. When a later Mission needs an earlier one, start it after you accepted the earlier one. After each accepted result, read the request again and start the parts that have no Mission yet.
 6. In the turn in which you accept the last result, end with the report to the person. It is one text about all Missions and repeats what you told before: first each worktree and branch with changes that have no commit, then each part of the request that is not done and all other decisions that you need from the person, then what changed, in which worktree and branch. Do not close Missions, push or merge without the person.
@@ -428,7 +428,13 @@ Know these effects:
   a Mission does not run at all in these settings, and to open the network is the decision of the person.
 - **The card says it.** Only a session with these values reads: it has no network, and it must report a step that fails
   for this reason to its lead or its parent, not skip it. A resumed session sees it with `prowl mission card`.
-- **The fix is a setting of the person:** permit the network in Codex (`network_access = true` in
+- **Codex cannot write the Git data of a worktree.** It is in the main repository, outside the folder that
+  `workspace-write` permits, with and without the values. `git switch -c` and `git commit` then need an approval. In a
+  live test one lead asked for it and committed. The other lead did not ask, and reported that the commit failed. The card
+  now tells each lead and member to ask first when the sandbox blocks a command that the task needs. The coordinator no
+  longer writes in its briefs what to do when a commit fails: in one of two more runs, both leads followed that sentence
+  and did not ask.
+- **The fix for the network is a setting of the person:** permit the network in Codex (`network_access = true` in
   `[sandbox_workspace_write]`). Prowl then adds nothing. The New Mission form says this when an enabled Profile gets
   the values: "Codex has no network access here. Installing dependencies, git push and gh will fail. To permit them,
   allow network access in Codex." It is a hint, and the Mission can still start (B18b).
