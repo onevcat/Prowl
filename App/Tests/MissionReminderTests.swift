@@ -71,12 +71,12 @@ struct MissionReminderTests {
     func type(_ text: String) { view.recordLocalDraft { $0.typed(text) } }
 
     func pressReturn(origin: TerminalInputOrigin = .interactive) {
-      view.isAutomaticSubmit = origin == .automated
-      view.onKeyInput?()
-      view.recordLocalDraft {
-        $0.pressed(keyCode: 36, modifiers: [], text: "\r", characters: "\r", composing: false)
+      view.withInputOrigin(origin) {
+        view.onKeyInput?()
+        view.recordLocalDraft {
+          $0.pressed(keyCode: 36, modifiers: [], text: "\r", characters: "\r", composing: false)
+        }
       }
-      view.isAutomaticSubmit = false
       if origin == .automated { state.noteDelivery(surfaceID: view.id) }
     }
   }

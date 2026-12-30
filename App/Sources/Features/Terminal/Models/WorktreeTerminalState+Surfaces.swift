@@ -26,7 +26,7 @@ extension WorktreeTerminalState {
     // No agent can send into the pane of a member, so `prowl send` there is a person at a command line.
     return await deliverLine(
       text, surface: surface, purpose: purpose,
-      origin: purpose == .send ? .interactive : .automated, isLive: isLive)
+      origin: purpose == .send ? .cli : .automated, isLive: isLive)
   }
 
   /// `agents.input` and `agents dispatch` (docs-ai 090): the input box must be clear, or, under
