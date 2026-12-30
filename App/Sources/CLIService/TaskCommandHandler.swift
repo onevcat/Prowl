@@ -32,7 +32,7 @@ final class TaskCommandHandler: CommandHandler {
   private let queue: HeldMessageQueue
   private let moveTarget: @MainActor (String) throws -> AgentDispatchBinding
   private let available: @MainActor (AgentDispatchBinding) -> Bool
-  private let facts: @MainActor (TabTarget) async -> TaskFacts
+  private let facts: @MainActor (TabTarget) async -> TaskFactReader.Reading
   /// Nil when Prowl cannot read who runs the command.
   private let missionCaller: @MainActor (CLICommandContext) -> MissionCaller?
   /// The time of the text of the person that started the present turn of a pane, or that came in it.
@@ -46,7 +46,7 @@ final class TaskCommandHandler: CommandHandler {
       throw TaskReviewFailure.invalidTarget
     },
     available: @escaping @MainActor (AgentDispatchBinding) -> Bool = { _ in false },
-    facts: @escaping @MainActor (TabTarget) async -> TaskFacts = { _ in .init() },
+    facts: @escaping @MainActor (TabTarget) async -> TaskFactReader.Reading = { _ in .init() },
     flags: FeatureFlags = .init(environment: [:]),
     missionCaller: @escaping @MainActor (CLICommandContext) -> MissionCaller? = { _ in nil },
     personText: @escaping @MainActor (UUID) -> Date? = { _ in nil }
@@ -360,7 +360,7 @@ final class TaskCommandHandler: CommandHandler {
       let target = try store.readableTask(id: input.id, party: caller).binding?.target,
       store.canMeasureFacts(for: input.id)
     {
-      measured = await facts(target)
+      measured = await facts(target).facts
     } else {
       measured = nil
     }
@@ -450,7 +450,9 @@ final class TaskCommandHandler: CommandHandler {
     // A close during Git sampling can retire the caller before the answer commits.
     let label = binding.task?.notify == true ? AgentMessageLine.sender(senderLabel(pane)) : nil
     let submitter = store.submitter(in: caller, label: label)
-    var measured = TaskFacts()
+    var measured = TaskFactReader.Reading()
+    let humanInput =
+      isReport ? binding.task?.mission.flatMap { try? store.coordination?.missionHumanInputVersion(of: $0) } : nil
     if item.record.state == .pending {
       if store.canMeasureFacts(for: input.id) {
         measured = await facts(binding.target)
@@ -462,8 +464,9 @@ final class TaskCommandHandler: CommandHandler {
     guard latest.binding?.task?.assignment == version else { throw TaskReviewFailure.stale }
     let result = try store.answerTask(
       id: input.id, submitter: submitter, assignment: version,
-      outcome: input.action == .done ? .succeeded : .failed, summary: summary, facts: measured, isReport: isReport,
-      isForced: isForced)
+      outcome: input.action == .done ? .succeeded : .failed, summary: summary, facts: measured.facts,
+      isReport: isReport,
+      isForced: isForced, checkout: measured, humanInput: humanInput)
     guard case .completed(let receipt) = result.snapshot.payload(using: formatter) else {
       throw AgentDispatchStoreError.storageFailed
     }

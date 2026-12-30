@@ -1,0 +1,197 @@
+import ConcurrencyExtras
+import Foundation
+import ProwlCLIShared
+import Testing
+
+@testable import Prowl
+
+@MainActor
+struct MissionReportLinkTests {
+  private let head = String(repeating: "a", count: 40)
+  private let remote = GithubRemoteInfo(host: "github.com", owner: "org", repo: "app")
+
+  @Test func onlyOneCompleteOpenRequestCanMatch() throws {
+    for platform in [MissionPullRequest.Platform.github, .gitlab] {
+      let number = platform == .github ? "12" : "\"12\""
+      let state = platform == .github ? "OPEN" : "opened"
+      let path = platform == .github ? "pull" : "-/merge_requests"
+      let node = """
+        {"number":\(number),"state":"\(state)","url":"https://github.com/org/app/\(path)/12",
+         "branch":"work","head":"\(head)","source":{"path":"org/app"}}
+        """
+      let page = """
+        {"data":{"target":{"path":"org/app","requests":{"nodes":[\(node)],"pageInfo":{"hasNextPage":false}}}}}
+        """
+      func match(_ output: String) -> MissionPullRequest? {
+        try? MissionPullRequest.match(
+          output, platform: platform, target: remote, sources: [remote],
+          version: (branch: "work", head: head))
+      }
+      #expect(match(page)?.number == 12)
+      for (original, replacement) in [
+        ("false", "true"), (node, node + "," + node), (head, "abc"), ("work", "other"),
+        (state, "CLOSED"), ("org/app", "fork/app"), ("\"data\":", "\"errors\":[{}],\"data\":"),
+        ("\"source\":", "\"unknown\":"), ("https://github.com", "https://example.com"),
+      ] {
+        #expect(match(page.replacingOccurrences(of: original, with: replacement)) == nil)
+      }
+    }
+  }
+
+  @Test func onlyThePendingVersionCanAcquireALinkAndItSurvivesRestart() async throws {
+    let team = try MissionTeamFixture()
+    team.currentFacts = .init(head: head, changedFiles: 0)
+    let id = try await team.start(from: team.person).mission.id
+    let lead = try team.pane(of: "lead", in: id)
+    var signals = [String]()
+    team.store.reportSubmitted = { signals.append($0) }
+    let first = try await team.report("First", from: lead)
+    _ = try await team.report("First", from: lead)
+    #expect(signals == [id])
+    let old = try #require(try team.store.unlinkedReport(in: id))
+    try await team.decide(.return, first.task, assignment: 1, submission: 1, from: team.person)
+    let next = try await team.report("Second", from: lead)
+    let current = try #require(try team.store.unlinkedReport(in: id))
+    #expect(current.assignment == 2 && current.submission == 2)
+    let request = MissionPullRequest(
+      platform: .github, host: remote.host, target: "org/app",
+      source: "org/app", branch: "one", head: head, number: 12,
+      url: "https://github.com/org/app/pull/12")
+    try team.store.bind(request, to: old)
+    #expect(try team.store.unlinkedReport(in: id) == current)
+    try team.store.bind(request, to: current)
+    #expect(try team.store.unlinkedReport(in: id) == nil)
+    #expect(try team.store.currentBrief(of: id)?.binding?.task?.decision == nil)
+    #expect(next.submission == 2)
+    try team.restart()
+    #expect(try team.store.mission(id: id)?.reportLink?.request == request)
+  }
+
+  @Test func unreliableEvidenceCannotBeRecoveredFromALaterCheckout() async throws {
+    for facts in [
+      TaskFacts(), .init(head: head, changedFiles: 1), .init(head: "abc", changedFiles: 0),
+    ] {
+      let team = try MissionTeamFixture()
+      team.currentFacts = facts
+      let id = try await team.start(from: team.person).mission.id
+      _ = try await team.report("Done", from: team.pane(of: "lead", in: id))
+      #expect(try team.store.unlinkedReport(in: id) == nil)
+    }
+  }
+
+  @Test func aForcedReportWithAnOpenTaskCarriesNoEvidence() async throws {
+    let team = try MissionTeamFixture()
+    team.currentFacts = .init(head: head, changedFiles: 0)
+    let id = try await team.start(from: team.person).mission.id
+    let lead = try team.pane(of: "lead", in: id)
+    _ = try await team.assignTask("dev", "Write it", from: lead)
+    let input = MissionReportInput(kind: .result, outcome: .succeeded, summary: "Done", force: true)
+    let result = try await team.run(.report(input), from: lead).get(MissionReportPayload.self)
+    #expect(result.openWork?.isEmpty == false)
+    #expect(try team.store.unlinkedReport(in: id) == nil)
+  }
+
+  @Test func anAgentParentRetainsTheDecision() async throws {
+    let team = try MissionTeamFixture()
+    team.currentFacts = .init(head: head, changedFiles: 0)
+    let mission = try await team.start(from: team.openAgent("root")).mission
+    _ = try await team.report("Done", from: team.pane(of: "lead", in: mission.id))
+    #expect(try team.store.unlinkedReport(in: mission.id) == nil)
+  }
+
+  @Test func aLaterRefreshCanLinkAReportButCannotChangeADecision() async throws {
+    let team = try MissionTeamFixture()
+    let head = self.head
+    team.currentFacts = .init(head: head, changedFiles: 0)
+    let id = try await team.start(from: team.person).mission.id
+    let first = try await team.report("Done", from: team.pane(of: "lead", in: id))
+    let report = try #require(try team.store.unlinkedReport(in: id))
+    let status = LockIsolated("# branch.oid \(head)\n# branch.head one\n")
+    let remotes = LockIsolated(
+      "origin\tgit@github.com:org/app.git (fetch)\norigin\tgit@github.com:org/app.git (push)\n")
+    let shell = ShellClient(
+      run: { _, arguments, _ in
+        let output = arguments.contains("remote") ? remotes.value : status.value
+        return ShellOutput(stdout: output, stderr: "", exitCode: 0)
+      },
+      runLoginImpl: { _, _, _, _ in ShellOutput(stdout: "", stderr: "", exitCode: 0) })
+    let git = GitClient(shell: shell, resolveGit: { _ in .testExecutable })
+    var client = GithubCLIClient.testValue
+    let available = LockIsolated(false)
+    let queries = LockIsolated(0)
+    client.reportQuery = { host, query, _ in
+      #expect(host == "github.com")
+      #expect(query.contains("headRefOid") && query.contains("hasNextPage"))
+      queries.withValue { $0 += 1 }
+      let target = query.contains("other") ? "other" : "org"
+      let node = """
+        {"number":12,"state":"OPEN","url":"https://github.com/\(target)/app/pull/12",
+         "branch":"one","head":"\(head)","source":{"path":"org/app"}}
+        """
+      return """
+        {"data":{"target":{"path":"\(target)/app","requests":{"nodes":[\(available.value ? node : "")],
+        "pageInfo":{"hasNextPage":false}}}}}
+        """
+    }
+    let links = MissionReportLinks(store: team.store, enabled: true, client: client, git: git) {
+      _ in team.worktrees[0]
+    }
+    try await links.check(report)
+    #expect(queries.value == 1)
+    #expect(try team.store.mission(id: id)?.reportLink == nil)
+    available.setValue(true)
+    let original = remotes.value
+    remotes.setValue(original + "upstream\tgit@github.com:other/app.git (fetch)\n")
+    try await links.check(report)
+    #expect(try team.store.mission(id: id)?.reportLink == nil)
+    remotes.setValue(original)
+    let clean = status.value
+    for changed in [
+      clean + "? new.txt\n", clean.replacingOccurrences(of: "one", with: "two"),
+      clean.replacingOccurrences(of: head, with: String(repeating: "b", count: 40)),
+    ] {
+      status.setValue(changed)
+      try await links.check(report)
+      #expect(try team.store.mission(id: id)?.reportLink == nil)
+    }
+    status.setValue(clean)
+    try await links.check(report)
+    #expect(try team.store.mission(id: id)?.reportLink?.request.number == 12)
+    try await team.decide(.accept, first.task, assignment: 1, submission: 1, from: team.person)
+    try await links.check(report)
+    #expect(try team.store.mission(id: id)?.state == .completed)
+  }
+
+  @Test func refreshingAnInvalidatedReportDoesNotEndTheTypingBatch() async throws {
+    let team = try MissionTeamFixture()
+    team.currentFacts = .init(head: head, changedFiles: 0)
+    let id = try await team.start(from: team.person).mission.id
+    let lead = try team.pane(of: "lead", in: id)
+    _ = try await team.report("Done", from: lead)
+    #expect(try team.store.unlinkedReport(in: id) != nil)
+    let links = MissionReportLinks(store: team.store, enabled: true, client: .testValue) { _ in nil
+    }
+    var commits = 0
+    team.store.database.didCommit.append { commits += 1 }
+    for _ in 0..<5 {
+      team.queue.personEdited(lead)
+      links.refresh([team.worktrees[0].id])
+    }
+    #expect(commits == 1)
+    #expect(try team.store.unlinkedReport(in: id) == nil)
+  }
+
+  @Test func aHumanEditWhileLookingUpTheRequestPreventsBinding() async throws {
+    let team = try MissionTeamFixture()
+    team.currentFacts = .init(head: head, changedFiles: 0)
+    let id = try await team.start(from: team.person).mission.id
+    _ = try await team.report("Done", from: team.pane(of: "lead", in: id))
+    let report = try #require(try team.store.unlinkedReport(in: id))
+    try team.store.recordMissionActivity(in: id, person: true)
+    let request = MissionPullRequest(
+      platform: .github, host: remote.host, target: "org/app", source: "org/app",
+      branch: "one", head: head, number: 12, url: "https://github.com/org/app/pull/12")
+    try team.store.bind(request, to: report)
+    #expect(try team.store.mission(id: id)?.reportLink == nil)
+  }
+}
