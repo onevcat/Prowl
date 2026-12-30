@@ -2,7 +2,9 @@ from contextlib import nullcontext, redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
+import signal
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -126,6 +128,47 @@ class TestManifest(unittest.TestCase):
                      patch.object(run, "Instance", return_value=instance), patch.object(run, "Replay"), \
                      redirect_stdout(io.StringIO()), self.assertRaises(expected):
                     run.run_scenario(None, Path(tmp), None, {}, "two-workers", None, False)
+
+    def test_a_failed_quit_cannot_start_another_run_after_a_signal(self):
+        child = """
+from contextlib import contextmanager
+import os, signal, sys
+from unittest.mock import Mock
+from acceptance import run
+
+@contextmanager
+def bundle(*args):
+    try:
+        yield None
+    finally:
+        print("cleanup")
+        if sys.argv[2] == "double":
+            raise OSError("bundle cleanup failed")
+
+def play(prefix):
+    print("started")
+    os.kill(os.getpid(), getattr(signal, sys.argv[1]))
+
+def stop():
+    print("quit")
+    raise TimeoutError("quit failed")
+
+os.chdir(sys.argv[3])
+run.install_signal_handlers()
+run.compile_stub = Mock()
+run.private_bundle = bundle
+run.Instance = Mock(return_value=Mock(interrupted_a_person=False, stop=stop))
+run.Replay = Mock()
+run.Replay.return_value.play.side_effect = play
+run.run_pack(None, ["two-workers"], every=True)
+"""
+        for name, failure in (("SIGTERM", "quit"), ("SIGHUP", "double")):
+            with self.subTest(signal=name), tempfile.TemporaryDirectory() as tmp:
+                result = subprocess.run([sys.executable, "-c", child, name, failure, tmp], capture_output=True,
+                                        text=True, cwd=Path(__file__).resolve().parent, timeout=10)
+                events = [line for line in result.stdout.splitlines() if line in ("started", "quit", "cleanup")]
+                self.assertEqual(events, ["started", "quit", "cleanup"], result.stderr)
+                self.assertEqual(result.returncode, 128 + getattr(signal, name), result.stderr)
 
     def test_the_shards_run_everything_once(self):
         for count, every in ((1, True), (2, True), (3, True), (4, False)):
