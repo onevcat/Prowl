@@ -169,9 +169,15 @@ struct GitClient {
     }
   }
 
+  nonisolated struct TaskStatus: Sendable {
+    let head: String?
+    let changedFiles: Int
+    let branch: String?
+  }
+
   /// Combining an earlier rev-parse with a later clean status could credit a different commit.
   /// Porcelain v2 quotes newlines and reports each rename on one line.
-  nonisolated func taskStatus(at url: URL) async throws -> (head: String?, changedFiles: Int) {
+  nonisolated func taskStatus(at url: URL) async throws -> TaskStatus {
     let status = try await runGit(
       operation: .diffNameStatus,
       arguments: [
@@ -185,8 +191,26 @@ struct GitClient {
     let heads = lines.filter { $0.hasPrefix(prefix) }
     guard heads.count == 1, let head = heads.first?.dropFirst(prefix.count),
       head.count == 40 || head.count == 64, head.allSatisfy(\.isHexDigit)
-    else { return (nil, changes) }
-    return (String(head), changes)
+    else { return .init(head: nil, changedFiles: changes, branch: nil) }
+    let branchPrefix = "# branch.head "
+    let branches = lines.filter { $0.hasPrefix(branchPrefix) }
+    guard branches.count == 1, let branch = branches.first?.dropFirst(branchPrefix.count),
+      !branch.isEmpty, branch != "(detached)"
+    else { return .init(head: String(head), changedFiles: changes, branch: nil) }
+    return .init(head: String(head), changedFiles: changes, branch: String(branch))
+  }
+
+  /// A best-effort list of remotes is insufficient to establish uniqueness.
+  nonisolated func reportRemotes(at url: URL) async throws -> [GithubRemoteInfo] {
+    let output = try await runGit(
+      operation: .remoteInfo, arguments: ["-C", url.path(percentEncoded: false), "remote", "-v"])
+    var candidates: [(name: String, info: GithubRemoteInfo)] = []
+    for line in output.split(whereSeparator: \.isNewline) {
+      let parts = line.split(whereSeparator: \.isWhitespace)
+      guard parts.count == 3, let info = Self.parseGithubRemoteInfo(String(parts[1])) else { return [] }
+      candidates.append((String(parts[0]), info))
+    }
+    return Self.prioritizedGithubRemoteInfos(candidates)
   }
 
   nonisolated func isBareRepository(for repoRoot: URL) async throws -> Bool {

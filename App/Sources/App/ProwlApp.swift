@@ -292,7 +292,7 @@ struct ProwlApp: App {
     let storeBox = ProwlAppStoreBox()
     let workflowRuntime = Self.makeWorkflowRuntime(terminalManager: terminalManager, storeBox: storeBox)
 
-    let coordinator = Self.makePullRequestRefreshCoordinator(storeBox: storeBox)
+    let coordinator = Self.makePullRequestRefreshCoordinator(storeBox: storeBox, manager: terminalManager)
     _pullRequestRefreshCoordinator = State(initialValue: coordinator)
     let keyObserver = CommandKeyObserver()
     _commandKeyObserver = State(initialValue: keyObserver)
@@ -424,12 +424,18 @@ struct ProwlApp: App {
 
   @MainActor
   private static func makePullRequestRefreshCoordinator(
-    storeBox: ProwlAppStoreBox
+    storeBox: ProwlAppStoreBox, manager: WorktreeTerminalManager
   ) -> PullRequestRefreshCoordinator {
-    PullRequestRefreshCoordinator(
+    let coordination = manager.missions
+    let reports = MissionReportLinks(store: coordination) { id in
+      storeBox.store?.state.repositories.worktree(for: id)
+    }
+    coordination?.reportSubmitted = { reports.submitted($0) }
+    return PullRequestRefreshCoordinator(
       githubCLI: .liveValue,
       clock: ContinuousClock()
     ) { outcome in
+      if case .refreshed(_, let ids, _, _, _, _) = outcome { reports.refresh(ids) }
       storeBox.store?.send(
         .repositories(.githubIntegration(.pullRequestRefreshBatchOutcome(outcome)))
       )
@@ -1343,7 +1349,12 @@ struct ProwlApp: App {
           TaskFactReader.log(.noCheckout, elapsed: .zero)
           return .init()
         }
-        return await factReader.read(url)
+        let original = try? CoordinationStore.currentWorktree(tree)
+        var reading = await factReader.reading(url)
+        if let current = try? CoordinationStore.currentWorktree(tree), original?.isSame(as: current) == true {
+          reading.worktree = current
+        }
+        return reading
       },
       flags: FeatureFlags.liveValue,
       missionCaller: { try? missionGuard.caller($0) },

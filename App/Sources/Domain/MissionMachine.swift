@@ -156,6 +156,7 @@ nonisolated struct MissionRecord: Equatable {
   var isSeen = false
   /// The IDs of the members that ran at the last close.
   var membersAtClose: [String] = []
+  var reportLink: MissionReportLink?
   /// The IDs of the members that ran at the last quit and did not get a pane after it.
   var membersAtQuit: [String] = []
 }

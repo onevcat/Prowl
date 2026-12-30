@@ -1038,3 +1038,5 @@ Mission runs normally; a drill-down does not leave the view.
   [044](044-mission-activity.md).
 - Updated 2026-12-30: Count idle time separately from the day when the row can offer a quiet
   close notice. See [046](046-mission-close-timers.md).
+- Updated 2026-12-30: Link only results waiting directly for a person to a unique open PR or MR.
+  A supervisor still decides on its own results. See [047](047-mission-report-pull-request.md).

@@ -20,6 +20,7 @@ nonisolated private struct MissionBody: Codable, Equatable {
   var formerParents: [String]?
   var closeReasons: [String: MissionCloseReason]?
   var wakes: MissionWakes?
+  var reportLink: MissionReportLink?
   var activity: MissionActivity?
   var closeTimer: MissionCloseTimer?
 
@@ -371,6 +372,16 @@ extension CoordinationStore {
     }
   }
 
+  /// A response can arrive after a return, a decision or another refresh.
+  func bind(_ request: MissionPullRequest, to report: MissionReportEvidence) throws {
+    try database.transaction {
+      guard request.head == report.head, request.branch == report.branch,
+        try unlinkedReport(in: report.mission) == report
+      else { return }
+      try updateBody(of: report.mission) { $0.reportLink = .init(report: report, request: request) }
+    }
+  }
+
   private func updateBody(of missionID: String, _ change: (inout MissionBody) -> Void) throws {
     guard let row = try database.run("SELECT body FROM missions WHERE id = ?", [missionID]).first else {
       throw MissionRefusal.notFound
@@ -659,7 +670,7 @@ extension CoordinationStore {
         parent: row[4].isEmpty ? .person : .agent(agentID: row[4]), parentMissionID: row[3].isEmpty ? nil : row[3],
         worktree: body.worktree, seats: body.seats, protocolBody: body.protocolBody,
         submitGates: body.submitGates, isSeen: body.isSeen == true,
-        membersAtClose: body.membersAtClose ?? [], membersAtQuit: body.membersAtQuit ?? [])
+        membersAtClose: body.membersAtClose ?? [], reportLink: body.reportLink, membersAtQuit: body.membersAtQuit ?? [])
     }
   }
 
