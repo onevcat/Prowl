@@ -106,6 +106,10 @@ struct PersonAnswerTests {
     }
     #expect(try team.store.question(id: question).state == .open)
     #expect(await reply(question, pane: dev).error?.message == PersonAnswerRefusal.notAsker)
+    let child = try await team.start(from: lead, place: .new(.init(repository: "repo")), brief: "Part")
+    let otherLead = try team.pane(of: "lead", in: child.mission.id)
+    team.personText[otherLead] = .now
+    try expectOpen(question, await reply(question, pane: otherLead), PersonAnswerRefusal.notAsker)
     team.personText[lead] = .now
     #expect(await reply("x").error?.code == CLIErrorCode.inboxNotFound)
   }
