@@ -240,6 +240,10 @@ struct MissionPageTests {
     #expect(status(.init(), .open) == .waiting)
     #expect(status(.init(heldMessages: 1), .completed) == .waiting)
     #expect(status(.init(), .completed) == .completed)
+    // A resumed agent rests until it gets a line.
+    #expect(status(.init(launch: .opening), .completed) == .working)
+    #expect(status(.init(launch: .ready), .completed) == .completed)
+    #expect(status(.init(launch: .ready), .open) == .waiting)
     #expect(status(.init(), .open, isGone: true) == .gone)
     // Nothing waits for it.
     #expect(status(.init(), .completed, isGone: true) == .completed)

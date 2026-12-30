@@ -95,7 +95,10 @@ nonisolated enum MissionCoordinatorStatus: Equatable, Sendable {
         .unseen
       } else if isStarting {
         .starting
-      } else if activity.isWorking || activity.hasBackgroundWork || activity.launch != nil {
+      } else if activity.isWorking || activity.hasBackgroundWork || activity.launch == .opening
+        // After a resume the agent rests until it gets a line.
+        || (activity.launch == .ready && work == .none)
+      {
         work == .none ? .reading : .working
       } else if activity.failed {
         .runtimeError
