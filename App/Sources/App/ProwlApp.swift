@@ -1230,7 +1230,7 @@ struct ProwlApp: App {
           return KeyDeliveryResult(attempted: repeatCount, delivered: 0)
         }
         let delivered = (0..<repeatCount).count { _ in
-          state.sendKeyToken(token, in: target.paneID)
+          state.sendKeyToken(token, in: target.paneID, origin: .targeted)
         }
         return KeyDeliveryResult(attempted: repeatCount, delivered: delivered)
       }
@@ -1346,9 +1346,7 @@ struct ProwlApp: App {
       },
       flags: FeatureFlags.liveValue,
       missionCaller: { try? missionGuard.caller($0) },
-      personText: { [weak terminalManager] pane in
-        terminalManager?.activeWorktreeStates.lazy.compactMap { $0.turnAuthors[pane]?.textTime }.first
-      })
+      personText: { [weak terminalManager] in terminalManager?.personTextTime(in: $0) })
     terminalManager.heldMessages.reminder = { [weak terminalManager] target in
       guard let pane = UUID(uuidString: target),
         case .member = try? terminalManager?.agentDispatchStore.coordination?.missionPane(at: pane)
@@ -1631,7 +1629,8 @@ struct ProwlApp: App {
       eventsHandler: eventsHandler,
       missionHandler: MissionCommandHandler(
         store: coordination, flags: FeatureFlags.liveValue, team: missionTeam,
-        resolveCaller: resolveAgentSignalCaller, senderLabel: senderLabel),
+        resolveCaller: resolveAgentSignalCaller, senderLabel: senderLabel,
+        personText: { [weak terminalManager] in terminalManager?.personTextTime(in: $0) }),
       messageHandler: makeMessageHandler(
         senderLabel: senderLabel, terminalManager: terminalManager, resolveCaller: resolveAgentSignalCaller,
         resolveTarget: { resolveTabTarget(.pane($0)) }, conditionSnapshot: agentConditionSnapshot),
@@ -2184,7 +2183,8 @@ struct ProwlApp: App {
         for: request.profile,
         intent: intent,
         homeBaseDirectory: ProwlPaths.agentProfileHomesDirectory,
-        systemPromptFile: request.systemPromptFile
+        systemPromptFile: request.systemPromptFile,
+        allowedCommands: request.allowedCommands
       )
       plan = request.startsMember ? planned.attachingMember() : planned
     } catch {

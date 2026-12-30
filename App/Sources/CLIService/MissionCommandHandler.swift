@@ -1,6 +1,27 @@
 import Foundation
 import ProwlCLIShared
 
+/// Why the lead cannot pass on an answer of the person. The lead can repeat the words to the person.
+nonisolated enum PersonAnswerRefusal {
+  static let notAsker =
+    "Only the lead that asked this question uses --from-person, in its own pane."
+  /// `receiver` starts the sentence. See `CoordinationStore.title(ofAgent:)`.
+  static func agentReceiver(_ receiver: String) -> String {
+    "\(receiver) got this question and answers it. Tell the person that, and that they can tell that agent the answer."
+  }
+  static let onlyInApp =
+    "The person answers this question only in the app. Ask them to answer it in the bell menu of Prowl."
+  static let closed =
+    "This question is already closed. When the person answered it in the app, the answer is in your inbox: "
+    + "prowl inbox"
+  static let noText =
+    "The person typed nothing in this turn, so there is no answer to pass on. " + ask
+  static let earlyText =
+    "The person typed the last message before you asked, so it cannot be the answer. " + ask
+  private static let ask =
+    "Tell the person that you have a question. They can answer here, or in the bell menu of Prowl."
+}
+
 /// `prowl mission` (docs-ai 103.029). `MissionTeamCommands` has the commands that change a team.
 @MainActor
 final class MissionCommandHandler: CommandHandler {
@@ -9,12 +30,16 @@ final class MissionCommandHandler: CommandHandler {
   private let team: MissionTeamCommands?
   private let resolveCaller: MessageCommandHandler.ResolveCaller
   private let senderLabel: MessageCommandHandler.SenderLabel
+  /// The time of the text of the person that started the present turn of a pane, or that came in it.
+  private let personText: @MainActor (UUID) -> Date?
 
   init(
     store: CoordinationStore?, flags: FeatureFlags, team: MissionTeamCommands? = nil,
     resolveCaller: @escaping MessageCommandHandler.ResolveCaller = { _ in nil },
-    senderLabel: @escaping MessageCommandHandler.SenderLabel = { "pane:" + $0.surfaceID.uuidString }
+    senderLabel: @escaping MessageCommandHandler.SenderLabel = { "pane:" + $0.surfaceID.uuidString },
+    personText: @escaping @MainActor (UUID) -> Date? = { _ in nil }
   ) {
+    self.personText = personText
     self.store = store
     self.flags = flags
     self.team = team
@@ -96,7 +121,9 @@ final class MissionCommandHandler: CommandHandler {
       let report = try store.reportQuestion(
         id: UUID().uuidString, kind: input.approval ? .approval : .judgment, from: sender, taskID: input.task,
         text: input.text)
-      return .init(mission: report.missionID, question: report.receipt)
+      return .init(
+        mission: report.missionID, question: report.receipt,
+        personAnswersIn: report.isForPerson ? (input.approval ? .app : .pane) : nil)
     }
   }
 
@@ -109,7 +136,41 @@ final class MissionCommandHandler: CommandHandler {
         CLIErrorCode.missionContextRequired,
         "Run this command in the pane of the agent that got the question. The person answers in the app.")
     }
-    return try store.replyToQuestion(id: input.id, by: agent, sender: sender.label, text: input.text)
+    guard input.fromPerson == true else {
+      return try store.replyToQuestion(id: input.id, by: agent, sender: sender.label, text: input.text)
+    }
+    try checkAnswerOfPerson(input.id, by: agent, at: sender.pane, in: store)
+    do {
+      return try CoordinationStore.$actor.withValue(TaskParty.person(through: sender.pane)) {
+        try store.replyToQuestion(
+          id: input.id, by: CoordinationStore.personID, sender: TaskParty.person.stored, text: input.text,
+          isKnown: true)
+      }
+    } catch QuestionFailure.conflict {
+      throw CommandFailure(CLIErrorCode.missionNotPermitted, PersonAnswerRefusal.closed)
+    }
+  }
+
+  /// The person answered in the pane of the lead. The rules are those of `TaskCommandHandler.checkDecisionOfPerson`.
+  private func checkAnswerOfPerson(_ id: String, by agent: String, at pane: UUID, in store: CoordinationStore) throws {
+    func refuse(_ message: String) -> CommandFailure { CommandFailure(CLIErrorCode.missionNotPermitted, message) }
+    let question = try store.question(id: id)
+    guard question.asker == agent, try store.openMissionMember(agentID: agent)?.isLead == true else {
+      throw refuse(PersonAnswerRefusal.notAsker)
+    }
+    guard question.receiver == CoordinationStore.personID else {
+      throw refuse(PersonAnswerRefusal.agentReceiver(store.title(ofAgent: question.receiver)))
+    }
+    guard let asked = try store.questionToPerson(id: id), asked.kind == .judgment else {
+      throw refuse(PersonAnswerRefusal.onlyInApp)
+    }
+    guard question.state == .open else {
+      // The same answer again gives the first receipt.
+      guard question.state == .answered else { throw refuse(PersonAnswerRefusal.closed) }
+      return
+    }
+    guard let text = personText(pane) else { throw refuse(PersonAnswerRefusal.noText) }
+    guard text > asked.time else { throw refuse(PersonAnswerRefusal.earlyText) }
   }
 
   // MARK: - Failures
