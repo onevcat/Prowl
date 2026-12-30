@@ -256,10 +256,13 @@ public struct MissionMessageInput: Codable, Sendable, Equatable {
 public struct MissionReplyInput: Codable, Sendable, Equatable {
   public let id: String
   public let text: String
+  /// The lead that asked passes on what the person typed in its pane.
+  public let fromPerson: Bool?
 
-  public init(id: String, text: String) {
+  public init(id: String, text: String, fromPerson: Bool? = nil) {
     self.id = id
     self.text = text
+    self.fromPerson = fromPerson
   }
 
   public var validationErrorMessage: String? {

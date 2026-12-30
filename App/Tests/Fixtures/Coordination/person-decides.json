@@ -8,13 +8,18 @@
   },
   "steps": [
     ["start", "person", "current", "brief"],
+    ["ask", "which"],
+    ["self-answer", "which"],
+    ["reply", "which", "lead"],
     ["report", "brief"],
     ["self-accept", "brief"],
     ["think", "brief"],
     ["return", "brief", "lead"],
     ["report", "brief"],
     ["self-accept", "brief"],
-    ["accept", "brief", "lead"]
+    ["accept", "brief", "lead"],
+    ["end", "lead"],
+    ["close-mission", "person"]
   ],
   "events": [
     ["mission.registered", "mission"],
@@ -29,9 +34,9 @@
     ["task.read", "brief"],
     ["completed", "brief"],
     ["accepted", "brief"],
-    ["mission.completed", "mission"]
+    ["mission.completed", "mission"],
+    ["mission.closed", "mission"]
   ],
   "restarts": {},
-  "summary": ["completed", "The result is accepted."],
   "receipts": {}
 }

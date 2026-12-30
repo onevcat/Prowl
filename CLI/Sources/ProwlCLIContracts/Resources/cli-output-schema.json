@@ -4943,11 +4943,17 @@
         },
         "question": {
           "$ref": "#/$defs/questionReceipt"
+        },
+        "person_answers_in": {
+          "enum": [
+            "app",
+            "pane"
+          ]
         }
       },
       "if": { "properties": { "kind": { "const": "question" } } },
       "then": { "required": ["question"] },
-      "else": { "properties": { "question": false } }
+      "else": { "properties": { "question": false, "person_answers_in": false } }
     },
     "missionCardData": {
       "type": "object",

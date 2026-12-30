@@ -1049,6 +1049,11 @@ final class WorktreeTerminalManager {
       .first
   }
 
+  /// The time of the last text of the person that the present turn of the pane can answer.
+  func personTextTime(in surfaceID: UUID) -> Date? {
+    activeWorktreeStates.lazy.compactMap { $0.turnAuthors[surfaceID]?.textTime }.first
+  }
+
   /// The coordinator's current resolution for readiness (docs-ai 079): the reducer
   /// entry drops reason-only changes from emission, and the published pane decision
   /// is held back during an OSC withdrawal, so neither carries the live reason.
