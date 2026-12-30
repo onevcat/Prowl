@@ -430,13 +430,15 @@ extension WorktreeCommandHandler {
   static func resolveRepository(
     _ reference: String, in repositories: [RepositoryReference]
   ) -> Result<RepositoryReference, ResolutionFailure> {
-    func names(_ path: String, host: ListCommandHost?) -> Bool {
-      ListCommandHost.selector(reference, namesPath: path, host: host)
+    let references = WorktreePathSpelling.known(
+      reference, in: repositories.filter { $0.host == nil }.flatMap { [$0.path] + $0.worktrees.map(\.path) })
+    func names(_ id: String, _ path: String, host: ListCommandHost?) -> Bool {
+      references.contains { id == $0 || ListCommandHost.selector($0, namesPath: path, host: host) }
     }
     // An id or a path names one folder, so it wins over a name.
     let exact = repositories.filter { repository in
-      repository.id == reference || names(repository.path, host: repository.host)
-        || repository.worktrees.contains { $0.id == reference || names($0.path, host: repository.host) }
+      names(repository.id, repository.path, host: repository.host)
+        || repository.worktrees.contains { names($0.id, $0.path, host: repository.host) }
     }
     let matches =
       exact.isEmpty
