@@ -4,6 +4,7 @@ import SwiftUI
 struct ArchivedWorktreeRowView: View {
   let worktree: Worktree
   let info: WorktreeInfoEntry?
+  var hold: ArchiveHold.Reason?
   let onUnarchive: () -> Void
   let onDelete: () -> Void
 
@@ -59,8 +60,16 @@ struct ArchivedWorktreeRowView: View {
       .lineLimit(1)
       .frame(minHeight: 14)
       .padding(.leading, 24)
+      if let hold {
+        Text(hold.message)
+          .lineLimit(nil)
+          .font(.caption)
+          .foregroundStyle(.secondary)
+          .padding(.leading, 24)
+          .fixedSize(horizontal: false, vertical: true)
+      }
     }
-    .frame(height: rowHeight, alignment: .center)
+    .frame(minHeight: rowHeight, alignment: .center)
   }
 
   private var rowHeight: CGFloat {

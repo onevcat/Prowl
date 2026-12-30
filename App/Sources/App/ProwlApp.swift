@@ -515,6 +515,7 @@ struct ProwlApp: App {
       observeAgentState: { surfaceID in
         terminalManager.observeAgentState(surfaceID: surfaceID)
       },
+      hasProtectedPanes: terminalManager.hasProtectedPanes,
       canvasFocusedCard: {
         guard let worktreeID = terminalManager.canvasFocusedWorktreeID,
           let tabID = terminalManager.stateIfExists(for: worktreeID)?.tabManager.selectedTabId
