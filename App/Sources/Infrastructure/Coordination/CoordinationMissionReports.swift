@@ -19,24 +19,33 @@ nonisolated struct MissionReportLink: Codable, Equatable {
   let request: MissionPullRequest
 }
 
+/// Only a failed check at delivery can explain missing evidence. Older submissions have neither field.
+nonisolated enum MissionReportIssue: String, Codable, Sendable {
+  case dirty, missing
+}
+
 extension CoordinationStore {
-  func reportEvidence(
+  func captureReportEvidence(
     for id: String, task: AgentDispatchBinding.Assignment,
-    submission: AgentDispatchBinding.Submission,
+    submission: inout AgentDispatchBinding.Submission,
     checkout: TaskFactReader.Reading, humanInput: UUID
-  ) throws -> MissionReportEvidence? {
+  ) throws {
     let facts = submission.facts
     guard task.isBrief == true, task.giver == TaskParty.person.stored,
       submission.outcome == .succeeded,
-      facts.openWork?.isEmpty != false, facts.changedFiles == 0, let head = facts.head,
-      head.count == 40 || head.count == 64, head.allSatisfy(\.isHexDigit),
-      let branch = checkout.branch, let tree = checkout.worktree,
+      facts.openWork?.isEmpty != false, !checkout.skippedForCapacity, let tree = checkout.worktree,
       let missionID = task.mission, let mission = try mission(id: missionID),
       mission.parent == .person, mission.worktree.isSame(as: tree) == true,
       try missionHumanInputVersion(of: missionID) == humanInput
-    else { return nil }
+    else { return }
+    guard facts.changedFiles == 0, let head = facts.head,
+      head.count == 40 || head.count == 64, head.allSatisfy(\.isHexDigit), let branch = checkout.branch
+    else {
+      submission.reportIssue = (facts.changedFiles ?? 0) > 0 ? .dirty : .missing
+      return
+    }
     // Only member tasks have submission gates. A brief with a gate would require a new policy.
-    return .init(
+    submission.report = .init(
       mission: missionID, task: id, assignment: task.assignment,
       submission: (task.submissions?.count ?? 0) + 1, gateAttempt: nil,
       humanInput: humanInput, worktree: tree, branch: branch, head: head)
@@ -78,11 +87,15 @@ extension CoordinationStore {
       case .completed(_, .succeeded, _, _, _) = brief.record,
       let task = brief.binding?.task, task.giver == TaskParty.person.stored
     else { return nil }
-    guard let report = task.current?.report else {
-      return MissionMergeReason.missing.text(afterMerge: false, gitlab: false)
+    if let report = task.current?.report {
+      guard let notice = mergeReasons[mission.id], notice.report == report,
+        showsMergeReason(mission.worktree)
+      else { return nil }
+      return notice.text
     }
-    if let notice = mergeReasons[mission.id], notice.report == report { return notice.text }
-    return nil
+    guard let issue = task.current?.reportIssue, showsMergeReason(mission.worktree) else { return nil }
+    let reason: MissionMergeReason = issue == .dirty ? .dirtyAtDelivery : .missing
+    return reason.text(afterMerge: false, gitlab: false)
   }
 
   func showMergeReason(_ text: String?, for report: MissionReportEvidence) throws {

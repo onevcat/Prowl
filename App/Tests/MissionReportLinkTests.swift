@@ -1,6 +1,9 @@
 import ConcurrencyExtras
+import Dependencies
+import DependenciesTestSupport
 import Foundation
 import ProwlCLIShared
+import Sharing
 import Testing
 
 @testable import Prowl
@@ -75,6 +78,68 @@ struct MissionReportLinkTests {
     #expect(try team.store.mission(id: id)?.reportLink?.request == request)
   }
 
+  @Test func onlyFailedDeliveryChecksExplainMissingEvidence() async throws {
+    let team = try MissionTeamFixture()
+    let id = try await team.start(from: team.person).mission.id
+    let lead = try team.pane(of: "lead", in: id)
+    let first = try await team.report("No version", from: lead)
+    let mission = try #require(try team.store.mission(id: id))
+    let missing = MissionMergeReason.missing.text(afterMerge: false, gitlab: false)
+    #expect(try team.store.mergeCloseReason(for: mission) == missing)
+    try await team.decide(.return, first.task, assignment: 1, submission: 1, from: team.person)
+    team.currentFacts = .init(head: head, changedFiles: 1)
+    _ = try await team.report("Dirty", from: lead)
+    let dirty = MissionMergeReason.dirtyAtDelivery.text(afterMerge: false, gitlab: false)
+    #expect(try team.store.mergeCloseReason(for: mission) == dirty)
+    #expect(dirty != missing)
+    try team.restart()
+    #expect(try team.store.mergeCloseReason(for: mission) == dirty)
+    // A submission from an older app has facts but no record of a failed delivery check.
+    try team.store.database.run(
+      "UPDATE dispatches SET binding = json_remove(binding, '$.task.submissions[1].reportIssue') WHERE id = ?",
+      [first.task])
+    #expect(try team.store.mergeCloseReason(for: mission) == nil)
+  }
+
+  @Test(.dependencies) func turningOffPullRequestFetchingHidesDeliveryAndLookupFailures() async throws {
+    let storage = SettingsTestStorage()
+    try await withDependencies {
+      $0.settingsFileStorage = storage.storage
+    } operation: {
+      let team = try MissionTeamFixture()
+      let tree = team.worktrees[0]
+      @Shared(.repositorySettings(tree.repositoryLocation)) var settings
+      let links = MissionReportLinks(store: team.store, enabled: true, client: .testValue) { _ in tree }
+      team.store.showsMergeReason = links.showsReason
+      let id = try await team.start(from: team.person).mission.id
+      let mission = try #require(try team.store.mission(id: id))
+      let lead = try team.pane(of: "lead", in: id)
+      let first = try await team.report("Unknown", from: lead)
+      #expect(try team.store.mergeCloseReason(for: mission) != nil)
+      $settings.withLock { $0.fetchPullRequestState = false }
+      #expect(try team.store.mergeCloseReason(for: mission) == nil)
+      try await team.decide(.return, first.task, assignment: 1, submission: 1, from: team.person)
+      team.currentFacts = .init(head: head, changedFiles: 0)
+      _ = try await team.report("Clean", from: lead)
+      let report = try #require(try team.store.pendingReport(in: id))
+      $settings.withLock { $0.fetchPullRequestState = true }
+      try team.store.showMergeReason("Offline", for: report)
+      #expect(try team.store.mergeCloseReason(for: mission) == "Offline")
+      $settings.withLock { $0.fetchPullRequestState = false }
+      #expect(try team.store.mergeCloseReason(for: mission) == nil)
+    }
+  }
+
+  @Test func aFolderDoesNotNeedMergeEvidence() async throws {
+    let team = try MissionTeamFixture()
+    team.samplesGit = false
+    let id = try await team.start(from: team.person).mission.id
+    _ = try await team.report("Done", from: team.pane(of: "lead", in: id))
+    let status = try await team.run(.status(id: id), from: team.person).get(MissionStatusPayload.self)
+    let summary = try #require(status.missions.first?.summary)
+    #expect(summary.mergeCloseReason == nil)
+  }
+
   @Test func unreliableEvidenceCannotBeRecoveredFromALaterCheckout() async throws {
     for facts in [
       TaskFacts(), .init(head: head, changedFiles: 1), .init(head: "abc", changedFiles: 0),
@@ -96,6 +161,8 @@ struct MissionReportLinkTests {
     let input = MissionReportInput(kind: .result, outcome: .succeeded, summary: "Done", force: true)
     let result = try await team.run(.report(input), from: lead).get(MissionReportPayload.self)
     #expect(result.openWork?.isEmpty == false)
+    let mission = try #require(try team.store.mission(id: id))
+    #expect(try team.store.mergeCloseReason(for: mission) == nil)
     #expect(try team.store.unlinkedReport(in: id) == nil)
   }
 

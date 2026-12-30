@@ -435,6 +435,7 @@ struct ProwlApp: App {
       let closer = makeMissionCloser(manager) { storeBox.store }
       try closer.closeAfterMerge(link, activity: activity)
     }
+    coordination?.showsMergeReason = reports.showsReason
     coordination?.reportSubmitted = { reports.submitted($0) }
     return PullRequestRefreshCoordinator(
       githubCLI: .liveValue,

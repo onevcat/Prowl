@@ -50,6 +50,15 @@ final class MissionReportLinks {
     }
   }
 
+  /// Turning off PR fetching can stop refreshes, so a cached notice alone cannot drive the summary.
+  func showsReason(for saved: MissionWorktree) -> Bool {
+    guard enabled, let tree = worktree(saved.id) ?? worktree(saved.path),
+      tree.isGitCheckout, tree.location.localURL != nil
+    else { return false }
+    @Shared(.repositorySettings(tree.repositoryLocation)) var settings
+    return settings.fetchesPullRequestState
+  }
+
   func submitted(_ id: String) {
     guard enabled, let report = try? store?.pendingReport(in: id) else { return }
     enqueue(report, refresh: Refresh(forced: true))

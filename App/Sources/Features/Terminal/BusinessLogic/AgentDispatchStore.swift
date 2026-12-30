@@ -65,6 +65,7 @@ nonisolated struct AgentDispatchBinding: Codable, Equatable, Sendable {
     let body: String
     var returnBody: String?
     var report: MissionReportEvidence?
+    var reportIssue: MissionReportIssue?
   }
 
   struct Move: Codable, Equatable, Sendable {
@@ -852,8 +853,8 @@ final class AgentDispatchStore {
     let name = UUID().uuidString
     var submission = AgentDispatchBinding.Submission(assignment: assignment, outcome: outcome, facts: facts, body: name)
     if isReport, let checkout, let humanInput {
-      submission.report = try? coordination?.reportEvidence(
-        for: id, task: task, submission: submission,
+      try? coordination?.captureReportEvidence(
+        for: id, task: task, submission: &submission,
         checkout: checkout, humanInput: humanInput)
     }
     task.submissions = (task.submissions ?? []) + [submission]

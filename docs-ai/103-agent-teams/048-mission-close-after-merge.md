@@ -25,6 +25,12 @@ Gitea host leaves the result for manual review. A complete search with no candid
 five-minute cooldown for that submission on both platforms. A new submission or a forced refresh
 runs immediately. The cooldown expires on restart. It never delays a check of a linked request.
 
+Git has 220 ms to sample the revision and worktree status at delivery. If the deadline expires,
+Prowl discards any late reply and leaves the result for manual review. A later refresh cannot
+reconstruct that snapshot. Store a failed check on the submission separately from the evidence.
+An old result without this marker, a plain folder, or a forced report with outstanding work
+has no extra line. Disabling pull request fetching also hides earlier notices for that repository.
+
 Only a request seen open for the delivered revision qualifies. A request opened and merged during
 the cooldown can therefore leave the result waiting. Seeing a merged request in the worktree list
 can explain this to the person but cannot establish the missing link.
@@ -53,7 +59,8 @@ adds “The Mission stayed open after the merge.” before the reason. A GitLab 
 | More than one match or a partial reply | Prowl couldn’t confirm a single match for this result. Review it manually. |
 | Closed without merging | The pull request closed without merging. Review the result manually. |
 | New input | Someone entered input after the report. Review the result manually. |
-| No evidence at delivery | Prowl couldn’t verify the reported revision. Review the result manually. |
+| Missing Git revision or status at delivery | Prowl couldn’t verify the Git revision at delivery. Review the result manually. |
+| Local changes at delivery | The worktree had uncommitted changes when the result was reported. Review it manually. |
 | Activity or a launch | The Mission is still active. |
 | Pause | The Mission is paused. |
 | Unfinished work | The Mission still has unfinished work. |
