@@ -86,7 +86,7 @@ struct NewMissionFeature {
     case resumeAllTapped
     case resumeAllFailed
     case startTapped
-    case refused(String)
+    case refused(String, needsProfile: Bool)
     case settingsTapped
     case cancelTapped
     case delegate(Delegate)
@@ -153,8 +153,10 @@ struct NewMissionFeature {
         state.$lastProfileID.withLock { $0 = request.profileID }
         return .send(.delegate(.start(request, retrying: state.retryID)))
 
-      case .refused(let message):
+      case .refused(let message, let needsProfile):
         state.failure = message
+        // The person chooses a different Profile there.
+        if needsProfile { state.showsOptions = true }
         // A pause that began while the form was open.
         return check(state)
 

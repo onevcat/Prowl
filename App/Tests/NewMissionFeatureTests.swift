@@ -159,9 +159,20 @@ struct NewMissionFeatureTests {
     await store.send(.newMission(.presented(.startTapped)))
     await store.receive(\.newMission.presented.refused)
     #expect(store.state.newMission?.failure == "No" && store.state.newMission?.text == "Fix it")
+    #expect(store.state.newMission?.showsOptions == false)
     await store.send(.newMission(.dismiss))
     await store.send(.newMissionOffered([], retrying: nil))
     #expect(store.state.newMission?.text == "Fix it")
+  }
+
+  @Test func aStartThatNeedsADifferentProfileOpensTheOptions() async {
+    setProfiles([Self.claude])
+    let store = makeStore(.init(repositories: [], text: "Fix it")) {
+      $0.startCoordinator = { _, _ in .refused("No", needsProfile: true) }
+    }
+    await store.send(.newMission(.presented(.startTapped)))
+    await store.receive(\.newMission.presented.refused)
+    #expect(store.state.newMission?.showsOptions == true)
   }
 
   // MARK: - The row

@@ -41,8 +41,8 @@ extension SidebarMissionsFeature {
     case .newMission(.presented(.delegate(.start(let request, let retryID)))):
       return .run { send in
         switch await terminalClient.startCoordinator(request, retryID) {
-        case .refused(let message):
-          await send(.newMission(.presented(.refused(message))))
+        case .refused(let message, let needsProfile):
+          await send(.newMission(.presented(.refused(message, needsProfile: needsProfile))))
         case .saved(let launch):
           await send(.newMissionSaved(retrying: retryID))
           guard let pane = await launch() else { return }

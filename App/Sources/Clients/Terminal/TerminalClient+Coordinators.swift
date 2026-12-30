@@ -3,7 +3,7 @@ import Foundation
 /// The answer to a start in the form of New Mission.
 enum NewMissionStart {
   /// Nothing is saved, so the form must keep the request.
-  case refused(String)
+  case refused(String, needsProfile: Bool = false)
   /// The row is saved. The pane is nil when the start failed, and the row has the reason then.
   case saved(launch: @MainActor @Sendable () async -> AgentPane?)
 }
@@ -22,7 +22,9 @@ extension TerminalClient {
           return started.agentID.flatMap { manager?.pane(ofAgent: $0) }
         }
       } catch {
-        return .refused(Self.message(of: error))
+        let refusal = error as? NewMissionRefusal
+        return .refused(
+          Self.message(of: error), needsProfile: refusal == .profileMissing || refusal == .runtimeNotSupported)
       }
     }
     client.asksCoordinatorTrust = { profile in
