@@ -78,7 +78,8 @@ Missions. It has no worktree in the third line and no list of members. See [The 
   no call. An automatic pause of the wake breaker stays in the first part. If the paused Mission also needs the person,
   its state is `needs_you` and it is in the first part.
 - **A completed Mission whose lead works again is in progress.** A person can type in the pane of the lead after the
-  accept, and no task records it. The row says that the lead works, from the activity of `044-mission-activity.md`.
+  accept, and no task records it. The row says that the lead works, from the live state of its pane. The versions of
+  `044-mission-activity.md` only stop an automatic close, and they give no state.
 - **A group is a root with all its Missions.** The root is a coordinator, or a Mission of the person that has child
   Missions. The group has the place of its most urgent row, also while it is closed, and the root stays first in it. The
   other rows have the same order inside the group. All of them have one indentation; the third line of a deeper child
