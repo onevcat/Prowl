@@ -114,6 +114,7 @@ final class ProwlAppDelegate: NSObject, NSApplicationDelegate {
       remoteMirror?.stop()
     }
     saveTerminalLayout()
+    terminalManager?.missionList.saveCloseTimers()
     terminalManager?.hangUpStartingShells()
   }
 
@@ -1605,6 +1606,9 @@ struct ProwlApp: App {
         return await taskHandler.decideInApp(input, about: subject)
       }
       terminalManager.needsYou.start()
+      #if DEBUG
+        MissionTimerPlayback.start(terminalManager.missionList)
+      #endif
       terminalManager.missionList.start()
     }
     let missionTeam = coordination.map { coordination in
