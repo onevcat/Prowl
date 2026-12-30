@@ -235,8 +235,8 @@ struct CommandPaletteFeature {
     workflowItems: [WorkflowStartCatalogItem] = []
   ) -> [CommandPaletteItem] {
     let showsNewWorktreeAction =
-      repositories.repositories.isEmpty
-      || repositories.repositories.contains { $0.capabilities.supportsWorktrees }
+      repositories.listedRepositories.isEmpty
+      || repositories.listedRepositories.contains { $0.capabilities.supportsWorktrees }
     var items = globalCommandItems(
       showsNewWorktreeAction: showsNewWorktreeAction,
       isShowingArchivedWorktrees: repositories.isShowingArchivedWorktrees
@@ -287,7 +287,7 @@ struct CommandPaletteFeature {
         )
       )
     }
-    if repositories.selectedWorktreeID == nil, repositories.selectedRepository != nil {
+    if repositories.selectedWorktreeID == nil, repositories.selectedRepository?.isCoordinatorFolder == false {
       // A selected folder or workspace can be revealed in its group (docs-ai 086).
       items.append(revealInSidebarCommandItem())
     }
@@ -328,7 +328,7 @@ struct CommandPaletteFeature {
     } else if worktreeActionTargetID != nil {
       items.append(contentsOf: ghosttyCommandItems(ghosttyCommands))
     }
-    if let repository = activeRepository(in: repositories) {
+    if let repository = activeRepository(in: repositories), !repository.isCoordinatorFolder {
       items.append(contentsOf: activeRepositoryItems(for: repository))
     }
     items.append(

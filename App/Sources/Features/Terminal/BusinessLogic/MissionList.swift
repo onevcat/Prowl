@@ -10,6 +10,11 @@ final class MissionList {
   private let clock: any Clock<Duration>
   /// Nil until the first read after the start. Without the switch of Missions it never starts.
   private(set) var rows: [MissionRow]?
+  /// The parents of these Missions that are in no Mission themselves.
+  private(set) var coordinators: [MissionCoordinator] = []
+  /// The log has no index for a Mission, so each read takes only the events after the last one.
+  private var lastEvents: [String: MissionLastEvent] = [:]
+  private var lastSequence = 0
   private var isStarted = false
   private var isScheduled = false
   private var launchEnd: Task<Void, Never>?
@@ -60,6 +65,7 @@ final class MissionList {
     guard let store, isStarted else { return }
     waitForLaunchEnd()
     do {
+      try readEvents(in: store)
       let missions = try store.openMissions().map { mission in
         (mission, try store.missionFacts(of: mission, needsYou: store.needsYouWithoutText(in: mission.id)))
       }
@@ -68,8 +74,10 @@ final class MissionList {
         // An agent that one of its Missions needs does not wait, also when a different one still runs.
         try row(for: mission, facts, waitingParent: needed.contains(mission.parent) ? nil : mission.parent, in: store)
       }
-      let isChanged = current != rows
+      let parents = try coordinators(of: missions.map(\.0), in: store)
+      let isChanged = current != rows || parents != coordinators
       rows = current
+      coordinators = parents
       panes = current.paneRoles
       prompts = current.prompts
       // First the notifications, so the number of the Dock does not count a prompt two times for a moment.
@@ -129,6 +137,32 @@ final class MissionList {
     }
   }
 
+  private func readEvents(in store: CoordinationStore) throws {
+    let last = try store.lastEvent()
+    guard last > lastSequence else { return }
+    // The time of a Mission goes back to the event before the removed task.
+    if try store.hasRemovedTask(after: lastSequence) { (lastEvents, lastSequence) = ([:], 0) }
+    lastEvents.merge(try store.lastMissionEvents(after: lastSequence)) { $1 }
+    lastSequence = last
+  }
+
+  private func coordinators(
+    of missions: [MissionRecord], in store: CoordinationStore
+  ) throws -> [MissionCoordinator] {
+    try store.openCoordinators().map { coordinator in
+      let children = missions.filter { $0.parentMissionID == coordinator.id }
+      let agent = try store.agent(id: coordinator.agentID)
+      let surfaceID = store.inboxPane(for: coordinator.agentID)
+      return MissionCoordinator(
+        id: coordinator.id, profileID: agent?.profileID, runtime: agent?.runtime,
+        state: .init(
+          coordinator: surfaceID.map(store.memberActivity) ?? .init(), isGone: agent?.state != .live,
+          hasOpenWork: children.contains { $0.state != .completed }),
+        pane: surfaceID.flatMap(pane),
+        lastEvent: children.compactMap { lastEvents[$0.id] }.max { $0.sequence < $1.sequence })
+    }
+  }
+
   private func row(
     for mission: MissionRecord, _ facts: MissionFacts, waitingParent: MissionParent?, in store: CoordinationStore
   ) throws -> MissionRow? {
@@ -155,7 +189,9 @@ final class MissionList {
       agents: agents + roles,
       coordinator: facts.isParentWaiting
         ? coordinator(waitingParent, of: mission, pause: facts.pause, in: store) : nil,
-      recoveries: facts.recoveries, isParentGone: facts.isParentGone && mission.state != .starting)
+      recoveries: facts.recoveries, isParentGone: facts.isParentGone && mission.state != .starting,
+      parentID: mission.parentMissionID, lastEvent: lastEvents[mission.id],
+      isLeadWorking: facts.members.first { $0.party == .lead }?.activity.isWorking == true)
   }
 
   /// The pane of an agent that ended can have a different agent now, so only a live one counts.

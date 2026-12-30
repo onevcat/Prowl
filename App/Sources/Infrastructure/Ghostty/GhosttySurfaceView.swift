@@ -180,7 +180,10 @@ final class GhosttySurfaceView: NSView, Identifiable {
 
   func recordEditingActivity(origin: TerminalInputOrigin = .interactive) {
     lastEditingAt = ProcessInfo.processInfo.systemUptime
-    if origin == .interactive { lastLocalEditingAt = lastEditingAt }
+    if origin == .interactive {
+      lastLocalEditingAt = lastEditingAt
+      if !isAutomaticSubmit { onPersonInput?() }
+    }
     noteInput()
   }
 
@@ -203,7 +206,7 @@ final class GhosttySurfaceView: NSView, Identifiable {
     if localDraft.returns != returns, !isAutomaticSubmit { onLineSubmitted?(localDraft.lastReturnHadText) }
   }
 
-  /// Prowl presses Return itself, for a line that no person wrote.
+  /// Prowl clears or submits the input line as part of an automatic delivery.
   var isAutomaticSubmit = false
   /// The key press comes from a phone and answers only the open prompt.
   var isPromptKey = false
@@ -274,6 +277,7 @@ final class GhosttySurfaceView: NSView, Identifiable {
   var pendingClipboardConfirmation: GhosttyClipboardConfirmation?
   var clipboardConfirmationAlert: NSAlert?
   var onFocusChange: ((Bool) -> Void)?
+  var onPersonInput: (() -> Void)?
   var onKeyInput: (() -> Void)?
   var isAgentPromptOpen: (() -> Bool)?
   /// A person pressed Return, here or on a mirror. `hadText` is false for a line in which nobody typed; it can

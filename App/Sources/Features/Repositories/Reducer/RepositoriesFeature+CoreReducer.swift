@@ -62,7 +62,7 @@ extension RepositoriesFeature {
         await terminalClient.markNotificationsReadForSurface(entry.worktreeID, entry.surfaceID)
       }
 
-    case .missions(.rowsChanged(let rows)):
+    case .missions(.rowsChanged(let rows, _)):
       let waits = rows.waits
       if state.activeAgents.waits != waits { state.activeAgents.waits = waits }
       return .none
@@ -100,7 +100,9 @@ extension RepositoriesFeature {
 
     case .repositorySnapshotLoaded(let snapshot):
       let repositories = snapshot.map { snapshot in
-        remoteFoldersEnabled ? snapshot : snapshot.filter { !RepositoryLocation.hasRemoteForm($0.id) }
+        snapshot.filter {
+          (remoteFoldersEnabled || !RepositoryLocation.hasRemoteForm($0.id)) && !$0.isCoordinatorFolder
+        }
       }
       guard let repositories, !repositories.isEmpty else {
         return .none
@@ -109,10 +111,12 @@ extension RepositoriesFeature {
       let roots = repositories.map(\.location)
       let previousSelection = state.selectedWorktreeID
       let previousSelectedWorktree = state.worktree(for: previousSelection)
-      let incomingRepositories = IdentifiedArray(uniqueElements: repositories)
+      // The snapshot does not have it: a missing folder makes the whole snapshot invalid.
+      let shownRepositories = repositories + [coordinatorFolder.repository].compactMap(\.self)
+      let incomingRepositories = IdentifiedArray(uniqueElements: shownRepositories)
       let repositoriesChanged = incomingRepositories != state.repositories
       _ = applyRepositories(
-        repositories,
+        shownRepositories,
         roots: roots,
         origin: .snapshot,
         state: &state,
@@ -341,7 +345,7 @@ extension RepositoriesFeature {
         )
       }
       if failures.isEmpty, !wasRestoringSnapshot {
-        let repositories = Array(state.repositories)
+        let repositories = state.listedRepositories
         allEffects.append(
           .run { _ in
             await repositoryPersistence.saveRepositorySnapshot(repositories)

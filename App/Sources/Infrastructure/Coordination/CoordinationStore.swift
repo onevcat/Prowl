@@ -107,6 +107,8 @@ final class CoordinationStore {
   let storage: WorkflowHistoryStorage
   private let bodies: URL
   var pauses = MissionPauses()
+  var inputBatch: (pane: UUID, end: ContinuousClock.Instant)?
+  var pendingActivity: Set<String> = []
   var gateWaiters: [UUID: (mission: String, signal: AsyncStream<Void>.Continuation)] = [:]
   var isResumingGateMember: (String) -> Bool = { _ in false }
   var pendingGateResults: [UUID: WorkflowHistoryIndex] = [:]

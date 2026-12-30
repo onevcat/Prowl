@@ -55,7 +55,9 @@ main item of the page, with one sentence that says what a coordinator does.
 - The reason has two lines when the row needs the person or has a problem, else one. The tooltip and the open row have
   all of it. The state is a shape and a text, never a color only.
 - The time is the last event of the Mission in the log, such as a task, a report, a question or an accept. The turn of a
-  member is no event, so a Mission that works does not change its place each minute.
+  member is no event, so a Mission that works does not change its place each minute. The events that Prowl writes for a
+  quit, and a reminder about an open question, do not count: a restart keeps the times and the order. A coordinator has
+  the time of the latest of its Missions.
 - The row of the Mission whose pane has the focus is selected.
 - **A click opens the pane of the lead.** If the lead is gone, the click opens the row, because the buttons that bring
   it back are there. The chevron always opens and closes the row. All rows are closed at first.
@@ -76,7 +78,8 @@ Missions. It has no worktree in the third line and no list of members. See [The 
 - A Mission or coordinator that starts from **New Mission** is the first row until it runs.
 - **A pause of the person is no problem in this order**, although its summary is `problem`: the person made it and needs
   no call. An automatic pause of the wake breaker stays in the first part. If the paused Mission also needs the person,
-  its state is `needs_you` and it is in the first part.
+  its state is `needs_you` and it is in the first part. If it also has a problem of its own, such as a member that
+  is gone, it stays in the first part too.
 - **A completed Mission whose lead works again is in progress.** A person can type in the pane of the lead after the
   accept, and no task records it. The row says that the lead works, from the live state of its pane. The versions of
   `044-mission-activity.md` only stop an automatic close, and they give no state.
@@ -94,8 +97,8 @@ with a result and no lead has the buttons for the result, for the lead and for t
 
 | Fact | Buttons |
 | --- | --- |
-| A result waits for the person | **Accept**, **Return…** |
-| The same, and open work stops the accept | **Return…**, and the line names the open work |
+| A successful result with no open work waits for the person | **Accept**, **Return…** |
+| A successful result waits, and open work stops the accept | **Return…**, and the line names the open work |
 | A failed result waits for the person | **Return…**, **Cancel Task**, which asks again in the row |
 | A question or a request for the person | **Answer…** opens the item in Needs You |
 | The lead is gone, or Prowl quit | The buttons of [037](037-resume-tree.md#the-buttons-of-the-app): **Resume Mission**, **Resume Lead**, **New Session** |
@@ -284,6 +287,10 @@ write the same file.
   it by accident.
 - **The pane stays in each list of panes and agents**: Active Agents, Canvas, `prowl list`, and `prowl agents list`. The
   coordinator row of the Missions page opens it.
+- The folder stays a plain folder when it has a `.git`. A person who adds it by hand does not get a second project.
+- **An isolated Debug app uses the folder in its own data directory** (`PROWL_DEBUG_DATA_DIRECTORY`), never the real one.
+- The folder is made by the first New Mission. Prowl shows its panes at each start while it exists, also when the
+  Missions are off.
 - No Mission can use this folder as its worktree.
 - Rejected: a worktree of the person (the instructions of that repository change what the coordinator does, and an
   archive of the worktree ends it), and a pane with no worktree (a large change to the terminal state).

@@ -3,7 +3,7 @@ import Foundation
 
 extension RepositoriesFeature.State {
   var workspaceCreationCandidates: [ProjectWorkspaceCreationRepository] {
-    repositories.compactMap { repository in
+    listedRepositories.compactMap { repository in
       guard !repository.isWorkspace, !removingRepositoryIDs.contains(repository.id),
         repository.availability(of: .workspace).isAvailable,
         let rootURL = repository.localURL

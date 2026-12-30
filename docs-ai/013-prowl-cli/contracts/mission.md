@@ -436,7 +436,7 @@ Prints the rules and commands of the calling member again. `data` has `mission`,
 | --- | --- |
 | `MISSIONS_DISABLED` | The switch is off |
 | `MISSION_NOT_FOUND` | No Mission has this ID |
-| `INVALID_ARGUMENT` | An option, a text or a combination of options is wrong, an agent starts a team without a brief, or the question is closed |
+| `INVALID_ARGUMENT` | An option, a text or a combination of options is wrong, an agent starts a team without a brief, the worktree is the folder of the coordinators, or the question is closed |
 | `INBOX_NOT_FOUND` | The caller of `reply` did not get this question |
 | `MISSION_CONTEXT_REQUIRED` | The calling pane cannot do this: it is outside Prowl, an agent made it, it is not a member, it is not the lead (`report`), it is not an agent (`reply`), or `--mission` is missing |
 | `MISSION_NOT_PERMITTED` | The seat of the caller does not permit it, or the caller is not the parent |

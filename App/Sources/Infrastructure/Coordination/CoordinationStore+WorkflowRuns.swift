@@ -63,7 +63,7 @@ extension CoordinationStore {
     func value(_ date: Date) -> String { String(date.timeIntervalSinceReferenceDate) }
     try withGateAttention(run) {
       if let gate { try beginGate(gate, run: run.id) }
-      let previous = try database.run("SELECT state FROM workflow_runs WHERE id = ?", [id]).first?.first
+      let previous = try database.run("SELECT state, changed FROM workflow_runs WHERE id = ?", [id]).first
       try database.run(
         """
         INSERT INTO workflow_runs(id, created, changed, state, finished, directory, body)
@@ -75,7 +75,14 @@ extension CoordinationStore {
           id, value(run.startedAt), value(run.updatedAt), run.state, run.finishedAt.map(value) ?? "",
           run.directory, text,
         ])
-      if previous != run.state {
+      if previous != [run.state, value(run.updatedAt)] {
+        var panes = Set(run.participants.values.joined())
+        if let source = run.sourcePaneID { panes.insert(source) }
+        for mission in try Set(panes.compactMap { try activityMission(at: $0) }) {
+          try recordMissionActivity(in: mission)
+        }
+      }
+      if previous?.first != run.state {
         try event("run.\(run.state)", id: id, actor: Self.actor, at: run.updatedAt)
       }
     }

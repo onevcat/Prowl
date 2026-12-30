@@ -226,6 +226,11 @@ final class MissionCommandHandler: CommandHandler {
     case .worktreeInUse(let missions):
       CommandFailure(CLIErrorCode.missionWorktreeInUse, worktreeInUse(missions))
     case .worktreeMissing: CommandFailure(CLIErrorCode.targetNotFound, "The worktree is not available.")
+    case .coordinatorFolder:
+      CommandFailure(
+        CLIErrorCode.invalidArgument,
+        "This is the folder of the coordinators, so no Mission can work there. "
+          + "Choose a worktree with --worktree or --new-worktree. prowl worktree list shows them.")
     case .worktreeChanged:
       CommandFailure(
         CLIErrorCode.missionStateConflict, "The path of the Mission now has a different worktree than at its start.")

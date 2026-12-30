@@ -30,9 +30,9 @@ extension RepositoriesFeature {
       }
       guard let repository = repositoryForWorktreeCreation(state) else {
         let message: String
-        if state.repositories.isEmpty {
+        if state.listedRepositories.isEmpty {
           message = String(localized: "Open a repository to create a worktree.")
-        } else if state.selectedWorktreeID == nil && state.repositories.count > 1 {
+        } else if state.selectedWorktreeID == nil && state.listedRepositories.count > 1 {
           message = String(localized: "Select a worktree to choose which repository to use.")
         } else {
           message = String(localized: "Unable to resolve a repository for the new worktree.")

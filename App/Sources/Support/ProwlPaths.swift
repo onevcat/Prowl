@@ -5,8 +5,12 @@ import ProwlCLIShared
 nonisolated enum ProwlPaths {
   /// Isolates live Debug acceptance from personal settings and runtime data.
   static var debugDataDirectory: URL? {
+    debugDataDirectory(in: ProcessInfo.processInfo.environment)
+  }
+
+  private static func debugDataDirectory(in environment: [String: String]) -> URL? {
     #if DEBUG
-      if let path = ProcessInfo.processInfo.environment["PROWL_DEBUG_DATA_DIRECTORY"], path.hasPrefix("/") {
+      if let path = environment["PROWL_DEBUG_DATA_DIRECTORY"], path.hasPrefix("/") {
         return URL(filePath: path, directoryHint: .isDirectory)
       }
     #endif
@@ -25,6 +29,15 @@ nonisolated enum ProwlPaths {
       try? FileManager.default.copyItem(at: legacyDir, to: prowlDir)
     }
     return prowlDir
+  }
+
+  /// The folder of the coordinators (docs-ai 103.045). Many lists compare with it, so it is read once.
+  static let coordinatorDirectory = coordinatorDirectory(in: ProcessInfo.processInfo.environment)
+
+  static func coordinatorDirectory(in environment: [String: String]) -> URL {
+    (debugDataDirectory(in: environment) ?? baseDirectory)
+      .appending(path: "coordinator", directoryHint: .isDirectory)
+      .standardizedFileURL
   }
 
   static var repositorySettingsDirectory: URL {

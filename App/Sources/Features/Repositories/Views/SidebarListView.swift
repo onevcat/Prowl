@@ -317,7 +317,7 @@ struct SidebarListView: View {
     let isDisabled =
       segment == .shelf
       ? !store.canEnterShelf
-      : requiresRepository && store.repositories.isEmpty
+      : requiresRepository && store.state.listedRepositories.isEmpty
     let localizedTitle = String(localized: title)
     let helpText =
       isDisabled

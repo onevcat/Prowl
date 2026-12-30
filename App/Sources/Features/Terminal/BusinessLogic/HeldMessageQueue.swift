@@ -375,13 +375,33 @@ final class HeldMessageQueue {
     launches.values.map { Self.launchGrace - date.timeIntervalSince($0.date) }.filter { $0 > 0 }.min()
   }
 
+  func personEdited(_ pane: UUID) {
+    store?.notePaneActivity(pane, person: true, pendingWrites: pendingWrites)
+  }
+
+  /// Ignore repeated observations and launch timeouts. Only changes in actual work renew activity.
+  private func workState(_ target: String) -> MemberActivity {
+    .init(
+      isWorking: working.contains(target), hasBackgroundWork: background.contains(target),
+      isBlocked: blocked.contains(target))
+  }
+
+  private func recordTransition(_ target: String, from previous: MemberActivity) {
+    guard workState(target) != previous, let pane = UUID(uuidString: target) else { return }
+    store?.notePaneActivity(pane, person: false, pendingWrites: pendingWrites)
+  }
+
   /// The target's agent changed: try its messages now rather than at the next tick.
   func targetChanged(
     _ target: String, state: AgentDisplayState, reason: AgentStateDecisionReason? = nil, hookCountsTurns: Bool = false,
     at date: Date = .now,
     turnEnd: () -> AgentTurnEnd = { .finished }
   ) {
-    defer { activityChanged() }
+    let previous = workState(target)
+    defer {
+      recordTransition(target, from: previous)
+      activityChanged()
+    }
     if [.working, .done].contains(state) {
       launches[target] = nil
     } else if let launch = launches[target], !launch.isSeen {
@@ -450,6 +470,10 @@ final class HeldMessageQueue {
     let owner = inboxOwner(target)
     let waiting = turns[target, default: .init()].hookEnded(turn) { unread($0, for: owner) }
     guard let waiting else { return false }
+    // The hook can be the only observation of a short turn. The tracker already rejected duplicates.
+    if let pane = UUID(uuidString: target) {
+      store?.notePaneActivity(pane, person: false, pendingWrites: pendingWrites)
+    }
     if turn.hasBackgroundWork { background.insert(target) } else { background.remove(target) }
     turnEnded(target, end, hasBackgroundWork: turn.hasBackgroundWork, except: waiting)
     flushSoon(target)
@@ -866,6 +890,8 @@ final class HeldMessageQueue {
   }
 
   private func drop(_ target: String, cause: String) {
+    let previous = workState(target)
+    defer { recordTransition(target, from: previous) }
     turns[target] = nil
     launches[target] = nil
     working.remove(target)

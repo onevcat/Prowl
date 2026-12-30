@@ -849,7 +849,7 @@ Added on 2026-12-30 from the acceptance of release 2 by onevcat. The design is
 | B15 | The Missions page: list, order, marks | M–L | B5 | Planned |
 | B16 | Buttons in the open row | M | B15 | Planned |
 | B17 | Recently Closed | S–M | B15, [043](043-recently-closed-missions.md) | Planned |
-| B18a | The folder of the coordinators | S | — | Planned |
+| B18a | The folder of the coordinators | S | — | In review |
 | B18b | The coordinator: record, start, card | M | B12, B18a | Planned |
 | B19 | New Mission: the sheet and the states after the start | M | B15, B18b | Planned |
 | B20 | The coordinator asks the person | S–M | B18b | Planned |
@@ -899,8 +899,8 @@ merge. Neither holds a slice: B16 and B17 show what the store has.
 
 - **Scope.** `~/.prowl/coordinator/` as a built-in plain project, by the rules of
   [045](045-missions-sidebar-and-coordinator.md#the-folder): hidden in each list of projects, present in each list of
-  panes and agents, refused as the worktree of a Mission. A folder that is missing is made again at the next use. The
-  person sees no change.
+  panes and agents, refused as the worktree of a Mission. The person sees no change. B18b makes the folder, at the
+  first New Mission and again when it is missing.
 - **Verify.** Unit tests for each list: the projects, their order and hotkeys, the Command Palette, the Shelf, and
   `worktree list` do not have it. A pane in it is in Active Agents, `prowl list` and `agents list`. After a restart
   the tab is there again, and `repository-entries.json` is the same as before.
@@ -1274,7 +1274,7 @@ settings, the phone shows Missions.
 | B7 | Agent Island for Missions | S–M | B6, B10 | Planned |
 | B9 | Mission panel and toolbar status | M–L | B3a, B4a, B5 | Planned |
 | B11 | Tabs, Shelf, Command Palette, keyboard | M | B3a, B4a, B5, B10 | Planned |
-| B3b | Timers and archive | M | B3a, A1b, D11b | Planned |
+| B3b | Timers and archive | M | B3a, A1b, D11b | [Activity tracking](044-mission-activity.md); timers and archive planned |
 | B4b | Limits as settings; requests | S–M | B4a, B10 | Planned |
 | B13b | Automatic cleanup after the last close | S–M | B3b | Planned |
 | D7 | Missions on the phone | M | B5, B10 | Planned |

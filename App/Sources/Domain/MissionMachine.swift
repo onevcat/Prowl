@@ -59,6 +59,8 @@ nonisolated enum MissionLimits {
 nonisolated enum MissionRefusal: Error, Equatable {
   case worktreeInUse([MissionRecord])
   case worktreeMissing
+  /// The folder of the coordinators. No team can work there.
+  case coordinatorFolder
   /// The path has a different worktree than at the start of the Mission.
   case worktreeChanged
   /// Something else holds the worktree, for example an archive.

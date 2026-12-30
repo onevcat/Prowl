@@ -103,7 +103,7 @@ enum ListRuntimeSnapshotBuilder {
 
     @Shared(.hostProfiles) var hostProfiles: [HostProfile]
     let aliases = Dictionary(hostProfiles.map { ($0.id, $0.alias) }, uniquingKeysWith: { first, _ in first })
-    for repositoryID in repositoriesState.orderedRepositoryIDs() {
+    for repositoryID in repositoriesState.orderedRepositoryIDsWithCoordinators() {
       guard let repository = repositoriesByID[repositoryID] else { continue }
       // A remote folder carries its host, so a bare path matches local worktrees only
       // (docs-ai 084 C2).
