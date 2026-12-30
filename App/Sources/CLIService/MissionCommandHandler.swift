@@ -371,7 +371,7 @@ final class MissionCommandHandler: CommandHandler {
           state: surfaceID == nil ? .starting : .live, paneID: surfaceID?.uuidString)
       },
       summary: MissionSummary(facts).map {
-        .init(state: $0.state, reason: $0.text, seen: $0.isSeen)
+        .init(state: $0.state, reason: $0.text, seen: $0.isSeen, mergeCloseReason: $0.mergeCloseReason)
       },
       needsYou: needsYou.compactMap { item in
         guard let kind = need(item.kind) else { return nil }

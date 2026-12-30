@@ -53,7 +53,7 @@ extension CoordinationStore {
     return MissionFacts(
       state: mission.state, parent: try party(parentID),
       isParentGone: try parentID != Self.personID && agent(id: parentID)?.state != .live, isSeen: mission.isSeen,
-      pause: try pauseStatus(of: mission),
+      pause: try pauseStatus(of: mission), mergeCloseReason: try mergeCloseReason(for: mission),
       interruption: try mission.state == .interrupted ? interruption(of: mission.id) : .quit,
       members: members.map {
         .init(agentID: $0.agentID, party: Self.party($0), state: $0.state, activity: activity($0))
@@ -160,7 +160,9 @@ extension CoordinationStore {
       """, [missionID]
     ).compactMap { try dispatch(id: $0[0]) }
     return try (tasks + children).compactMap { item in
-      guard let binding = item.binding, let task = binding.task, task.decision != .cancelled else { return nil }
+      guard let binding = item.binding, let task = binding.task, task.decision != .cancelled,
+        task.decision != .merged
+      else { return nil }
       let isBrief = task.mission == missionID && task.isBrief == true
       guard !isBrief || item.record.id == brief?.record.id else { return nil }
       let isFinished = item.record.state == .completed

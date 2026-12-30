@@ -151,6 +151,22 @@ each query to the shared `gh` account stays small:
 A PR opened outside Prowl therefore appears within 5 minutes, or at once when you
 select its worktree.
 
+## When a merge closes a Mission
+
+With Missions and pull request refreshes enabled, a merge can close a Mission waiting
+for your decision. Prowl must have seen exactly one open pull request or merge request
+for the revision the lead reported. It checks again on refresh. After a search found
+nothing, Prowl waits five minutes to search again unless you force a refresh or receive
+a new result.
+
+A later commit, a dirty worktree, new input from you or unfinished work can prevent
+the close. Run `prowl mission status` to see why. If the request opened and merged
+between checks, review the result manually. Missions that report to another agent
+still need that agent’s decision.
+
+A successful automatic close records `merged` and releases the worktree. It does
+not change your archive and deletion preferences.
+
 ## How often Prowl asks GitHub
 
 The `gh` account Prowl uses is usually shared with other tools and agents, so

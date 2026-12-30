@@ -119,6 +119,8 @@ final class CoordinationStore {
   var pausesChanged: () -> Void = {}
   var missionListChanged: () -> Void = {}
   var didResumeGiver: ([String], String) -> Void = { _, _ in }
+  var mergeReasons: [String: MissionMergeNotice] = [:]
+  var showsMergeReason: (MissionWorktree) -> Bool = { _ in true }
   var reportSubmitted: (String) -> Void = { _ in }
   var offerQuestion: (TaskNotice) -> Void = { _ in }
   /// The last check before a Mission uses a worktree. It runs in the same step as the registration.

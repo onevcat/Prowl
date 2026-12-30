@@ -430,12 +430,21 @@ struct ProwlApp: App {
     let reports = MissionReportLinks(store: coordination) { id in
       storeBox.store?.state.repositories.worktree(for: id)
     }
+    reports.mergedResult = { [weak manager] link, activity in
+      guard let manager, storeBox.store != nil else { throw MissionMergeReason.unavailable }
+      let closer = makeMissionCloser(manager) { storeBox.store }
+      try closer.closeAfterMerge(link, activity: activity)
+    }
+    coordination?.showsMergeReason = reports.showsReason
     coordination?.reportSubmitted = { reports.submitted($0) }
     return PullRequestRefreshCoordinator(
       githubCLI: .liveValue,
       clock: ContinuousClock()
     ) { outcome in
-      if case .refreshed(_, let ids, _, _, _, _) = outcome { reports.refresh(ids) }
+      if case .refreshed(let repository, let ids, let requests, _, _, _) = outcome {
+        let forced = storeBox.store?.state.repositories.sentPullRequestRefreshMarks[repository] ?? []
+        reports.refresh(ids, forced: forced, requests: requests)
+      }
       storeBox.store?.send(
         .repositories(.githubIntegration(.pullRequestRefreshBatchOutcome(outcome)))
       )

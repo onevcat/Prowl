@@ -4469,6 +4469,7 @@
             "reason": {
               "type": "string"
             },
+            "merge_close_reason": { "type": "string" },
             "seen": {
               "type": "boolean"
             }
@@ -4630,7 +4631,8 @@
               "decision": {
                 "enum": [
                   "accepted",
-                  "cancelled"
+                  "cancelled",
+                  "merged"
                 ]
               }
             }
@@ -9726,7 +9728,8 @@
         "decision": {
           "enum": [
             "accepted",
-            "cancelled"
+            "cancelled",
+            "merged"
           ]
         },
         "facts": {
