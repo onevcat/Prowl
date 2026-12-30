@@ -16,5 +16,22 @@ that report. Missing evidence or a pending write is not permission to close.
 - Input in a Mission pane includes edits from a mirror. Automated delivery does not count as
   human input. Only the versions and time are stored, not the text. Reading a version ends a
   typing batch so the next edit invalidates that snapshot immediately.
-- A version change prevents an automatic action. It does not authorize any action on behalf
-  of the person, decide a result, or change the state of a Mission.
+- A change to either version can stop an automatic action. Neither version is evidence that
+  the person accepted or returned a result.
+
+## What counts as human input
+
+As in [039](039-mission-reminders.md), Prowl counts input from a phone or an ordinary shell as
+interactive. Before `prowl key` or `prowl send` can reach a member pane, the command guard
+rejects direct input from a known agent (including a parent or another member) or an unknown
+caller. A script in a shell that Prowl treats as the person's shell can therefore delay a close.
+
+Canvas can also forward an interactive key from a primary pane outside the Mission to a member
+pane. The follower does not know the original caller. It counts that input as human input even
+if an agent sent the key to the primary pane. This conservative rule applies to the activity
+versions, not to the separate check for a decision [through the lead](042-decision-through-lead.md).
+
+For the direct command boundary, see `MissionCommandGuardTests`:
+`eachPathIntoAMemberIsClosedForOtherAgents`, `aMemberReachesItsMissionOnlyWithMessages`, and
+`theRouterStopsARefusedCommandBeforeItsHandler`. `MissionSpeakerPolicyTests` covers the parent
+in `aParentAndALeadUseReportsAndReplies`.
