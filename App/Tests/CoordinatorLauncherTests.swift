@@ -29,6 +29,7 @@ struct CoordinatorLauncherTests {
     let launch = try #require(team.launches.last)
     #expect(row.state == .starting && row.agentID == "coordinator" && row.failure == nil)
     #expect(launch.startsMember && !launch.background && launch.allowedCommands == CoordinatorLauncher.allowedCommands)
+    #expect(launch.gitWorktreePath == nil)
     let text = try #require(launch.firstText)
     #expect(text.hasPrefix("You are the coordinator") && text.contains("the request below"))
     #expect(text.hasSuffix("\n---\nFix the bug\nin two places"))

@@ -47,37 +47,83 @@ struct CodexGitAllowanceTests {
 
   // MARK: - The paths
 
-  @Test func aLinkedWorktreeOpensNoHooksAndNoConfiguration() {
-    let paths = CodexGitAllowance.paths(gitDirectory: "/r/.git/worktrees/w", commonDirectory: "/r/.git")
-    #expect(paths.first == "/r/.git/worktrees/w" && paths.contains("/r/.git/refs"))
-    #expect(!paths.contains("/r/.git") && !paths.contains { $0.contains("hooks") || $0.contains("config") })
-    #expect(CodexGitAllowance.paths(gitDirectory: "/r/.git", commonDirectory: "/r/.git") == ["/r/.git"])
-    // The agent changed the file that names the common folder.
-    #expect(CodexGitAllowance.paths(gitDirectory: "/r/.git/worktrees/w", commonDirectory: "/other/.git").isEmpty)
+  @Test func onlyTheTopOfAWorktreeHasPaths() async throws {
+    let world = try await GitWorld()
+    defer { world.remove() }
+    #expect(await world.paths("main") == ["/main/.git"])
+    #expect(await world.paths("main/folder").isEmpty)
+    #expect(await world.paths("").isEmpty)
   }
 
-  @Test func onlyTheTopOfAWorktreeHasPaths() async throws {
+  @Test(arguments: [[], ["--relative-paths"]])
+  func aLinkedWorktreeOpensNoHooksAndNoConfiguration(options: [String]) async throws {
+    let world = try await GitWorld()
+    defer { world.remove() }
+    // Older versions of Git do not know the option.
+    guard (try? await world.git(["worktree", "add", "-q"] + options + [world.path("other")])) != nil else { return }
+    #expect(
+      await world.paths("other") == [
+        "/main/.git/worktrees/other", "/main/.git/objects", "/main/.git/refs", "/main/.git/logs",
+        "/main/.git/packed-refs", "/main/.git/packed-refs.lock", "/main/.git/packed-refs.new",
+      ])
+  }
+
+  @Test func theGitDataOfADifferentCheckoutStaysClosed() async throws {
+    let world = try await GitWorld()
+    defer { world.remove() }
+    let files = FileManager.default
+    // The copy names the Git folder of the original.
+    try files.copyItem(atPath: world.path("linked"), toPath: world.path("copy"))
+    #expect(await world.paths("copy").isEmpty)
+    #expect(await !world.paths("linked").isEmpty)
+    try await world.git(["init", "-q", "--separate-git-dir=\(world.path("data"))", world.path("separate")])
+    #expect(await world.paths("separate").isEmpty)
+    try files.createDirectory(atPath: world.path("link"), withIntermediateDirectories: true)
+    try files.createSymbolicLink(atPath: world.path("link/.git"), withDestinationPath: world.path("main/.git"))
+    #expect(await world.paths("link").isEmpty)
+    // The agent can write this file.
+    try await world.git(["init", "-q", world.path("foreign")])
+    let common = world.path("main/.git/worktrees/linked/commondir")
+    try "\(world.path("foreign/.git"))\n".write(toFile: common, atomically: true, encoding: .utf8)
+    #expect(await world.paths("linked").isEmpty)
+  }
+
+  @Test func aLinkInTheCommonFolderStaysClosed() async throws {
+    let world = try await GitWorld()
+    defer { world.remove() }
+    let logs = world.path("main/.git/logs")
+    try FileManager.default.moveItem(atPath: logs, toPath: world.path("logs"))
+    try FileManager.default.createSymbolicLink(atPath: logs, withDestinationPath: world.path("logs"))
+    #expect(await world.paths("linked").isEmpty)
+  }
+
+  /// A repository `main` with a folder and a worktree `linked`.
+  private struct GitWorld {
     let root = FileManager.default.temporaryDirectory
       .appending(path: "prowl-tests-codex-git-\(UUID().uuidString)", directoryHint: .isDirectory)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let (main, linked) = (root.appending(path: "main"), root.appending(path: "linked"))
-    try FileManager.default.createDirectory(at: main.appending(path: "folder"), withIntermediateDirectories: true)
-    let git = try await GitExecutableResolver.shared.resolve()
-    for arguments in [
-      ["init", "-q"],
-      ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "First"],
-      ["worktree", "add", "-q", linked.path(percentEncoded: false)],
-    ] {
-      _ = try await git.run(["-C", main.path(percentEncoded: false)] + arguments, shell: .live)
+
+    init() async throws {
+      try FileManager.default.createDirectory(atPath: path("main/folder"), withIntermediateDirectories: true)
+      try await git(["init", "-q"])
+      try await git([
+        "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "First",
+      ])
+      try await git(["worktree", "add", "-q", path("linked")])
     }
-    func suffixes(_ folder: URL) async -> [String] {
-      await CodexGitAllowance.paths(in: folder).map { String($0.split(separator: root.lastPathComponent).last ?? "") }
+
+    func path(_ name: String) -> String { root.appending(path: name).path(percentEncoded: false) }
+
+    func git(_ arguments: [String]) async throws {
+      _ = try await GitExecutableResolver.shared.resolve().run(["-C", path("main")] + arguments, shell: .live)
     }
-    #expect(await suffixes(main) == ["/main/.git"])
-    let paths = await suffixes(linked)
-    #expect(paths.count == 7 && paths.first == "/main/.git/worktrees/linked" && paths.contains("/main/.git/objects"))
-    #expect(await suffixes(main.appending(path: "folder")).isEmpty)
-    #expect(await suffixes(root).isEmpty)
+
+    /// Without the path of the root.
+    func paths(_ name: String) async -> [String] {
+      await CodexGitAllowance.paths(in: root.appending(path: name, directoryHint: .isDirectory))
+        .map { String($0.split(separator: root.lastPathComponent).last ?? "") }
+    }
+
+    func remove() { try? FileManager.default.removeItem(at: root) }
   }
 
   // MARK: - The launch
@@ -108,6 +154,18 @@ struct CodexGitAllowanceTests {
     ] {
       #expect(!plan.invocation.arguments.contains(CodexGitAllowance.placeholder))
       #expect(!plan.surfaceEnvironment.values.contains { $0.contains("writable_roots") })
+    }
+  }
+
+  /// The Profile can send Codex to a different repository, and a coordinator has no worktree.
+  @Test func onlyTheWorktreeOfTheMissionOpens() async throws {
+    let member = CodexSocketAllowanceTests()
+    for plan in [
+      try await member.prepare(
+        answer: #"{"config":{}}"#, arguments: ["--cd", "/usr", "Prompt"], gitPaths: ["/r/.git"]),
+      try await member.prepare(answer: #"{"config":{}}"#, gitPaths: ["/r/.git"], worktree: { _ in nil }),
+    ] {
+      #expect(plan.reachesOnlyProwl && !plan.invocation.arguments.contains(CodexGitAllowance.placeholder))
     }
   }
 

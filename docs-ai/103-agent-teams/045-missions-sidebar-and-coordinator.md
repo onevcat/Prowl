@@ -456,9 +456,12 @@ work in both places (measured with Codex 0.179.0).
 Prowl adds the value with the same check as for the socket, but it does not look at the network: a person who opened the
 network needs the commit too. In addition:
 
-- The folder is the top of a worktree. A folder inside of a repository gets nothing, and neither does the folder of the
-  coordinator.
-- The Git folder of a linked worktree is in the common folder that it names. In each other case it gets nothing.
+- Codex starts in the worktree of the Mission. A Profile that sends it to a different folder (`--cd`) gets nothing. A
+  coordinator gets nothing, also when its folder is a repository.
+- The folder is the top of a worktree. A folder inside of a repository gets nothing.
+- The Git data belongs to this worktree. The Git folder of a main checkout is its own `.git`. The Git folder of a linked
+  worktree is in the common folder that it names, and it names this worktree. In each other case the member gets nothing
+  and asks as before: a submodule, a separate Git folder, a worktree that was copied, or moved without `git worktree move`.
 - When a Codex profile makes the list of the person unclear, Prowl adds nothing.
 
 **The cost:** the person and Prowl run Git outside of the sandbox. In the main checkout, an agent can write a hook or a

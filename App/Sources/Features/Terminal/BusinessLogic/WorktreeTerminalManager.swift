@@ -244,6 +244,7 @@ final class WorktreeTerminalManager {
       let preparation = await AgentManagedHookPreparer.prepare(
         plan: context.request.plan,
         inheritedCWD: context.inheritedCWD,
+        gitWorktree: request.gitWorktree,
         resources: resources,
         codexShellEnvironment: codexShellEnvironment,
         codexConfigReadProcess: codexConfigReadProcess,

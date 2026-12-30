@@ -28,6 +28,7 @@ nonisolated enum AgentManagedHookPreparer {
     let shellEnvironment: CodexShellLaunchEnvironment?
     let configReadProcess: CodexConfigReadProcess
     let versionQuery: CodexVersionQuery
+    let gitWorktree: URL?
     let gitPathsQuery: CodexGitPathsQuery
   }
 
@@ -60,6 +61,7 @@ nonisolated enum AgentManagedHookPreparer {
   static func prepare(
     plan: AgentProfileLaunchPlan,
     inheritedCWD: URL,
+    gitWorktree: URL? = nil,
     resources: AgentHookResources?,
     codexShellEnvironment: CodexShellLaunchEnvironment? = nil,
     codexConfigReadProcess: CodexConfigReadProcess = CodexConfigReadProcess(),
@@ -127,6 +129,7 @@ nonisolated enum AgentManagedHookPreparer {
           shellEnvironment: codexShellEnvironment,
           configReadProcess: codexConfigReadProcess,
           versionQuery: codexVersionQuery,
+          gitWorktree: gitWorktree,
           gitPathsQuery: codexGitPathsQuery
         )
       )
@@ -675,8 +678,13 @@ nonisolated enum AgentManagedHookPreparer {
     if plan.isMemberLaunch, let sandbox = resolved.sandbox, let version,
       CodexSocketAllowance.isSupported(versionOutput: version)
     {
-      let gitPaths =
-        sandbox.extendableWritableRoots == nil ? [] : await options.gitPathsQuery(context.effectiveCWD)
+      var gitPaths: [String] = []
+      // An option of the Profile can start Codex in a different folder.
+      if sandbox.extendableWritableRoots != nil, let worktree = options.gitWorktree,
+        CodexGitAllowance.isSameFolder(context.effectiveCWD, worktree)
+      {
+        gitPaths = await options.gitPathsQuery(worktree)
+      }
       allowed = adding(
         sandbox, to: allowed, promptIndex: &promptIndex, socketPath: resources.socketPath, gitPaths: gitPaths)
     }

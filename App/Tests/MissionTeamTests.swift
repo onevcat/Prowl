@@ -64,6 +64,7 @@ struct MissionTeamTests {
     let payload = try await team.start(from: team.person)
     _ = try await team.assign("dev", "Fix it", from: team.pane(of: "lead", in: payload.mission.id))
     #expect(team.launches.count == 2 && team.launches.allSatisfy(\.startsMember))
+    #expect(team.launches.allSatisfy { $0.gitWorktreePath == $0.target.worktreePath })
     #expect(team.launches.allSatisfy { $0.allowedCommands == MissionLauncher.allowedCommands })
   }
 
