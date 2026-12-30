@@ -508,7 +508,8 @@ final class MissionTeamCommands {
       mission: mission.id, member: member.name,
       text: MissionCard.text(
         mission: mission, member: .init(name: member.name, seat: member.seat),
-        protocolText: try mission.protocolBody.map(store.readBody)))
+        protocolText: try mission.protocolBody.map(store.readBody),
+        hasNetwork: !launcher.panesWithoutNetwork.contains(pane.surfaceID)))
   }
 
   // MARK: - Helpers

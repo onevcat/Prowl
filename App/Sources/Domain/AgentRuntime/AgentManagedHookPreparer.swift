@@ -33,6 +33,8 @@ nonisolated enum AgentManagedHookPreparer {
   private struct CodexRenderingOptions {
     let promptIndex: Int?
     let forwardingArgv: [String]?
+    /// Values of arguments that the invocation has already.
+    let argumentValues: [Int: String]
   }
 
   private struct OpenCodePreparationOptions {
@@ -610,11 +612,13 @@ nonisolated enum AgentManagedHookPreparer {
     var arguments = plan.invocation.arguments
     var promptIndex = options.promptIndex
     var fallbackInvocation: AgentInvocation?
-    if CodexDaemonOptOut.applies(to: arguments, promptArgumentIndex: promptIndex),
+    let needsOptOut = CodexDaemonOptOut.applies(to: arguments, promptArgumentIndex: promptIndex)
+    var version: String?
+    if needsOptOut || plan.isMemberLaunch {
       // A member does not start without the answer, so it waits longer for it.
-      let version = await options.versionQuery(shellEnvironment.executableURL, plan.isMemberLaunch ? 5 : 1),
-      CodexDaemonOptOut.isSupported(versionOutput: version)
-    {
+      version = await options.versionQuery(shellEnvironment.executableURL, plan.isMemberLaunch ? 5 : 1)
+    }
+    if needsOptOut, let version, CodexDaemonOptOut.isSupported(versionOutput: version) {
       let optedOut = CodexDaemonOptOut.applying(to: plan.invocation, promptArgumentIndex: promptIndex)
       arguments = optedOut.invocation.arguments
       promptIndex = optedOut.promptArgumentIndex
@@ -647,7 +651,8 @@ nonisolated enum AgentManagedHookPreparer {
       query: options.configReadProcess.usingExecutable(shellEnvironment.executableURL).query
     )
     let forwardingArgv: [String]?
-    switch await resolver.resolve(context) {
+    let resolved = await resolver.resolveWithSandbox(context)
+    switch resolved.notify {
     case .absent:
       forwardingArgv = nil
     case .present(let argv):
@@ -661,12 +666,23 @@ nonisolated enum AgentManagedHookPreparer {
         fallbackInvocation: fallbackInvocation
       )
     }
+    var allowance: AgentHookPreparedInvocation?
+    if plan.isMemberLaunch, resolved.sandbox?.needsSocketAllowance == true, let version,
+      CodexVersionProbe.isAtLeast(CodexSocketAllowance.minimumVersion, versionOutput: version)
+    {
+      allowance = CodexSocketAllowance.applying(
+        socketPath: resources.socketPath, to: invocation, promptArgumentIndex: promptIndex)
+    }
+    if let allowance {
+      promptIndex = promptIndex.map { $0 + allowance.invocation.arguments.count - invocation.arguments.count }
+    }
     var preparation = preparedCodex(
-      invocation: invocation,
+      invocation: allowance?.invocation ?? invocation,
       capability: capability,
       context: context,
       resources: resources,
-      options: CodexRenderingOptions(promptIndex: promptIndex, forwardingArgv: forwardingArgv)
+      options: CodexRenderingOptions(
+        promptIndex: promptIndex, forwardingArgv: forwardingArgv, argumentValues: allowance?.argumentValues ?? [:])
     )
     preparation.fallbackInvocation = fallbackInvocation
     return preparation
@@ -679,11 +695,16 @@ nonisolated enum AgentManagedHookPreparer {
     resources: AgentHookResources,
     options: CodexRenderingOptions
   ) -> AgentManagedHookPreparation {
-    AgentManagedHookPreparation(
-      preparedInvocation: CodexManagedNotifyRenderer.prepare(
-        invocation: invocation,
-        bundledCLIPath: resources.bundledCLIPath,
-        promptArgumentIndex: options.promptIndex
+    // The renderer adds its argument behind those that have a value already.
+    let rendered = CodexManagedNotifyRenderer.prepare(
+      invocation: invocation,
+      bundledCLIPath: resources.bundledCLIPath,
+      promptArgumentIndex: options.promptIndex
+    )
+    return AgentManagedHookPreparation(
+      preparedInvocation: AgentHookPreparedInvocation(
+        invocation: rendered.invocation,
+        argumentValues: rendered.argumentValues.merging(options.argumentValues) { rendered, _ in rendered }
       ),
       capability: capability,
       launchCWD: context.effectiveCWD,

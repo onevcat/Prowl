@@ -178,6 +178,13 @@ nonisolated struct AgentProfileLaunchPlan: Equatable, Sendable {
 
   var previewText: String { terminalInput }
 
+  /// Prowl let only its own socket through, so the commands of this session reach nothing else (docs-ai 103.045).
+  var reachesOnlyProwl: Bool {
+    argumentCarriers.keys.contains {
+      invocation.arguments.indices.contains($0) && invocation.arguments[$0] == CodexSocketAllowance.socketsPlaceholder
+    }
+  }
+
   /// The assignments as local shell tokens, in order.
   var commandEnvironmentTokens: [String] {
     commandEnvironment.map(\.token)
