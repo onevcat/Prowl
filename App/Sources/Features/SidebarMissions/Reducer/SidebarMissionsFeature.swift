@@ -28,6 +28,9 @@ struct SidebarMissionsFeature {
     /// The rows in the order of the screen.
     private(set) var page: MissionPage
     private(set) var marks: [Worktree.ID: MissionWorktreeMark]
+    /// The Missions that Needs You does not have in its section for old results. It does not move an item while the
+    /// person uses it, so the row must stay too.
+    private(set) var currentIDs: Set<MissionRow.ID> = []
     /// The pointer moves above the list, so no row changes its place.
     var isOrderHeld = false
     /// The row whose text field has the focus. It must not move, and the hotkeys of the sidebar are off.
@@ -76,14 +79,34 @@ struct SidebarMissionsFeature {
     mutating func update(_ rows: [MissionRow], coordinators: [MissionCoordinator]) {
       (self.rows, self.coordinators) = (rows, coordinators)
       if !isOn { isOn = true }
-      let marks = MissionWorktreeMark.marks(for: rows)
-      if marks != self.marks { self.marks = marks }
+      markWorktrees()
       if let writingID, !rows.contains(where: { $0.id == writingID }) { self.writingID = nil }
       sort()
     }
 
+    mutating func setCurrentIDs(_ ids: Set<MissionRow.ID>) {
+      guard currentIDs != ids else { return }
+      currentIDs = ids
+      guard rows.contains(where: \.isQuiet) else { return }
+      markWorktrees()
+      sort()
+    }
+
+    private var shownRows: [MissionRow] {
+      rows.map { row in
+        var row = row
+        if currentIDs.contains(row.id) { row.isQuiet = false }
+        return row
+      }
+    }
+
+    private mutating func markWorktrees() {
+      let marks = MissionWorktreeMark.marks(for: shownRows)
+      if marks != self.marks { self.marks = marks }
+    }
+
     mutating func sort() {
-      let new = MissionPage(missions: rows, coordinators: coordinators)
+      let new = MissionPage(missions: shownRows, coordinators: coordinators)
       page = isOrderHeld || isWriting ? new.keepingOrder(of: page) : new
     }
 

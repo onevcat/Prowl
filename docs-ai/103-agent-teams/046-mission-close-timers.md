@@ -20,7 +20,9 @@ of the existing sidebar changes.
 - At 48 hours, `MissionRow.closeNotice` can supply `closeAt` and, later, a reason that stops the close. The app offers
   it while **Show Missions in the sidebar** is on (`MissionList.setOffersCloseNotices(_:)`). While the setting is off, no
   row can display the notice. Then the app saves the idle start and the time already offered, but offers no notice and
-  cannot reach the due state. No view callback is necessary.
+  cannot reach the due state, so no Mission closes because it was idle for three days. The
+  [close after a merge](048-mission-close-after-merge.md) is a different path. It does not read this setting. No view
+  callback is necessary.
 - The row does not need a live countdown. One wake serves the list. The app measures the time it can offer the
   notice with uptime and saves the elapsed duration every ten minutes and on a normal quit. A new process starts
   with the saved duration, not the deadline of the last process. A change to the system date cannot supply time

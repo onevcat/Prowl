@@ -106,6 +106,33 @@ struct MissionsPageViewTests {
     #expect(needsYou.drafts[item.version] == "Add a test")
   }
 
+  /// The menu command is off while the person writes, so AppKit gives its key to the field. There Command-Shift-Delete
+  /// would delete the line, but Command-Delete is the usual key for that.
+  @Test(arguments: [true, false]) func theKeyThatDeletesAWorktreeKeepsTheText(withShift: Bool) async throws {
+    let item = result(in: "a")
+    let (store, needsYou) = (try makeStore(missions: ["a"]), makeNeedsYou([item]))
+    let window = makeWindow(page(store).environment(needsYou))
+    var editor: NSTextView? { window.firstResponder as? NSTextView }
+    store.send(.missions(.chevronTapped("a")))
+    needsYou.send(.writingStarted(version: item.version))
+    #expect(await eventually { store.missions.isWriting && editor != nil })
+    editor?.insertText("Add a test", replacementRange: NSRange(location: NSNotFound, length: 0))
+    #expect(await eventually { needsYou.drafts[item.version] == "Add a test" })
+    let key = try #require(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: withShift ? [.command, .shift] : .command, timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, characters: "\u{7F}", charactersIgnoringModifiers: "\u{7F}",
+        isARepeat: false, keyCode: 51))
+    // As the app does: first the shortcuts, then the field.
+    if !window.performKeyEquivalent(with: key) { window.sendEvent(key) }
+    if withShift {
+      try await Task.sleep(for: .milliseconds(200))
+      #expect(needsYou.drafts[item.version] == "Add a test")
+    } else {
+      #expect(await eventually { needsYou.drafts[item.version] == nil })
+    }
+  }
+
   /// The second step of "Cancel Task" stays until the person answers it or closes the row.
   @Test func theRowAsksAgainBeforeItCancelsTheTask() async throws {
     let item = result(in: "a", .failed)

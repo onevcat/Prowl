@@ -60,7 +60,7 @@ final class MissionList {
     refresh()
   }
 
-  /// Without the row, the person cannot see a notice, so no Mission closes by itself.
+  /// Without the row, the person cannot see a notice, so no idle Mission closes.
   func setOffersCloseNotices(_ offersNotices: Bool) {
     guard timers.offersNotices != offersNotices else { return }
     saveCloseTimers()

@@ -40,9 +40,9 @@ nonisolated extension MissionCloseNotice {
     let time = closeAt.formatted(date: .abbreviated, time: .shortened)
     if let blockedReason {
       return blockedReason + " "
-        + String(localized: "Prowl tries to close this Mission again on \(time). The worktree itself stays.")
+        + String(localized: "Prowl tries to close this Mission again on \(time).")
     }
-    return String(localized: "Prowl closes this Mission on \(time) if nobody works in it. The worktree itself stays.")
+    return String(localized: "Prowl closes this Mission on \(time) if nobody works in it.")
   }
 }
 

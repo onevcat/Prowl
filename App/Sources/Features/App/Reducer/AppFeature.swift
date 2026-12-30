@@ -1408,6 +1408,12 @@ struct AppFeature {
       NeedsYouFeature()
     }
     Reduce<State, Action> { state, action in
+      guard case .needsYou = action else { return .none }
+      let ids = state.needsYou.currentMissionIDs
+      if ids != state.repositories.missions.currentIDs { state.repositories.missions.setCurrentIDs(ids) }
+      return .none
+    }
+    Reduce<State, Action> { state, action in
       // Badge sync must observe the state WorkflowRunsFeature just reduced — running it in
       // `core` (before the Scope) reads the pre-action sessions and a freshly started run's
       // panes would stay unlabeled until some later event (review round 2 finding 2).

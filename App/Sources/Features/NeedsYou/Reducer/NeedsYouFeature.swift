@@ -30,6 +30,8 @@ struct NeedsYouFeature {
 
     var current: [NeedsYouItem] { items.filter { !oldVersions.contains($0.version) } }
     var old: [NeedsYouItem] { items.filter { oldVersions.contains($0.version) } }
+    /// The Missions with an item that is not in the section for old results.
+    var currentMissionIDs: Set<String> { Set(current.filter { !isLost($0) }.compactMap(\.missionID)) }
     /// The bell has its color only then.
     var callsPerson: Bool { items.contains { !$0.isQuiet } }
 

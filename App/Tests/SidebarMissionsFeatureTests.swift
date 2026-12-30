@@ -418,6 +418,45 @@ struct SidebarMissionsFeatureTests {
     }
   }
 
+  /// Needs You does not move a result to Older Results while the person uses it, so its row must not move either.
+  @Test func aRowBecomesOldTogetherWithItsItemInNeedsYou() async throws {
+    var rows = [try Self.row("a", .init(items: [.result])), try Self.row("b", .init(items: [.result]))]
+    var items = ["a", "b"].map {
+      NeedsYouItem(
+        id: $0, kind: .result(.succeeded), time: .now, missionID: $0, agentID: "lead",
+        task: .init(id: $0, assignment: 1, submission: 1), text: "Text")
+    }
+    let version = items[1].version
+    var state = AppFeature.State(repositories: .init())
+    state.repositories.missions = .init(rows: rows)
+    let store = TestStore(initialState: state) { AppFeature() }
+    store.exhaustivity = .off
+    var missions: SidebarMissionsFeature.State { store.state.repositories.missions }
+    func ranks() -> [String: MissionRank] {
+      Dictionary(uniqueKeysWithValues: missions.page.groups.compactMap { group in
+        if case .mission(let row) = group.root { (row.id, row.rank) } else { nil }
+      })
+    }
+    await store.send(.needsYou(.itemsChanged(items)))
+    await store.send(.needsYou(.writingStarted(version: version)))
+    for index in rows.indices { (rows[index].isQuiet, items[index].isQuiet) = (true, true) }
+    // The two lists come one after the other.
+    await store.send(.repositories(.missions(.rowsChanged(rows))))
+    await store.send(.needsYou(.itemsChanged(items)))
+    #expect(ranks() == ["a": .oldResult, "b": .needsYou])
+    #expect(missions.page.rowIDs == ["b", "a"] && missions.page.tabMark == .needsPerson(1))
+    #expect(missions.marks.values.map(\.rank) == [.needsYou])
+
+    await store.send(.needsYou(.writingEnded(version: version)))
+    await store.send(.needsYou(.popoverClosed))
+    #expect(ranks() == ["a": .oldResult, "b": .oldResult])
+    #expect(missions.page.tabMark == nil)
+    // An old result stays old when the person opens its field.
+    await store.send(.needsYou(.writingStarted(version: version)))
+    await store.send(.needsYou(.itemsChanged(items)))
+    #expect(ranks()["b"] == .oldResult)
+  }
+
   // MARK: - A lead or a parent that is gone
 
   private static func lost(_ id: String = "a", isParentGone: Bool = false) throws -> MissionRow {
