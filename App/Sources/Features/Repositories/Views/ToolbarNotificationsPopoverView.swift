@@ -30,7 +30,7 @@ struct ToolbarNotificationsPopoverView: View {
         // A popover that opens now must have its rows first.
         await Task.yield()
         scrollProxy.scrollTo(item, anchor: .top)
-        needsYou?.send(.itemShown)
+        needsYou?.send(.showEnded)
       }
     }
     .frame(minWidth: 320, maxWidth: 520, maxHeight: 440)

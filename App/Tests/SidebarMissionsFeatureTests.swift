@@ -351,6 +351,73 @@ struct SidebarMissionsFeatureTests {
     #expect(store.state.needsYou.shown == item.version)
   }
 
+  nonisolated private struct BellCase: CustomTestStringConvertible, Sendable {
+    let testDescription: String
+    var selected: Set<Worktree.ID> = []
+    var deleting: Set<Worktree.ID> = []
+    var hasPane = true
+    var missionWorktree = "/tmp/repo/asks"
+    /// Nil when nothing can show the question.
+    var shows: Worktree.ID? = "/tmp/repo/asks/"
+  }
+
+  nonisolated private static let bellCases: [BellCase] = [
+    .init(testDescription: "two selected worktrees", selected: ["/tmp/repo/one/", "/tmp/repo/two/"]),
+    .init(
+      testDescription: "the selected worktree goes away", selected: ["/tmp/repo/one/"], deleting: ["/tmp/repo/one/"]),
+    .init(testDescription: "a closed pane", hasPane: false),
+    .init(
+      testDescription: "two selected worktrees and a closed pane", selected: ["/tmp/repo/one/", "/tmp/repo/two/"],
+      hasPane: false),
+    .init(testDescription: "no pane and no worktree", hasPane: false, missionWorktree: "/tmp/gone", shows: nil),
+    .init(testDescription: "the worktree of the pane goes away", deleting: ["/tmp/repo/asks/"], shows: nil),
+  ]
+
+  /// A request that no popover can take must not open one at a later selection.
+  @Test(arguments: bellCases)
+  private func anAnswerBringsTheBellOrEnds(_ test: BellCase) async throws {
+    let root = URL(filePath: "/tmp/repo")
+    let worktrees = ["one", "two", "asks"].map {
+      Worktree(
+        id: "/tmp/repo/\($0)/", name: $0, detail: "", workingDirectory: root.appending(path: $0),
+        repositoryRootURL: root)
+    }
+    var repositories = RepositoriesFeature.State(repositories: [
+      Repository(id: "/tmp/repo", rootURL: root, name: "repo", kind: .git, worktrees: .init(uniqueElements: worktrees))
+    ])
+    repositories.snapshotPersistencePhase = .active
+    repositories.selection = test.selected.isEmpty ? nil : .worktree("/tmp/repo/one/")
+    repositories.sidebarSelectedWorktreeIDs = test.selected
+    repositories.deletingWorktreeIDs = test.deleting
+    repositories.missions = .init(rows: [try Self.row(in: test.missionWorktree)])
+    let item = NeedsYouItem(
+      id: "q", kind: .question(.judgment), time: .now, missionID: "m", agentID: "lead", task: nil, text: "Text")
+    var state = AppFeature.State(repositories: repositories)
+    state.needsYou.items = [item]
+    let pane = AgentPane(worktreeID: "/tmp/repo/asks/", tabID: TerminalTabID(rawValue: UUID()), surfaceID: UUID())
+    let store = TestStore(initialState: state) {
+      AppFeature()
+    } withDependencies: {
+      $0.continuousClock = ImmediateClock()
+      $0.terminalClient.agentPane = { _ in test.hasPane ? pane : nil }
+      $0.terminalClient.focusSurface = { _, _ in true }
+    }
+    store.exhaustivity = .off
+    #expect(!store.state.repositories.showsNotificationsBell)
+
+    await store.send(.needsYou(.showTapped(version: item.version)))
+    if test.shows == nil {
+      await store.receive(\.repositories.showToast)
+    }
+    await store.finish()
+    await store.skipReceivedActions(strict: false)
+    #expect(store.state.repositories.showsNotificationsBell == (test.shows != nil))
+    #expect(store.state.needsYou.shown == (test.shows == nil ? nil : item.version))
+    if let shows = test.shows {
+      #expect(store.state.repositories.selection == .worktree(shows))
+    }
+  }
+
   // MARK: - A lead or a parent that is gone
 
   private static func lost(_ id: String = "a", isParentGone: Bool = false) throws -> MissionRow {

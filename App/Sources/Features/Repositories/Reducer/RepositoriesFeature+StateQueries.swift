@@ -54,6 +54,32 @@ extension RepositoriesFeature.State {
     worktree(for: id) ?? repositories[id: id]?.terminalWorktree
   }
 
+  /// A Mission has the path of its worktree without a slash at the end.
+  func terminalWorktree(ofMission mission: MissionRow) -> Worktree? {
+    let worktrees = repositories.flatMap { Array($0.worktrees) + [$0.terminalWorktree].compactMap(\.self) }
+    return worktrees.first { PathPolicy.trimmingTrailingSlashes($0.id) == mission.worktreeID }
+  }
+
+  /// The detail shows the list of the selected worktrees, and no terminal.
+  var isShowingMultiSelection: Bool {
+    !isShowingArchivedWorktrees && !isShowingCanvas
+      && sidebarSelectedWorktreeIDs.count(where: { selectedRow(for: $0) != nil }) > 1
+  }
+
+  /// The bell is in the toolbar of a terminal and of the canvas.
+  var showsNotificationsBell: Bool {
+    if isShowingCanvas { return true }
+    guard !isShowingMultiSelection, let selectedTerminalWorktree else { return false }
+    return canShowTerminal(of: selectedTerminalWorktree.id)
+  }
+
+  /// False while the detail shows the progress of the worktree.
+  func canShowTerminal(of id: Worktree.ID) -> Bool {
+    guard terminalWorktree(for: id) != nil else { return false }
+    guard let row = selectedRow(for: id) else { return true }
+    return !row.isDeleting && !row.isArchiving && !row.isPending
+  }
+
   var terminalStateIDs: Set<Worktree.ID> {
     Set(
       repositories.flatMap { repository -> [Worktree.ID] in

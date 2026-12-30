@@ -425,7 +425,7 @@ struct NeedsYouFeatureTests {
     let store = makeStore([item])
     await store.send(.showTapped(version: "gone"))
     await store.send(.showTapped(version: item.version)) { $0.shown = item.version }
-    await store.send(.itemShown) { $0.shown = nil }
+    await store.send(.showEnded) { $0.shown = nil }
     // No popover came, and the question ended.
     await store.send(.showTapped(version: item.version)) { $0.shown = item.version }
     await store.send(.itemsChanged([])) {

@@ -74,7 +74,8 @@ struct NeedsYouFeature {
     case writingStarted(version: String)
     case writingEnded(version: String)
     case showTapped(version: String)
-    case itemShown
+    /// The popover has the item, or no popover can come.
+    case showEnded
     case popoverClosed
     case delegate(Delegate)
   }
@@ -176,7 +177,7 @@ struct NeedsYouFeature {
         state.shown = version
         return .none
 
-      case .itemShown:
+      case .showEnded:
         state.shown = nil
         return .none
 
