@@ -28,6 +28,10 @@ nonisolated struct NewMissionCoordinator: Equatable, Sendable {
   /// Only while `state` is `interrupted`.
   let failure: Failure?
 
+  func with(state: MissionState, agentID: String? = nil, failure: Failure? = nil) -> Self {
+    .init(id: id, state: state, agentID: agentID, request: request, failure: failure)
+  }
+
   nonisolated enum Failure: Codable, Equatable, Sendable {
     /// Prowl could not open the pane.
     case launch(String)

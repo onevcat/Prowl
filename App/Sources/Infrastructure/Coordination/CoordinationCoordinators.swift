@@ -43,7 +43,8 @@ extension CoordinationStore {
       try insertMember(id: UUID().uuidString, of: id, name: Self.coordinatorName, seat: Self.coordinatorName)
       try event("coordinator.registered", id: id, actor: Self.actor, at: now)
     }
-    return try coordinator(id: id)
+    // The commit is done, so a read that fails here must not look like a start that saved nothing.
+    return NewMissionCoordinator(id: id, state: .starting, agentID: nil, request: request, failure: nil)
   }
 
   /// The pane opened. Prowl makes the ID of the agent, so this is saved before the agent can run a command.
@@ -75,7 +76,7 @@ extension CoordinationStore {
       try event("coordinator.retried", id: id, actor: Self.actor)
     }
     removeBody(old)
-    return try coordinator(id: id)
+    return NewMissionCoordinator(id: id, state: .starting, agentID: nil, request: request, failure: nil)
   }
 
   func checkRetry(of coordinator: NewMissionCoordinator) throws {
