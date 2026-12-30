@@ -120,6 +120,20 @@ struct AgentRecordTests {
     #expect(try fixture.events().last == ["agent.gone", "app.agent-gone", agentID])
   }
 
+  /// For example a command that is not installed: no probe ever sees an agent.
+  @Test func aLaunchThatEndsBeforeAProbeSeesItEndsTheRecord() throws {
+    let fixture = try RecordFixture()
+    let surfaceID = try fixture.launch()
+    let agentID = try #require(fixture.manager.agentRecords.agentID(surfaceID: surfaceID))
+    #expect(fixture.state.surfaceAgentStates[surfaceID]?.detectedAgent == nil)
+    fixture.state.handleCommandFinished(exitCode: 127, durationNs: 1_000_000, surfaceId: surfaceID)
+    #expect(fixture.manager.agentRecords.agentID(surfaceID: surfaceID) == nil)
+    #expect(try fixture.owner.agents(state: .gone).map(\.goneReason) == [.agentExit])
+    // The next command in this pane is one of the person.
+    fixture.state.handleCommandFinished(exitCode: 0, durationNs: 1_000_000, surfaceId: surfaceID)
+    #expect(try fixture.events().filter { $0[0] == "agent.gone" } == [["agent.gone", "app.agent-gone", agentID]])
+  }
+
   @Test func aRestartRetiresEveryLiveRecordAndGoneRecordsAreNewestFirst() throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
