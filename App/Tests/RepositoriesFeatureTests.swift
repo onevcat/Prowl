@@ -4447,7 +4447,9 @@ struct RepositoriesFeatureTests {
     }
     await store.receive(\.worktreeLifecycle.archiveWorktreeApply) {
       $0.archivingWorktreeIDs = []
-      $0.archivedWorktrees = [ArchivedWorktree(id: featureWorktree.id, archivedAt: fixedDate)]
+      $0.archivedWorktrees = [
+        ArchivedWorktree(id: featureWorktree.id, archivedAt: fixedDate, identity: .init(featureWorktree))
+      ]
       $0.pinnedWorktreeIDs = []
       $0.worktreeOrderByRepository = [:]
       $0.selection = .worktree(mainWorktree.id)
@@ -4518,7 +4520,9 @@ struct RepositoriesFeatureTests {
     }
     await store.receive(\.worktreeLifecycle.archiveWorktreeApply) {
       $0.archivingWorktreeIDs = []
-      $0.archivedWorktrees = [ArchivedWorktree(id: featureWorktree.id, archivedAt: fixedDate)]
+      $0.archivedWorktrees = [
+        ArchivedWorktree(id: featureWorktree.id, archivedAt: fixedDate, identity: .init(featureWorktree))
+      ]
     }
     await store.receive(\.delegate.repositoriesChanged)
   }
@@ -5739,7 +5743,9 @@ struct RepositoriesFeatureTests {
     }
     await store.receive(\.worktreeLifecycle.archiveWorktreeApply) {
       $0.archivingWorktreeIDs = []
-      $0.archivedWorktrees = [ArchivedWorktree(id: featureWorktree.id, archivedAt: fixedDate)]
+      $0.archivedWorktrees = [
+        ArchivedWorktree(id: featureWorktree.id, archivedAt: fixedDate, identity: .init(featureWorktree))
+      ]
     }
     await store.receive(\.delegate.repositoriesChanged)
   }
@@ -7161,12 +7167,14 @@ struct RepositoriesFeatureTests {
       RepositoriesFeature()
     } withDependencies: {
       $0.date = .constant(fixedDate)
+      $0.useCleanArchive()
       $0.gitClient.removeWorktree = { worktree, _ in worktree.localURL! }
     }
     store.exhaustivity = .off
 
     await store.send(.autoDeleteExpiredArchivedWorktrees)
-    await store.receive(\.deleteExpiredArchivedWorktree) {
+    await store.receive(\.deleteExpiredArchivedWorktree)
+    await store.receive(\.archiveInspected) {
       $0.deletingWorktreeIDs = [expiredWorktree.id]
     }
     await store.receive(\.worktreeLifecycle.worktreeDeleted)
@@ -7192,6 +7200,7 @@ struct RepositoriesFeatureTests {
       RepositoriesFeature()
     } withDependencies: {
       $0.date = .constant(fixedDate)
+      $0.useCleanArchive()
       $0.gitClient.removeWorktree = { worktree, deleteBranch in
         #expect(worktree.id == expiredWorktree.id)
         #expect(deleteBranch == false)
@@ -7201,9 +7210,93 @@ struct RepositoriesFeatureTests {
     store.exhaustivity = .off
 
     await store.send(.autoDeleteExpiredArchivedWorktrees)
-    await store.receive(\.deleteExpiredArchivedWorktree) {
+    await store.receive(\.deleteExpiredArchivedWorktree)
+    await store.receive(\.archiveInspected) {
       $0.deletingWorktreeIDs = [expiredWorktree.id]
     }
+  }
+
+  @Test(.dependencies) func anExpiredRemoteArchiveRequiresManualRemoval() async {
+    let host = UUID()
+    let root = RepositoryLocation.remote(hostProfileID: host, path: "/srv/app")
+    let tree = Worktree(
+      name: "topic", detail: "", location: .remote(hostProfileID: host, path: "/srv/topic"),
+      repositoryLocation: root)
+    let repository = Repository(location: root, name: "app", worktrees: [tree])
+    var state = makeState(repositories: [repository])
+    state.archivedWorktrees = [.init(id: tree.id, archivedAt: .distantPast)]
+    state.archivedAutoDeletePeriod = .oneDay
+    let store = TestStore(initialState: state) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.date = .constant(Date(timeIntervalSince1970: 1_700_000_000))
+    }
+    store.exhaustivity = .off
+    await store.send(.autoDeleteExpiredArchivedWorktrees)
+    await store.receive(\.deleteExpiredArchivedWorktree)
+    await store.finish()
+    #expect(store.state.archiveHolds[tree.id]?.reason == .remote)
+    #expect(store.state.archiveHolds[tree.id]?.retryAt == .distantFuture)
+    #expect(store.state.archivedWorktrees == state.archivedWorktrees)
+    #expect(store.state.archiveInspections.isEmpty)
+  }
+
+  @Test(.dependencies, arguments: [true, false])
+  func failedExpiryWaitsAnHourButAllowsManualDeletion(manual: Bool) async throws {
+    let root = "/tmp/repo"
+    let main = makeWorktree(id: root, name: "main", repoRoot: root)
+    let tree = makeWorktree(id: "/tmp/repo/topic", name: "topic", repoRoot: root)
+    let repository = makeRepository(id: root, worktrees: [main, tree])
+    var state = makeState(repositories: [repository])
+    state.archivedWorktrees = [.init(id: tree.id, archivedAt: .distantPast)]
+    state.archivedAutoDeletePeriod = .oneDay
+    let now = LockIsolated(Date(timeIntervalSince1970: 1_000_000))
+    let checks = LockIsolated(0)
+    let attempts = LockIsolated(0)
+    let store = TestStore(initialState: state) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.date = DateGenerator { now.value }
+      $0.useCleanArchive()
+      $0.gitClient.githubRemoteInfos = { _ in
+        checks.withValue { $0 += 1 }
+        return []
+      }
+      $0.gitClient.removeWorktree = { worktree, _ in
+        let count = attempts.withValue {
+          $0 += 1
+          return $0
+        }
+        if count == 1 { throw CocoaError(.fileWriteNoPermission) }
+        return worktree.localURL!
+      }
+      $0.gitClient.worktrees = { _ in attempts.value == 1 ? [main, tree] : [main] }
+    }
+    store.exhaustivity = .off
+    await store.send(.autoDeleteExpiredArchivedWorktrees)
+    await store.receive(\.worktreeLifecycle.deleteWorktreeFailed)
+    await store.receive(\.repositoriesLoaded)
+    await store.receive(\.deleteExpiredArchivedWorktree)
+    await store.finish()
+    try #require(attempts.value == 1)
+    #expect(store.state.archiveHolds[tree.id]?.reason == .deletionFailed)
+    #expect(store.state.archiveHolds[tree.id]?.retryAt == now.value.addingTimeInterval(3600))
+    now.withValue { $0.addTimeInterval(3599) }
+    await store.send(.autoDeleteExpiredArchivedWorktrees)
+    await store.finish()
+    #expect(checks.value == 1)
+    #expect(attempts.value == 1)
+    if manual {
+      await store.send(.worktreeLifecycle(.deleteWorktreeConfirmed(tree.id, repository.id, deleteBranch: false)))
+    } else {
+      now.withValue { $0.addTimeInterval(1) }
+      await store.send(.autoDeleteExpiredArchivedWorktrees)
+    }
+    await store.receive(\.worktreeLifecycle.worktreeDeleted)
+    await store.finish()
+    #expect(checks.value == (manual ? 1 : 2))
+    #expect(attempts.value == 2)
+    #expect(store.state.archiveHolds[tree.id] == nil)
   }
 
   @Test func autoDeleteKeepsUnexpiredArchivedWorktrees() async {
@@ -7285,6 +7378,7 @@ struct RepositoriesFeatureTests {
       RepositoriesFeature()
     } withDependencies: {
       $0.date = .constant(fixedDate)
+      $0.useCleanArchive()
       $0.gitClient.removeWorktree = { worktree, _ in worktree.localURL! }
       $0.gitClient.worktrees = { _ in [mainWorktree] }
     }

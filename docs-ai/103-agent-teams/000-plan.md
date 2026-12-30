@@ -1044,3 +1044,5 @@ Mission runs normally; a drill-down does not leave the view.
   still decide their own briefs. See [048](048-mission-close-after-merge.md).
 - Updated 2026-12-30: Recheck idle Missions after the notice period. Keep local work and retry the next day.
   See [046](046-mission-close-timers.md).
+- Updated 2026-12-30: Check local work again before deleting an expired archive. See
+  [049](049-automatic-worktree-cleanup.md).
