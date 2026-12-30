@@ -333,6 +333,7 @@ struct ContentView: View {
   private var mainSplitView: some View {
     NavigationSplitView(columnVisibility: $columnVisibility) {
       SidebarView(store: repositoriesStore, terminalManager: terminalManager)
+        .environment(store.scope(state: \.needsYou, action: \.needsYou))
         .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 320)
     } detail: {
       VStack(spacing: 0) {

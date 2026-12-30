@@ -12,23 +12,32 @@ struct ToolbarNotificationsPopoverView: View {
 
   var body: some View {
     let hasItems = needsYou?.items.isEmpty == false
-    ScrollView {
-      VStack(alignment: .leading, spacing: 12) {
-        if let needsYou, !needsYou.current.isEmpty {
-          Text("Needs You")
-            .font(.headline)
-          NeedsYouSection(store: needsYou, items: needsYou.current, isPinned: isPinned, onEdit: onEdit)
-          if !groups.isEmpty { Divider() }
+    ScrollViewReader { scrollProxy in
+      ScrollView {
+        VStack(alignment: .leading, spacing: 12) {
+          if let needsYou, !needsYou.current.isEmpty {
+            Text("Needs You")
+              .font(.headline)
+            NeedsYouSection(store: needsYou, items: needsYou.current, isPinned: isPinned, onEdit: onEdit)
+            if !groups.isEmpty { Divider() }
+          }
+          if !groups.isEmpty || !hasItems { notifications }
+          if let needsYou, !needsYou.old.isEmpty {
+            if !groups.isEmpty || !needsYou.current.isEmpty { Divider() }
+            OldResultsSection(store: needsYou, isPinned: isPinned, onEdit: onEdit)
+          }
         }
-        if !groups.isEmpty || !hasItems { notifications }
-        if let needsYou, !needsYou.old.isEmpty {
-          if !groups.isEmpty || !needsYou.current.isEmpty { Divider() }
-          OldResultsSection(store: needsYou, isPinned: isPinned, onEdit: onEdit)
-        }
+        // The popover takes its height from the ideal size, where a long text without a width is one line.
+        .frame(width: hasItems ? NeedsYouSection.width : nil, alignment: .leading)
+        .padding()
       }
-      // The popover takes its height from the ideal size, where a long text without a width is one line.
-      .frame(width: hasItems ? NeedsYouSection.width : nil, alignment: .leading)
-      .padding()
+      .task(id: needsYou?.shown) {
+        guard let item = needsYou?.shown else { return }
+        // A popover that opens now must have its rows first.
+        await Task.yield()
+        scrollProxy.scrollTo(item, anchor: .top)
+        needsYou?.send(.showEnded)
+      }
     }
     .frame(minWidth: 320, maxWidth: 520, maxHeight: 440)
     // An open popover keeps its first size without this, and cuts an item that comes later.

@@ -152,7 +152,14 @@ def private_bundle(source, root, background=True):
         (root / "logs/domain").write_text(domain)
         yield app
     finally:
-        remove_private_bundle(domain, preferences, app, cache)
+        # A second failure during cleanup must not let --all start another copy after activation.
+        interrupted = isinstance(sys.exc_info()[1], CameToFront)
+        try:
+            remove_private_bundle(domain, preferences, app, cache)
+        except Exception as error:
+            if interrupted:
+                raise CameToFront(root / "logs/app.log") from error
+            raise
 
 
 def compile_stub(path):
@@ -3944,6 +3951,15 @@ def report_facts(facts, tag):
             print(summary, file=log)
 
 
+# A failure during quit or bundle removal can replace the signal handler's SystemExit.
+_termination_status = None
+
+
+def exit_if_terminated():
+    if _termination_status is not None:
+        raise SystemExit(_termination_status)
+
+
 def run_pack(bundle, names, export_window=None, shard=None, every=False, background=True):
     output = Path("build/acceptance").resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -3964,6 +3980,7 @@ def run_pack(bundle, names, export_window=None, shard=None, every=False, backgro
         compile_stub(stub)
         for name in names:
             for label, case, prefix in runs(name, every):
+                exit_if_terminated()
                 try:
                     export = export_window == name and prefix is None
                     checked = run_scenario(bundle, output, stub, case, label, prefix, export, tag, background)
@@ -3984,6 +4001,8 @@ def run_pack(bundle, names, export_window=None, shard=None, every=False, backgro
                 else:
                     if manifest:
                         manifest.add(label)
+                finally:
+                    exit_if_terminated()
     if "adjudicate" in names:
         report_facts(facts, tag)
         if not facts["complete"]:
@@ -4030,11 +4049,13 @@ def run_scenario(bundle, output, stub, case, label, prefix, export, tag="", back
 
 
 def exit_on_signal(signum, frame):
+    global _termination_status
     # The default action skips the cleanup in the finally blocks. Ignore a second signal,
     # so that it cannot stop the cleanup.
     for other in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(other, signal.SIG_IGN)
-    raise SystemExit(128 + signum)
+    _termination_status = 128 + signum
+    exit_if_terminated()
 
 
 def install_signal_handlers():
