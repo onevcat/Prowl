@@ -18,6 +18,7 @@ nonisolated private struct MissionBody: Codable, Equatable {
   var membersAtQuit: [String]?
   /// The agents that were its parent before the person gave it a different one.
   var formerParents: [String]?
+  var closeReasons: [String: MissionCloseReason]?
   var wakes: MissionWakes?
 }
 
@@ -545,6 +546,48 @@ extension CoordinationStore {
   /// A coordinator is not in the results: it has no worktree, no lead and no result.
   func mission(id: String) throws -> MissionRecord? {
     try missions(where: "id = ?", [id]).first
+  }
+
+  // MARK: - Recently closed
+
+  /// Apply the page boundary after selecting the last close. Otherwise old closes reappear on later pages.
+  func closedMissions(root: String? = nil, before: Int = .max, limit: Int = 20) throws -> [ClosedMission] {
+    try database.run(
+      """
+      WITH latest AS (
+        SELECT record_id, max(sequence) AS seq FROM events WHERE kind = 'mission.closed' GROUP BY record_id
+      )
+      SELECT m.id, m.body, e.sequence, e.time, e.actor FROM latest
+      JOIN missions m ON m.id = latest.record_id
+      JOIN events e ON e.sequence = latest.seq
+      WHERE m.kind = 'team' AND m.state = 'closed'
+        AND (?1 = '' OR rtrim(json_extract(m.body, '$.worktree.root'), '/') = rtrim(?1, '/'))
+        AND e.sequence < CAST(? AS INTEGER)
+      ORDER BY e.sequence DESC LIMIT CAST(? AS INTEGER)
+      """, [root ?? "", String(before), String(limit)]
+    ).map { row in
+      guard let sequence = Int(row[2]), let time = Double(row[3]) else { throw Failure.invalidRecord }
+      let body = try JSONDecoder().decode(MissionBody.self, from: Data(row[1].utf8))
+      let reason = body.closeReasons?[row[2]] ?? MissionCloseReason(legacyActor: row[4])
+      return ClosedMission(
+        id: row[0], name: body.name, worktree: body.worktree, sequence: sequence,
+        time: Date(timeIntervalSinceReferenceDate: time), reason: reason)
+    }
+  }
+
+  /// Keep the log of an older row stable even if the team has already reopened.
+  func closedMissionEvents(_ row: ClosedMission, after sequence: Int = 0, limit: Int = 50) throws -> [MissionLogEvent] {
+    guard sequence < row.sequence else { return [] }
+    return try missionEvents(of: row.id, after: sequence, limit: limit).filter { $0.sequence <= row.sequence }
+  }
+
+  func isCurrentClose(_ row: ClosedMission) throws -> Bool {
+    try database.run(
+      """
+      SELECT e.sequence FROM events e JOIN missions m ON m.id = e.record_id
+      WHERE m.id = ? AND m.state = 'closed' AND e.kind = 'mission.closed'
+      ORDER BY e.sequence DESC LIMIT 1
+      """, [row.id]) == [[String(row.sequence)]]
   }
 
   func openMissions() throws -> [MissionRecord] {
