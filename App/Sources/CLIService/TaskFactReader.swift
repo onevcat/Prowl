@@ -30,7 +30,6 @@ nonisolated struct TaskFactReader: Sendable {
     var facts = TaskFacts()
     var branch: String?
     var worktree: MissionWorktree?
-    var skippedForCapacity = false
   }
 
   var measure: @Sendable (URL) async -> Reading = { url in
@@ -56,7 +55,7 @@ nonisolated struct TaskFactReader: Sendable {
       })
     else {
       report(.capacity, start.duration(to: .now))
-      return .init(skippedForCapacity: true)
+      return .init()
     }
     // Only report the winning result. A Git command can outlive the deadline.
     let sample: Reading? = await withCheckedContinuation { continuation in

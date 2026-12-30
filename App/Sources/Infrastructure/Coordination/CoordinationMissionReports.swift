@@ -19,7 +19,7 @@ nonisolated struct MissionReportLink: Codable, Equatable {
   let request: MissionPullRequest
 }
 
-/// Only a failed check at delivery can explain missing evidence. Older submissions have neither field.
+/// Only record a problem for an eligible delivery. Older submissions have no such marker.
 nonisolated enum MissionReportIssue: String, Codable, Sendable {
   case dirty, missing
 }
@@ -33,7 +33,7 @@ extension CoordinationStore {
     let facts = submission.facts
     guard task.isBrief == true, task.giver == TaskParty.person.stored,
       submission.outcome == .succeeded,
-      facts.openWork?.isEmpty != false, !checkout.skippedForCapacity, let tree = checkout.worktree,
+      facts.openWork?.isEmpty != false, let tree = checkout.worktree,
       let missionID = task.mission, let mission = try mission(id: missionID),
       mission.parent == .person, mission.worktree.isSame(as: tree) == true,
       try missionHumanInputVersion(of: missionID) == humanInput

@@ -26,9 +26,10 @@ five-minute cooldown for that submission on both platforms. A new submission or 
 runs immediately. The cooldown expires on restart. It never delays a check of a linked request.
 
 Git has 220 ms to sample the revision and worktree status at delivery. If the deadline expires,
-Prowl discards any late reply and leaves the result for manual review. A later refresh cannot
-reconstruct that snapshot. Store a failed check on the submission separately from the evidence.
-An old result without this marker, a plain folder, or a forced report with outstanding work
+Prowl discards any late reply. If all four sampling slots are busy, the new report skips sampling.
+In both cases Prowl explains that it could not verify the revision and leaves the result for manual
+review. A later refresh cannot reconstruct that snapshot. The reason is separate from the evidence.
+An old result without a recorded failure, a plain folder, or a forced report with outstanding work
 has no extra line. Disabling pull request fetching also hides earlier notices for that repository.
 
 Only a request seen open for the delivered revision qualifies. A request opened and merged during
