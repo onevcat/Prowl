@@ -430,6 +430,33 @@ Know these effects:
   the values: "Codex has no network access here. Installing dependencies, git push and gh will fail. To permit them,
   allow network access in Codex." It is a hint, and the Mission can still start (B18b).
 
+**Codex: the Git data of the worktree.** The sandbox permits the files of the worktree, but `git commit` writes in the
+Git folder, which it protects. Each commit of a member thus needs the person. onevcat permitted this write on 2026-12-30.
+Prowl adds one more `-c` value to the launch of a member, `sandbox_workspace_write.writable_roots`. The value replaces the
+list of the person, so it starts with all folders of that list.
+
+| Place | What becomes writable | What still fails or asks |
+|---|---|---|
+| A linked worktree | Its own Git folder. In the common folder: `objects`, `refs`, `logs` and `packed-refs` with its two temporary files | A change of the hooks or the configuration, `git gc`, and a branch that tracks a remote one: use `git switch --no-track -c` |
+| The main checkout | The full `.git` folder | Nothing in this folder |
+
+The main checkout has its index and `HEAD` beside the hooks and the configuration, and Git makes a lock file for each of
+them there. A shorter list is thus not possible. Commit, amend, a new branch, stash, rebase and the removal of a branch
+work in both places (measured with Codex 0.179.0).
+
+Prowl adds the value with the same check as for the socket, but it does not look at the network: a person who opened the
+network needs the commit too. In addition:
+
+- The folder is the top of a worktree. A folder inside of a repository gets nothing, and neither does the folder of the
+  coordinator.
+- The Git folder of a linked worktree is in the common folder that it names. In each other case it gets nothing.
+- When a Codex profile makes the list of the person unclear, Prowl adds nothing.
+
+**The cost:** the person and Prowl run Git outside of the sandbox. In the main checkout, an agent can write a hook or a
+value of the configuration that Git then runs there. In a linked worktree it cannot, but it can change the file that names
+the common folder, and Git outside of the sandbox follows that file. No other repository and no network opens, and
+a Codex that the person started by hand gets none of this.
+
 ## Open items
 
 - **A lead adds seats after its start.** The change is small: a Profile option for `mission assign`, and no new version

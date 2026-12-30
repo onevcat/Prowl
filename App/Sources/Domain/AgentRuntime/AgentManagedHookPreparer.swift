@@ -28,6 +28,7 @@ nonisolated enum AgentManagedHookPreparer {
     let shellEnvironment: CodexShellLaunchEnvironment?
     let configReadProcess: CodexConfigReadProcess
     let versionQuery: CodexVersionQuery
+    let gitPathsQuery: CodexGitPathsQuery
   }
 
   private struct CodexRenderingOptions {
@@ -52,6 +53,8 @@ nonisolated enum AgentManagedHookPreparer {
     @Sendable (URL, String?) async -> DroidSettingsEnvironmentProbe.Resolution
   typealias OpenCodeEnvironmentResolver =
     @Sendable (URL, String?) async -> ShellEnvironmentProbe.Resolution
+  /// The Git data that a member in this folder can write.
+  typealias CodexGitPathsQuery = @Sendable (_ worktree: URL) async -> [String]
   typealias CodexVersionQuery = @Sendable (_ executable: URL, _ timeout: TimeInterval) async -> String?
 
   static func prepare(
@@ -63,6 +66,7 @@ nonisolated enum AgentManagedHookPreparer {
     codexVersionQuery: @escaping CodexVersionQuery = {
       await CodexVersionProbe.query(executableURL: $0, timeout: $1)
     },
+    codexGitPathsQuery: @escaping CodexGitPathsQuery = { await CodexGitAllowance.paths(in: $0) },
     droidSettingsEnvironmentResolver: DroidSettingsEnvironmentResolver? = nil,
     settingsReadFile: (@Sendable (URL, Int) -> ClaudeSettingsReadResult)? = nil,
     openCodeEnvironmentResolver: OpenCodeEnvironmentResolver? = nil
@@ -122,7 +126,8 @@ nonisolated enum AgentManagedHookPreparer {
           promptIndex: promptIndex,
           shellEnvironment: codexShellEnvironment,
           configReadProcess: codexConfigReadProcess,
-          versionQuery: codexVersionQuery
+          versionQuery: codexVersionQuery,
+          gitPathsQuery: codexGitPathsQuery
         )
       )
     case .copilot:
@@ -666,26 +671,52 @@ nonisolated enum AgentManagedHookPreparer {
         fallbackInvocation: fallbackInvocation
       )
     }
-    var allowance: AgentHookPreparedInvocation?
-    if plan.isMemberLaunch, resolved.sandbox?.needsSocketAllowance == true, let version,
+    var allowed = AgentHookPreparedInvocation(invocation: invocation, argumentValues: [:])
+    if plan.isMemberLaunch, let sandbox = resolved.sandbox, let version,
       CodexSocketAllowance.isSupported(versionOutput: version)
     {
-      allowance = CodexSocketAllowance.applying(
-        socketPath: resources.socketPath, to: invocation, promptArgumentIndex: promptIndex)
-    }
-    if let allowance {
-      promptIndex = promptIndex.map { $0 + allowance.invocation.arguments.count - invocation.arguments.count }
+      let gitPaths =
+        sandbox.extendableWritableRoots == nil ? [] : await options.gitPathsQuery(context.effectiveCWD)
+      allowed = adding(
+        sandbox, to: allowed, promptIndex: &promptIndex, socketPath: resources.socketPath, gitPaths: gitPaths)
     }
     var preparation = preparedCodex(
-      invocation: allowance?.invocation ?? invocation,
+      invocation: allowed.invocation,
       capability: capability,
       context: context,
       resources: resources,
       options: CodexRenderingOptions(
-        promptIndex: promptIndex, forwardingArgv: forwardingArgv, argumentValues: allowance?.argumentValues ?? [:])
+        promptIndex: promptIndex, forwardingArgv: forwardingArgv, argumentValues: allowed.argumentValues)
     )
     preparation.fallbackInvocation = fallbackInvocation
     return preparation
+  }
+
+  /// What the sandbox of a member lets through. Each step puts its arguments behind those of the step before it.
+  private static func adding(
+    _ sandbox: CodexSandboxSettings, to prepared: AgentHookPreparedInvocation, promptIndex: inout Int?,
+    socketPath: String, gitPaths: [String]
+  ) -> AgentHookPreparedInvocation {
+    var result = prepared
+    func add(_ step: AgentHookPreparedInvocation?) {
+      guard let step else { return }
+      let added = step.invocation.arguments.count - result.invocation.arguments.count
+      promptIndex = promptIndex.map { $0 + added }
+      result = AgentHookPreparedInvocation(
+        invocation: step.invocation,
+        argumentValues: result.argumentValues.merging(step.argumentValues) { _, new in new })
+    }
+    if sandbox.needsSocketAllowance {
+      add(
+        CodexSocketAllowance.applying(
+          socketPath: socketPath, to: result.invocation, promptArgumentIndex: promptIndex))
+    }
+    if let writableRoots = sandbox.extendableWritableRoots, !gitPaths.isEmpty {
+      add(
+        CodexGitAllowance.applying(
+          paths: gitPaths, keeping: writableRoots, to: result.invocation, promptArgumentIndex: promptIndex))
+    }
+    return result
   }
 
   private static func preparedCodex(
