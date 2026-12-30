@@ -82,7 +82,8 @@ nonisolated enum CodexDaemonOptOut {
 /// Reads `codex --version` from the executable a profile launch resolved through the login
 /// shell. A failed or slow probe answers nil, and the launch keeps its arguments.
 nonisolated enum CodexVersionProbe {
-  static func isAtLeast(_ minimum: [Int], versionOutput: String) -> Bool {
+  /// `countsPreview`: a preview of the minimum itself, such as `0.163.0-alpha.11`, is enough.
+  static func isAtLeast(_ minimum: [Int], versionOutput: String, countsPreview: Bool = true) -> Bool {
     guard
       let token = versionOutput.split(whereSeparator: \.isWhitespace).first(where: {
         $0.first?.isNumber == true
@@ -92,6 +93,7 @@ nonisolated enum CodexVersionProbe {
     let parts = core.split(separator: ".").map { Int($0) }
     let version = parts.compactMap(\.self)
     guard parts.count == 3, version.count == 3 else { return false }
+    if version == minimum, !countsPreview, token.dropFirst(core.count).hasPrefix("-") { return false }
     return !version.lexicographicallyPrecedes(minimum)
   }
 

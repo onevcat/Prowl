@@ -668,7 +668,7 @@ nonisolated enum AgentManagedHookPreparer {
     }
     var allowance: AgentHookPreparedInvocation?
     if plan.isMemberLaunch, resolved.sandbox?.needsSocketAllowance == true, let version,
-      CodexVersionProbe.isAtLeast(CodexSocketAllowance.minimumVersion, versionOutput: version)
+      CodexSocketAllowance.isSupported(versionOutput: version)
     {
       allowance = CodexSocketAllowance.applying(
         socketPath: resources.socketPath, to: invocation, promptArgumentIndex: promptIndex)

@@ -376,7 +376,7 @@ Prowl adds them only when all of this is true. In each other case it adds nothin
 - The settings have no permission profile and no network proxy, and the folder has no settings that wait for that answer.
 - Codex gave its settings (`config/read`, which Prowl reads for the notifier already), and the options of the Profile
   agree. Prowl never guesses.
-- Codex is 0.179.0 or newer. An older version could open the network without the proxy.
+- Codex is 0.179.0 or newer, and no preview of 0.179.0. An older version could open the network without the proxy.
 
 Know these effects:
 

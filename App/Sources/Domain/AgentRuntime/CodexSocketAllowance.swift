@@ -7,7 +7,12 @@ import Foundation
 /// sandbox and puts its proxy in front of it, so a version that does not know the proxy must never get them.
 nonisolated enum CodexSocketAllowance {
   /// The first version in which the values were measured.
-  static let minimumVersion = [0, 179, 0]
+  private static let minimumVersion = [0, 179, 0]
+
+  /// A preview of the minimum was not measured.
+  static func isSupported(versionOutput: String) -> Bool {
+    CodexVersionProbe.isAtLeast(minimumVersion, versionOutput: versionOutput, countsPreview: false)
+  }
 
   /// Stands in the typed command. The real value has the path, and rides in the environment of the pane.
   static let socketsPlaceholder = "features.network_proxy.unix_sockets={}"

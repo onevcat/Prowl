@@ -87,6 +87,15 @@ struct CodexSocketAllowanceTests {
       ])
   }
 
+  @Test(arguments: [
+    ("codex-cli 0.179.0", true), ("codex-cli 0.179.0+build.5", true), ("codex-cli 0.179.1-alpha.1", true),
+    ("codex-cli 0.180.0", true), ("codex-cli 1.0.0", true), ("codex-cli 0.179.0-alpha.1", false),
+    ("codex-cli 0.179.0-rc.1", false), ("codex-cli 0.178.9", false), ("codex-cli", false),
+  ])
+  func onlyAMeasuredVersionGetsTheValues(output: String, isSupported: Bool) {
+    #expect(CodexSocketAllowance.isSupported(versionOutput: output) == isSupported)
+  }
+
   // MARK: - The launch
 
   @Test func aMemberGetsTheSocketAndItsPlanSaysSo() async throws {
