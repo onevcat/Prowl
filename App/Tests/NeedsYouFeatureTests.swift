@@ -387,6 +387,13 @@ struct NeedsYouFeatureTests {
     await store.send(.dismissTapped(version: second.version)) { $0 = .init() }
   }
 
+  @Test func anEmptyFieldInTheRowEndsWithItsItem() async {
+    let item = Self.item(.result(.succeeded), id: "t")
+    let store = makeStore([item])
+    await store.send(.writingStarted(version: item.version)) { $0.writing = [item.version] }
+    await store.send(.itemsChanged([])) { $0 = .init() }
+  }
+
   /// Only a reason can make this accept valid, so the row needs its field.
   @Test func anAcceptThatNeedsAReasonOpensTheField() async {
     var item = Self.item(.result(.succeeded), id: "t")
