@@ -359,7 +359,7 @@ final class GhosttyMirrorPaneSource: MirrorPaneSource {
       if let refusal = guardrail.check(hasMarkedText: surface.hasMarkedText(), lastEditingAt: surface.lastEditingAt) {
         return refusal + note
       }
-      guard state.sendKeyToken(key, in: pane) else {
+      guard state.sendKeyToken(key, in: pane, origin: .targeted) else {
         return String(localized: "The Mac did not accept the key.") + note
       }
       guardrail.noteSent(lastEditingAt: surface.lastEditingAt)
@@ -372,10 +372,10 @@ final class GhosttyMirrorPaneSource: MirrorPaneSource {
     if let refusal = shellRefusal() { return refusal + " " + cleared }
     let inserted =
       MirrorShellPrompt.needsPaste(text)
-      ? state.insertCommittedText(text, in: pane) : (try? write(Data(text.utf8), to: pane)) != nil
+      ? state.insertCommittedText(text, in: pane, origin: .targeted) : (try? write(Data(text.utf8), to: pane)) != nil
     guard inserted else { return String(localized: "The Mac did not accept the text.") + " " + cleared }
     guardrail.noteSent(lastEditingAt: surface.lastEditingAt)
-    guard isLive(), state.submitLine(in: pane) else {
+    guard isLive(), state.submitLine(in: pane, origin: .targeted) else {
       return String(localized: "The command is on the prompt line on the Mac but did not run.")
     }
     return nil
