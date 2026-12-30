@@ -48,7 +48,7 @@ The events of the decision have the actor `person via pane:<pane ID>`. A decisio
   parent would work with a decision that it did not make.
 - Prowl keeps the time only in memory. After a restart the person must type again.
 - Only the hooks of a runtime that names its turns count here, because the others can report one turn two times. With the
-  other runtimes, text can stay for one turn more after a turn that the display did not see.
+  other runtimes, text stays after a turn that the display did not see, until the next end that the display sees.
 - Some input is no text for Prowl: an old prompt that an arrow key shows again, and a choice in a prompt of the agent.
 - A lead that misunderstands the person, or does not tell the truth, passes the check. The record shows only that the
   decision came through the lead.
@@ -57,8 +57,8 @@ The events of the decision have the actor `person via pane:<pane ID>`. A decisio
 ## Tests
 
 `PersonDecisionTests` has the rules, and `PaneTurnAuthorTests` and `MissionReminderTests` have the time of the text. The
-scenario `person-decides` uses real panes: the lead tries to accept its own result, also after a
-short turn that only a hook reports. The person returns it, and then accepts the next one.
+scenario `person-decides` uses real panes: the lead tries to accept its own result, also after a short turn
+that only a hook reports. The person returns it, and then accepts the next one.
 
 A walk with a real small model had these messages of the person: "looks fine, let me think" (no decision), a request for
 one more line (a return), "ok, accepted" (an accept), and the same words while the lead still worked (an accept).
