@@ -11,6 +11,7 @@ struct TerminalClient {
   var events: @MainActor @Sendable () -> AsyncStream<Event>
   /// Per-surface multicast stream. Independent from the single-consumer event stream.
   var observeAgentState: @MainActor @Sendable (UUID) -> AgentObservationStream
+  var hasProtectedPanes: @MainActor @Sendable (Worktree.ID) -> Bool = { _ in false }
   var canvasFocusedCard: @MainActor @Sendable () -> CanvasCardRef? = { nil }
   /// The card to focus when Canvas returns to `card`: the card itself while its tab is open,
   /// else the selected tab of its worktree, else the selected tab of another open worktree.
@@ -51,6 +52,16 @@ struct TerminalClient {
 
   /// What the person asked a coordinator of New Mission for. Nil when it has no row.
   var newMissionRequest: @MainActor @Sendable (String) -> NewMissionRequest? = { _ in nil }
+  /// Starts a coordinator, or a new agent in the row of a failed one (by ID).
+  var startCoordinator: @MainActor @Sendable (NewMissionRequest, _ retrying: String?) -> NewMissionStart = { _, _ in
+    .refused(NeedsYouFailure.other.message)
+  }
+  /// The agent of this Profile (by ID) can ask if the person trusts the folder of the coordinators.
+  var asksCoordinatorTrust: @MainActor @Sendable (AgentProfile) -> Bool = { _ in false }
+  /// A Mission agent with one of these Profiles has no network.
+  var lacksNetwork: @MainActor @Sendable ([AgentProfile]) async -> Bool = { _ in false }
+  /// Ends the pause of all Missions. Nil when there is none.
+  var endOfFullPause: @MainActor @Sendable () -> MissionPauseCommand? = { nil }
   /// Closes the pane and the row of a coordinator. Returns nil then, or why both stay.
   var removeCoordinator: @MainActor @Sendable (String) -> String? = { _ in NeedsYouFailure.other.message }
 

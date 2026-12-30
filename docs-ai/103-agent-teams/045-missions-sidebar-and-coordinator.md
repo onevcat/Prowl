@@ -79,7 +79,8 @@ Missions. It has no worktree in the third line and no list of members. See [The 
 1. **Needs the person:** needs you, then problem.
 2. **New:** a completed Mission that the person did not see.
 3. **In progress:** running and waiting, then the ones that the person paused.
-4. **Completed** and seen.
+4. **An old result:** it waits for the person, and [its reminder ended](050-old-results.md).
+5. **Completed** and seen.
 
 - The latest event is first in each part. The parts have no titles, because the marks show them.
 - A Mission or coordinator that starts from **New Mission** is the first row until it runs.
@@ -178,10 +179,13 @@ of all closed Missions says nothing.
 A sheet with one required field, **What do you want done?** Start is disabled while it is empty, and Command-Return
 starts. A line below says that a coordinator splits the text into Missions and chooses the places. The
 line names the trust question of Claude Code only when Prowl expects one.
+A second line says that Codex has no network and how to permit it. It shows when an enabled Profile of Codex gets the
+socket values of [below](#commands-without-a-question), by the check of the launch.
 
 **Options** is closed at first and shows its values in one line:
 
-- **Coordinator:** the Agent Profile. The sheet starts with the last one used here.
+- **Coordinator:** the Agent Profile. The sheet starts with the last one used here. It lists only Profiles whose
+  sessions Prowl can continue. With none, the sheet says why and opens the settings of the Profiles.
 - **Where:** "Let It Decide" with the list of repositories, all selected; or the current worktree. The second one starts
   one Mission with a lead there and no coordinator, and the profile is the one of the lead. If a Mission uses this
   worktree, Start is disabled and the line names that Mission.
@@ -205,6 +209,9 @@ The sheet closes, the Missions page shows the new row, and its pane opens on the
 | The coordinator is gone and has a session, as after a restart, and its work is not completed | Problem, with the reason | **Resume** |
 | The lead of a new Mission ends after its pane opened | Problem in the row of that Mission | The buttons of 037 |
 | `mission start` of the coordinator fails, for example because the worktree cannot be made or the lead has no pane | No row stays: the coordinator gets the error and decides | Read it in the pane |
+
+The buttons are in the row while the state is a problem or completed. The context menu always has those that apply.
+**Remove** asks first. The pane opens only when the person still looks at the same place as at the start.
 
 A refusal before the launch stays in the sheet with its reason. For one Mission in the current worktree this includes a
 worktree in use and the limit of live panes. A coordinator does not count for that limit.
@@ -422,7 +429,7 @@ Know these effects:
 - **The card says it.** Only a session with these values reads: it has no network, and it must report a step that fails
   for this reason to its lead or its parent, not skip it. A resumed session sees it with `prowl mission card`.
 - **The fix is a setting of the person:** permit the network in Codex (`network_access = true` in
-  `[sandbox_workspace_write]`). Prowl then adds nothing. The New Mission form says this when a selected Profile gets
+  `[sandbox_workspace_write]`). Prowl then adds nothing. The New Mission form says this when an enabled Profile gets
   the values: "Codex has no network access here. Installing dependencies, git push and gh will fail. To permit them,
   allow network access in Codex." It is a hint, and the Mission can still start (B18b).
 

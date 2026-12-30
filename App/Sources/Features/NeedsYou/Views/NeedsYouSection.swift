@@ -5,6 +5,7 @@ import SwiftUI
 /// The open items of the person, above the notifications. A view of them closes none.
 struct NeedsYouSection: View {
   let store: StoreOf<NeedsYouFeature>
+  let items: [NeedsYouItem]
   /// The popover opens on hover. Until a click pins it, no field can take the keyboard from the terminal.
   let isPinned: Bool
   /// Pins the popover, so it stays open while the person writes.
@@ -14,9 +15,7 @@ struct NeedsYouSection: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Text("Needs You")
-        .font(.headline)
-      ForEach(store.items, id: \.version) { item in
+      ForEach(items, id: \.version) { item in
         NeedsYouRow(
           item: item,
           draft: Binding(
@@ -41,8 +40,46 @@ struct NeedsYouSection: View {
           onOpenPane: { store.send(.openPaneTapped(version: item.version)) },
           onDismiss: { store.send(.dismissTapped(version: item.version)) }
         )
-        if item.version != store.items.last?.version { Divider() }
+        if item.version != items.last?.version { Divider() }
       }
+    }
+  }
+}
+
+/// The results that nobody settled in time, closed at first. They give the bell no color (docs-ai 103.050).
+struct OldResultsSection: View {
+  let store: StoreOf<NeedsYouFeature>
+  let isPinned: Bool
+  let onEdit: () -> Void
+  @State private var isExpanded = false
+
+  var body: some View {
+    let items = store.old
+    VStack(alignment: .leading, spacing: 12) {
+      Button {
+        // The popover changes its size below the pointer, so it must not close when the pointer leaves it.
+        onEdit()
+        isExpanded.toggle()
+      } label: {
+        HStack(spacing: 6) {
+          Image(systemName: "chevron.right")
+            .font(.caption2.weight(.semibold))
+            .rotationEffect(.degrees(isExpanded ? 90 : 0))
+            .accessibilityHidden(true)
+          Text("Older Results")
+          Text(items.count, format: .number)
+            .monospacedDigit()
+          Spacer(minLength: 0)
+        }
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+        .contentShape(.rect)
+      }
+      .buttonStyle(.plain)
+      .help(isExpanded ? "Hide the older results" : "Show results that waited for a day without a decision")
+      .accessibilityValue(isExpanded ? Text("Expanded") : Text("Collapsed"))
+      .accessibilityIdentifier("needs-you-older")
+      if isExpanded { NeedsYouSection(store: store, items: items, isPinned: isPinned, onEdit: onEdit) }
     }
   }
 }

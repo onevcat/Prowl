@@ -91,8 +91,11 @@ struct MissionCoordinatorRowView: View {
   let missionCount: Int
   let isOpen: Bool
   let isSelected: Bool
+  let isActing: Bool
+  let failure: String?
   let onTap: () -> Void
   let onToggle: () -> Void
+  let onAct: (MissionCoordinatorAction) -> Void
 
   var body: some View {
     MissionRowFrame(isSelected: isSelected, isHighlighted: false) {
@@ -103,17 +106,40 @@ struct MissionCoordinatorRowView: View {
       ) {
         MissionAgentIcon(profileID: row.profileID, runtime: row.runtime)
       } place: {
-        if missionCount == 1 {
-          Text("Coordinator · 1 Mission")
-        } else {
-          Text("Coordinator · \(missionCount) Missions")
-        }
+        Text(verbatim: place)
+          .lineLimit(1)
+          .truncationMode(.middle)
         Spacer(minLength: 0)
+      }
+      if isOpen || failure != nil || row.rank == .problem {
+        MissionCoordinatorActions(row: row, isActing: isActing, failure: failure, onAct: onAct)
+          .padding(.leading, MissionRowLayout.textLeading)
+          .padding(.trailing, MissionRowLayout.trailing)
+      }
+    }
+    .contextMenu {
+      ForEach(row.actions, id: \.self) { action in
+        Button(action.label) { onAct(action) }
+          .disabled(isActing)
       }
     }
   }
 
-  private var name: String {
+  /// Two coordinators can have the same Profile, so the request is the better name.
+  private var name: String { row.title ?? agent }
+
+  private var place: String {
+    let count =
+      switch missionCount {
+      case 0: String?.none
+      case 1: String(localized: "1 Mission")
+      default: String(localized: "\(missionCount) Missions")
+      }
+    return [String(localized: "Coordinator"), row.title == nil ? nil : agent, count]
+      .compactMap(\.self).joined(separator: " · ")
+  }
+
+  private var agent: String {
     globalSettings.agentProfiles.first { $0.id.uuidString == row.profileID }?.name
       ?? row.runtime.map { AgentProfileRuntime(rawValue: $0).map(AgentRuntimeAdapterRegistry.displayName(for:)) ?? $0 }
       ?? String(localized: "Coordinator")
@@ -224,7 +250,7 @@ private struct MissionRowHeader<Icon: View, Place: View>: View {
 
   /// The words are there only when the person must act. The shape of the mark says the same.
   private var reasonText: Text {
-    guard rank.needsPerson else { return Text(verbatim: reason) }
+    guard rank.needsPerson || rank == .oldResult else { return Text(verbatim: reason) }
     let state = Text(verbatim: rank.label).fontWeight(.semibold).foregroundStyle(rank.style)
     return Text("\(state) · \(Text(verbatim: reason))")
   }

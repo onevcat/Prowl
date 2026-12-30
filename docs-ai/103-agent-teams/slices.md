@@ -933,6 +933,9 @@ Neither holds a slice: B16 and B17 show what the store has.
   failure keeps the text. The focus goes to the pane of the coordinator only when the person did not select something
   different meanwhile. By hand: one text for two real repositories with Claude Code and with Codex.
 
+Two pull requests: first the sheet for a coordinator and the buttons in its row, then one Mission in the current
+worktree.
+
 #### B20 — The coordinator asks the person
 
 It comes right after B19, but needs only B18b. Without it, a question of the coordinator while its Missions run can
@@ -1396,7 +1399,7 @@ of a saved team.
   last Mission of a worktree closes, Prowl decides again from the facts of that moment, with the
   check of [100](../100-merged-worktree-cleanup/002-lossless-selection.md). An action of the
   person on a guarded worktree offers to close the Missions first. Before an automatic delete of
-  an archived worktree, Prowl makes the risk check again.
+  an archived worktree, Prowl makes the [risk check](049-automatic-worktree-cleanup.md) again.
 - **Verify.** Scenario `merged-while-working`, more variants: after the merge, a file is changed
   or a different branch is checked out, and a timer closes the Mission: the worktree stays. With
   two Missions, the close of the first one changes nothing. With no risk, the close of the last

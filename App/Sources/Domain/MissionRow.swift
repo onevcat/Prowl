@@ -26,6 +26,8 @@ nonisolated struct MissionRow: Equatable, Identifiable, Sendable {
   var resultBlocker: String?
   /// The person started it in New Mission, and it does not run yet.
   var isNewStart = false
+  /// Only a result waits, and its reminder had its time.
+  var isQuiet = false
   /// A quiet line, never a reason to move the row or call the person.
   var closeNotice: MissionCloseNotice?
 

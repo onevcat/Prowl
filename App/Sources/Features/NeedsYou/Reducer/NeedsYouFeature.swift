@@ -25,6 +25,13 @@ struct NeedsYouFeature {
     var answeredInRow: Set<String> = []
     /// The item that the popover must show. It stays until a popover has it.
     var shown: String?
+    /// The rows of the section for old results. A row does not change its section while the person uses it.
+    var oldVersions: Set<String> = []
+
+    var current: [NeedsYouItem] { items.filter { !oldVersions.contains($0.version) } }
+    var old: [NeedsYouItem] { items.filter { oldVersions.contains($0.version) } }
+    /// The bell has its color only then.
+    var callsPerson: Bool { items.contains { !$0.isQuiet } }
 
     /// The answer went to nobody, and no answer is possible.
     func isLost(_ item: NeedsYouItem) -> Bool {
@@ -46,6 +53,19 @@ struct NeedsYouFeature {
       writing.remove(version)
       answeredInRow.remove(version)
       if shown == version { shown = nil }
+      oldVersions.remove(version)
+    }
+
+    private func isInUse(_ version: String) -> Bool {
+      drafts[version] != nil || failures[version] != nil || sending.contains(version) || confirming.contains(version)
+        || writing.contains(version)
+    }
+
+    fileprivate mutating func sortOutOldResults() {
+      oldVersions = Set(
+        items.filter { item in
+          item.isQuiet && !isLost(item) && (oldVersions.contains(item.version) || !isInUse(item.version))
+        }.map(\.version))
     }
 
     /// One item has one row, so its new version takes the draft of the old one. The person must send it again.
@@ -109,6 +129,7 @@ struct NeedsYouFeature {
         state.renewed.formIntersection(versions)
         state.writing.formIntersection(versions)
         if state.shown.map(open.contains) == false { state.shown = nil }
+        state.sortOutOldResults()
         return .none
 
       case .draftChanged(let version, let text):
@@ -183,6 +204,7 @@ struct NeedsYouFeature {
 
       case .popoverClosed:
         state.confirming = []
+        state.sortOutOldResults()
         return .none
 
       case .openPaneTapped(let version):

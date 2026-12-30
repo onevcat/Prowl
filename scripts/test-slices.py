@@ -12,6 +12,7 @@ import re
 
 # Only helpers are compiled more than once. A new file is a test by default.
 SUPPORT = {
+    "ArchiveTestSupport.swift",
     "CoordinationStore+TestSupport.swift", "GitExecutable+Testing.swift", "HeldLookup.swift",
     "MirrorTestDefaults.swift",
     "MirrorTestPort.swift", "MissionGuardWorld.swift", "MissionTeamFixture.swift", "MissionTrace.swift",

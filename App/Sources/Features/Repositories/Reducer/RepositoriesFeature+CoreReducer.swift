@@ -4,6 +4,12 @@ import IdentifiedCollections
 import SwiftUI
 
 extension RepositoriesFeature {
+  private func place(_ selection: SidebarSelection?, _ worktreeID: Worktree.ID?) async -> PersonPlace {
+    let shown = selection == .canvas ? await terminalClient.canvasFocusedWorktreeID() : worktreeID
+    guard let shown else { return .init(selection: selection, surfaceID: nil) }
+    return .init(selection: selection, surfaceID: await terminalClient.selectedSurfaceID(shown))
+  }
+
   private func showPane(_ pane: AgentPane, state: inout State) -> Effect<Action> {
     if state.isShowingCanvas {
       requestCanvasFocus(.tab(pane.tabID), openedWorktreeID: pane.worktreeID, state: &state)
@@ -54,6 +60,31 @@ extension RepositoriesFeature {
       return showPane(pane, state: &state)
 
     case .missions(.delegate(.openPane(let pane))):
+      return showPane(pane, state: &state)
+
+    case .missions(.delegate(.newMissionRequested(let retryID))):
+      let repositories = state.newMissionRepositories
+      return .send(.missions(.newMissionOffered(repositories, retrying: retryID)))
+
+    case .missions(.delegate(.newMissionSaved(let start))):
+      return .run { [selection = state.selection, worktreeID = state.selectedTerminalWorktree?.id] send in
+        await send(.newMissionPlaceRead(.init(start: start, place: await place(selection, worktreeID)), pane: nil))
+      }
+
+    case .missions(.delegate(.newMissionOpened(let pane, let start))):
+      return .run { [selection = state.selection, worktreeID = state.selectedTerminalWorktree?.id] send in
+        await send(.newMissionPlaceRead(.init(start: start, place: await place(selection, worktreeID)), pane: pane))
+      }
+
+    case .newMissionPlaceRead(let origin, let pane):
+      // The person started one more while the agent started.
+      guard origin.start == state.missions.newMissionStart else { return .none }
+      guard let pane else {
+        state.newMissionOrigin = origin
+        return .none
+      }
+      // The person selected something different.
+      guard state.newMissionOrigin == origin else { return .none }
       return showPane(pane, state: &state)
 
     case .activeAgents(.markAsReadTapped(let id)):
@@ -151,6 +182,10 @@ extension RepositoriesFeature {
       return .none
 
     case .setArchivedAutoDeletePeriod(let period, let initialTargets):
+      if period != state.archivedAutoDeletePeriod {
+        state.archiveInspections.removeAll()
+        state.archiveHolds.removeAll()
+      }
       state.archivedAutoDeletePeriod = period
       guard let period else { return .none }
       guard let initialTargets else { return .send(.autoDeleteExpiredArchivedWorktrees) }
@@ -167,22 +202,10 @@ extension RepositoriesFeature {
         })
 
     case .deleteExpiredArchivedWorktree(let target, let period):
-      // Recheck membership immediately before entering the existing deletion path. An accepted
-      // snapshot must not delete a worktree that was unarchived or removed in the meantime.
-      guard state.archivedAutoDeletePeriod == period,
-        state.expiredArchivedWorktrees(for: period, now: now).contains(where: {
-          $0.worktree.id == target.worktreeID && $0.repository.id == target.repositoryID
-        })
-      else { return .none }
-      @Shared(.settingsFile) var settingsFile
-      let shouldDeleteBranch =
-        settingsFile.global.deleteBranchOnAutomaticCleanup
-        && state.prowlCreatedWorktreeIDs.contains(target.worktreeID)
-      return reduceWorktreeLifecycle(
-        state: &state,
-        action: .deleteWorktreeConfirmed(
-          target.worktreeID, target.repositoryID, deleteBranch: shouldDeleteBranch, automatic: true
-        ))
+      return inspectArchive(target, period: period, state: &state)
+
+    case .archiveInspected(let check, let outcome):
+      return finishArchiveInspection(check, outcome: outcome, state: &state)
 
     case .sidebarLayoutLoaded(let sidebarLayout):
       state.sidebarLayout = sidebarLayout

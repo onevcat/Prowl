@@ -74,14 +74,25 @@ final class MissionList {
     waitForLaunchEnd()
     do {
       try readEvents(in: store)
+      var quiet: Set<String> = []
       let missions = try store.openMissions().map { mission in
-        (mission, try store.missionFacts(of: mission, needsYou: store.needsYouWithoutText(in: mission.id)))
+        let items = try store.needsYouWithoutText(in: mission.id)
+        // Only the app has an item for an automatic pause.
+        if !items.isEmpty, items.allSatisfy(\.isQuiet), !store.pauses.automatic.contains(mission.id) {
+          quiet.insert(mission.id)
+        }
+        return (mission, try store.missionFacts(of: mission, needsYou: items))
       }
       let needed = missions.filter(\.1.needsParent).map(\.0.parent)
       timers.beginRead(missions.map(\.0))
       let current = try missions.compactMap { mission, facts in
         // An agent that one of its Missions needs does not wait, also when a different one still runs.
-        try row(for: mission, facts, waitingParent: needed.contains(mission.parent) ? nil : mission.parent, in: store)
+        var row = try row(
+          for: mission, facts, waitingParent: needed.contains(mission.parent) ? nil : mission.parent, in: store)
+        // A prompt in a pane calls the person, also when the reason of the row is the result.
+        let hasPrompt = row?.prompts.isEmpty == false
+        row?.isQuiet = quiet.contains(mission.id) && facts.gateAttention == nil && !hasPrompt
+        return row
       }
       let parents = try coordinators(of: missions.map(\.0), in: store)
       scheduleCloseTimers()
