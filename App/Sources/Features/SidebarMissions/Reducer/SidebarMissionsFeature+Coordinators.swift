@@ -97,8 +97,14 @@ extension SidebarMissionsFeature {
       return .send(.delegate(.newMissionRequested(retrying: id)))
     case .resume(let agentID):
       guard state.recovering.insert(id).inserted else { return .none }
-      return .run { send in
-        await send(.coordinatorActFinished(id, failure: await terminalClient.resumeAgent(agentID)?.coordinatorMessage))
+      // As a start: the new pane opens when the person stayed in the same place.
+      state.newMissionStart += 1
+      return .run { [start = state.newMissionStart] send in
+        await send(.delegate(.newMissionSaved(start: start)))
+        let failure = await terminalClient.resumeAgent(agentID)
+        await send(.coordinatorActFinished(id, failure: failure?.coordinatorMessage))
+        guard failure == nil, let pane = await terminalClient.agentPane(agentID) else { return }
+        await send(.delegate(.newMissionOpened(pane, start: start)))
       }
     case .remove:
       state.removal = .removal(of: row)

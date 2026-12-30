@@ -267,6 +267,10 @@ session. The Missions page shows the coordinator from the submit of the form. Th
   New Mission stays, because the person started it.
 - **Resume** after a restart is `agents resume`, also when the coordinator has no Mission. `mission resume` starts it
   first when one of its Missions is resumed, as before ([037](037-resume-tree.md)).
+- **Resume in the row shows the new pane** when the person did not go to a different place meanwhile, as a start does.
+- **A restart restores no tab in the folder of the coordinators.** A resume uses a new tab, and only the row of a
+  coordinator goes to this folder, so a restored shell would stay for good. A shell that the person opened there is
+  not restored either.
 
 The columns of `missions` are sufficient. The database keeps its version.
 

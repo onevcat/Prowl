@@ -121,7 +121,8 @@ folder, branch and start time. **Show All** lists every one of them.
   agents started from a [profile](agent-profiles.md), with a known session. An idle agent counts too. An
   agent whose pane you closed, or that stopped before an earlier launch, does not count, so
   `prowl agents --gone` can list more.
-- The number goes down with each resumed agent. The notice goes away at zero, or for the rest of this
+- The number goes down with each resumed agent, and with each one whose Mission you close or whose coordinator you
+  remove. The notice goes away at zero, or for the rest of this
   launch when you click **×**.
 - If the panel is hidden, it stays hidden, and the toolbar shows the number one time for some seconds. Open the
   panel to see the notice.

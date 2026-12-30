@@ -1006,10 +1006,13 @@ struct WorktreeTerminalManagerTests {
     #expect(event == .layoutRestoreFailed(message: "Saved terminal layout was invalid and has been reset"))
   }
 
-  @Test func restoreLayoutSnapshotSkipsMissingWorktrees() async throws {
+  /// The folder of the coordinators is there, but a coordinator continues in a new tab.
+  @Test(arguments: [false, true])
+  func restoreLayoutSnapshotSkipsMissingWorktrees(isCoordinatorFolder: Bool) async throws {
     let clearCount = LockIsolated(0)
     let available = makeWorktree()
-    let missingID = "/tmp/missing/main"
+    let coordinators = try #require(Repository.coordinatorFolder.terminalWorktree)
+    let missingID = isCoordinatorFolder ? coordinators.id : "/tmp/missing/main"
     func snapshotWorktree(_ worktreeID: String) -> TerminalLayoutSnapshotPayload.SnapshotWorktree {
       let tabID = UUID().uuidString
       return TerminalLayoutSnapshotPayload.SnapshotWorktree(
@@ -1041,7 +1044,7 @@ struct WorktreeTerminalManagerTests {
     )
     let stream = manager.eventStream()
 
-    await manager.restoreLayoutSnapshot(from: [available])
+    await manager.restoreLayoutSnapshot(from: isCoordinatorFolder ? [coordinators, available] : [available])
 
     let event = await nextEvent(stream) { event in
       switch event {
@@ -1050,6 +1053,7 @@ struct WorktreeTerminalManagerTests {
       }
     }
 
+    #expect(manager.stateIfExists(for: missingID) == nil)
     // The selected worktree was skipped, so the selection falls back to the default.
     #expect(event == .layoutRestored(selectedWorktreeID: nil))
     #expect(clearCount.value == 0)
