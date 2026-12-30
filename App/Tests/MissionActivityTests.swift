@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import GhosttyKit
 import ProwlCLIShared
@@ -128,5 +129,46 @@ struct MissionActivityTests {
     try fixture.restart()
     #expect(try fixture.store.missionActivityVersion(of: id) == baseline)
     #expect(try fixture.store.missionHumanInputVersion(of: id) == person)
+  }
+
+  @Test func aShortTurnCountsEvenWhenNoWorkingStateWasObserved() async throws {
+    let fixture = try MissionTeamFixture()
+    let id = try await fixture.start(from: fixture.person).mission.id
+    let lead = try fixture.pane(of: "lead", in: id)
+    let store = fixture.store
+    let original = try #require(try store.missionActivityVersion(of: id))
+    let person = try #require(try store.missionHumanInputVersion(of: id))
+    func finish(_ turn: String) throws -> UUID {
+      fixture.queue.hookEndedTurn(
+        lead.uuidString, turn: .init(session: "test", id: turn, hookStartedAt: .now), end: .finished)
+      return try #require(try store.missionActivityVersion(of: id))
+    }
+    let first = try finish("one")
+    #expect(first != original)
+    #expect(try finish("one") == first)
+    #expect(try finish("two") != first)
+    #expect(try store.missionHumanInputVersion(of: id) == person)
+  }
+
+  @Test func aModifierAloneIsNotAnEditButReturnAndControlCAreInput() throws {
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let view = GhosttySurfaceView(
+      runtime: GhosttyRuntime(configSource: .file(path: "/dev/null")), workingDirectory: home,
+      context: GHOSTTY_SURFACE_CONTEXT_TAB, environment: ["HOME": home.path, "ZDOTDIR": home.path], command: "/bin/cat")
+    defer { view.closeSurface() }
+    try #require(view.surface != nil)
+    var count = 0
+    view.onPersonInput = { count += 1 }
+    let command = NSEvent.keyEvent(
+      with: .flagsChanged, location: .zero, modifierFlags: [.command], timestamp: 0, windowNumber: 0,
+      context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 55)
+    view.flagsChanged(with: try #require(command))
+    #expect(count == 0)
+    try #require(view.submitLine())
+    #expect(count == 1)
+    try #require(view.sendCLIKeyToken("ctrl-c"))
+    #expect(count == 2)
   }
 }
