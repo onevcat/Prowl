@@ -647,6 +647,32 @@ struct AgentObservationTests {
     #expect(channel.state == .verifiedLive)
   }
 
+  /// The display never shows this short turn, so only the hook ends the text of the person (docs-ai 103.042).
+  @Test func theHookOfAShortTurnEndsTheTextOfThePerson() throws {
+    let fixture = makeFixture()
+    let table = AgentNativeHookDecoder.nativeEvents(for: .claude)
+    let caller = try registerRelayedRuntime(.claude, table: table, fixture: fixture)
+    fixture.state.surfaceAgentStates[fixture.surfaceID]?.state = .idle
+    func stop(_ turn: String, startedAt: Date) -> AgentSignalBinding? {
+      let signal = AgentNativeHookSignal(
+        event: .turnEnded, nativeEvent: "Stop", cwd: "/tmp/agent-observation", sessionID: "S1", turnID: turn)
+      let hook = LocalProcessGeneration(pid: 1, startedAt: startedAt)
+      return fixture.manager.recordAgentNativeHook(
+        AgentNativeHookInput(runtime: .claude, token: "token-relayed", signal: signal),
+        caller: CallerPane(
+          worktreeID: caller.worktreeID, surfaceID: caller.surfaceID, processAncestry: caller.processAncestry + [hook]))
+    }
+    func textTime() -> Date? { fixture.state.turnAuthors[fixture.surfaceID]?.textTime }
+
+    #expect(stop("1", startedAt: .now) == .current)
+    fixture.state.notePersonSubmit(hadText: true, surfaceID: fixture.surfaceID)
+    // A second report of the turn before the text ends nothing.
+    #expect(stop("1", startedAt: .now + 1) == .current)
+    #expect(textTime() != nil)
+    #expect(stop("2", startedAt: .now + 1) == .current)
+    #expect(textTime() == nil)
+  }
+
   /// OpenCode declares no SessionStart (its session is created lazily and `/new` / resume emit
   /// nothing), so like Codex the first ordinary event verifies and a new id rotates.
   @Test func opencodeIsNonAnnouncingSoTheFirstIdleVerifiesAndANewSessionRotates() throws {

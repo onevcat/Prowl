@@ -2017,7 +2017,7 @@ def mission_effects(steps):
             briefs.add(alias)
             tasks[alias], holders[alias] = "pending", "lead"
             events += [["bound", alias], ["task.delivered", alias], ["task.read", alias]]
-        elif op in ("refuse-accept", "self-accept", "stale", "abandon"):
+        elif op in ("refuse-accept", "self-accept", "think", "stale", "abandon"):
             require(tasks[args[0]] == ("pending" if op in ("stale", "abandon") else "completed"), (op, args))
         else:
             require(op in BOUNDARY_STEPS or op == "archive"
@@ -2493,8 +2493,18 @@ class MissionReplay(InboxCommands):
         number, submission = map(str, self.tasks[alias])
         return [self.ids[alias], "--assignment", number, "--submission", submission]
 
-    def self_accept(self, alias):
-        """The lead says in the turn of its result that the person decided. Nobody typed after the result."""
+    def think(self, alias):
+        """The person types text that is no decision. The display does not show the short turn, only the hook ends it.
+        Then the lead starts a turn by itself."""
+        self.end_turn("lead")
+        self.write_script("lead", "Let me think", [["state", "done"]])
+        self.app.send(self.panes["lead"], "Let me think")
+        self.last_send["lead"] = time.monotonic()
+        self.state("lead", "done")  # Waits for the hook of this turn.
+        self.self_accept(alias, "typed nothing in this turn")
+
+    def self_accept(self, alias, reason):
+        """The lead says that the person decided, but nobody typed about this result in the present turn."""
         before = self.status()["tasks"]
         path = self.app.logs / self.panes["lead"] / "commands.jsonl"
         start = len(command_results(path))
@@ -2502,7 +2512,7 @@ class MissionReplay(InboxCommands):
         self.app.send_control(self.panes["lead"], "own")
         result, = wait_for("The lead got no answer", lambda: command_results(path)[start:])
         error = result.get("error", {})
-        require(error.get("code") == "MISSION_NOT_PERMITTED" and "before you sent this result" in error["message"], result)
+        require(error.get("code") == "MISSION_NOT_PERMITTED" and reason in error["message"], result)
         require(self.status()["tasks"] == before, "A refused decision changed a task")
 
     def pass_decision(self, op, alias):
@@ -3025,7 +3035,9 @@ class MissionReplay(InboxCommands):
                 self.for_person = None
                 self.check_person()
         elif op == "self-accept":
-            self.self_accept(*args)
+            self.self_accept(*args, "before you sent this result")
+        elif op == "think":
+            self.think(*args)
         elif args[1:] == ("lead",):
             self.pass_decision(op, args[0])
         else:

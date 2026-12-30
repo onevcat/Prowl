@@ -51,10 +51,8 @@ private final class MissionTracePlayer {
   /// These steps add no event to the log of the team.
   static let silentSteps: Set = [
     "type", "end", "ask", "reply", "forward", "message", "read", "refused", "refuse-accept", "stale", "abandon",
-    "self-accept", "limit", "allow", "refuse", "shell", "other", "workflow", "fill", "refuse-close", "archive", "tell",
-    "stays",
-    "paused-child", "permission", "prompt-again",
-    "stranger",
+    "self-accept", "think", "limit", "allow", "refuse", "shell", "other", "workflow", "fill", "refuse-close", "archive",
+    "tell", "stays", "paused-child", "permission", "prompt-again", "stranger",
   ]
 
   let team: MissionTeamFixture
@@ -344,7 +342,8 @@ private final class MissionTracePlayer {
     case "archive":
       // The guard of the worktree asks for the open Missions.
       #expect(try team.store.openMissions().isEmpty)
-    case "self-accept":
+    case "self-accept", "think":
+      if step[0] == "think" { team.personText = [:] }
       let (id, task) = (try #require(ids[step[1]]), try #require(tasks[step[1]]))
       let before = try team.tasks(mission)
       let input = TaskInput(

@@ -18,6 +18,10 @@ prowl task return <id> --assignment <n> --submission <n> --reason - --from-perso
    That is correct for a reminder and too wide here. So `PaneTurnAuthor.textTime` ends with the turn. Text that comes
    while the lead works also counts in the next turn, because the runtime can keep it until then.
 
+The display and the hooks of the runtime both report the ends of turns, and each one can miss some: the display does not
+see a very short turn, and no hook comes for a turn that the person stopped. So both count, and a turn that both report
+counts one time. A hook that started before the text is late and does not count.
+
 Prowl does not know what the text means. The flag is the statement of the lead that the person decided. Without the
 flag the command is refused as before, and the error names the flag.
 
@@ -43,6 +47,8 @@ The events of the decision have the actor `person via pane:<pane ID>`. A decisio
 - **A result for an agent stays with that agent**, also when the person types to the lead below it. Otherwise the
   parent would work with a decision that it did not make.
 - Prowl keeps the time only in memory. After a restart the person must type again.
+- Only the hooks of a runtime that names its turns count here, because the others can report one turn two times. With the
+  other runtimes, text can stay for one turn more after a turn that the display did not see.
 - Some input is no text for Prowl: an old prompt that an arrow key shows again, and a choice in a prompt of the agent.
 - A lead that misunderstands the person, or does not tell the truth, passes the check. The record shows only that the
   decision came through the lead.
@@ -51,8 +57,8 @@ The events of the decision have the actor `person via pane:<pane ID>`. A decisio
 ## Tests
 
 `PersonDecisionTests` has the rules, and `PaneTurnAuthorTests` and `MissionReminderTests` have the time of the text. The
-scenario `person-decides` uses real panes: the lead tries to accept its own result, the person returns it, and then
-accepts the next one.
+scenario `person-decides` uses real panes: the lead tries to accept its own result, also after a
+short turn that only a hook reports. The person returns it, and then accepts the next one.
 
 A walk with a real small model had these messages of the person: "looks fine, let me think" (no decision), a request for
 one more line (a return), "ok, accepted" (an accept), and the same words while the lead still worked (an accept).

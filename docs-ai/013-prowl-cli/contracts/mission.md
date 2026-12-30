@@ -226,8 +226,8 @@ Prowl refuses the flag with `MISSION_NOT_PERMITTED` when:
 - an agent gave the brief;
 - the present turn has no text that the person typed, or that text is older than the result.
 
-Without the flag the lead gets `DISPATCH_SOURCE_MISMATCH`. The events of the decision have the actor
-`person via pane:<pane ID>`.
+A person who runs the command in a shell decides as usual, and the flag changes nothing there. Without the flag the lead
+gets `DISPATCH_SOURCE_MISMATCH`. The events of the decision have the actor `person via pane:<pane ID>`.
 
 **Open work.** Prowl refuses the report with `MISSION_OPEN_WORK` while the Mission has open work.
 `error.details.open_work` lists it:

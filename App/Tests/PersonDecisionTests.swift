@@ -81,6 +81,12 @@ struct PersonDecisionTests {
     #expect(error?.code == CLIErrorCode.dispatchAlreadyCompleted)
     let command = "prowl task return \(brief) --assignment 1 --submission 1 --reason - --from-person"
     #expect(error?.message.contains(command) == true)
+    // A decided result has nothing to return.
+    #expect(await decide(.accept, fromPerson: nil, pane: team.person).ok)
+    let late = MissionInput.report(
+      .init(kind: .result, outcome: .succeeded, summary: "Shipped with a test", task: brief, assignment: 1))
+    let lateError = await team.run(late, from: lead).error
+    #expect(lateError != nil && lateError?.message.contains("prowl task return") == false)
   }
 
   /// The person asks for the work, and the lead does it, submits it and accepts it in that turn.

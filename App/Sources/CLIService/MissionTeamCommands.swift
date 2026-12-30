@@ -481,7 +481,7 @@ final class MissionTeamCommands {
   /// The person asks for a change, and the lead sends a new result without the return.
   private func waitingResult(_ id: String) -> any Error {
     guard let task = tasks.snapshot(dispatchID: id)?.binding?.task, task.giver == TaskParty.person.stored,
-      let submission = task.number
+      task.decision == nil, let submission = task.number
     else { return AgentDispatchStoreError.alreadyCompleted }
     return CommandFailure(
       CLIErrorCode.dispatchAlreadyCompleted,

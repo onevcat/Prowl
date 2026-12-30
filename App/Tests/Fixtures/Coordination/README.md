@@ -143,6 +143,7 @@ agent. A second role is an agent in no Mission. The members are new panes, and `
 | `["type", "lead"]` | The person types into the pane of the lead. No event. |
 | `["done", alias]`, `["report", alias]` | The holder submits a task, or the lead submits a brief. A new alias in `report` is a brief that the command opens. |
 | `["accept", alias]`, `["return", alias]` | The giver decides. With a third item `parent`, the parent decides, and that answers the question of `limit`. With `lead`, the person types into the pane of the lead, and the lead uses `--from-person`. |
+| `["think", brief]` | The person types text that is no decision, and that short turn ends. The lead then uses `--from-person` in a turn that it starts by itself, and Prowl refuses it. No event. |
 | `["self-accept", brief]` | The lead uses `--from-person` in the turn of its result, and Prowl refuses it. No event. |
 | `["close", member]` | The person closes the pane. The pending task of the member becomes `interrupted`, and the agent that gives work to it reads one notice. |
 | `["resume", member]` | That agent runs `mission assign <member> --resume`. The interrupted task comes back at the next assignment, with the results that arrived meanwhile. |

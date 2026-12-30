@@ -86,6 +86,52 @@ struct PaneTurnAuthorTests {
     #expect(author.textTime == nil)
   }
 
+  /// The display does not see a very short turn.
+  @Test func aHookEndsTheTextOfAShortTurn() {
+    let now = Date.now
+    var author = PaneTurnAuthor()
+    author.personSubmitted(isResting: true, textTime: now)
+    // The end of the turn before the text comes late.
+    author.hookEndedTurn(startedAt: now - 1)
+    #expect(author.textTime == now)
+    author.hookEndedTurn(startedAt: now + 1)
+    #expect(author.isPerson && author.textTime == nil)
+  }
+
+  private enum Signal { case start, rest, hook }
+
+  /// The person types in a turn. The seconds of a hook tell when it started, and it can come late.
+  private func hasText(after signals: [(Signal, TimeInterval)]) -> Bool {
+    let now = Date.now
+    var author = PaneTurnAuthor()
+    author.personSubmitted(isResting: false, textTime: now)
+    for (signal, seconds) in signals {
+      switch signal {
+      case .start: author.turnStarted()
+      case .rest: author.turnEnded(at: now + seconds)
+      case .hook: author.hookEndedTurn(startedAt: now + seconds)
+      }
+    }
+    return author.textTime != nil
+  }
+
+  @Test func aTurnThatBothSourcesReportCountsOneTime() {
+    #expect(hasText(after: [(.hook, 1), (.rest, 2)]))
+    #expect(hasText(after: [(.rest, 2), (.hook, 1)]))
+    // The next turn, also from both.
+    #expect(!hasText(after: [(.hook, 1), (.rest, 2), (.start, 3), (.hook, 4)]))
+    #expect(!hasText(after: [(.rest, 2), (.hook, 1), (.start, 3), (.rest, 5)]))
+    // The display does not rest between the two turns.
+    #expect(!hasText(after: [(.hook, 1), (.hook, 2)]))
+  }
+
+  /// No hook comes for a turn that the person stopped, and the display does not see a short one.
+  @Test func eachSourceCanReportADifferentTurn() {
+    #expect(!hasText(after: [(.rest, 1), (.hook, 2)]))
+    #expect(!hasText(after: [(.hook, 1), (.rest, 2), (.start, 3), (.rest, 4)]))
+    #expect(!hasText(after: [(.rest, 1), (.start, 2), (.rest, 3)]))
+  }
+
   @Test func theLastTextCounts() {
     let now = Date.now
     var author = PaneTurnAuthor()
