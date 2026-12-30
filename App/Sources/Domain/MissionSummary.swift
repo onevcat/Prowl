@@ -226,6 +226,12 @@ nonisolated extension MissionFacts {
   typealias Reason = MissionSummary.Reason
 
   private var brief: Task? { tasks.last(where: \.isBrief) }
+  /// The accept stays in force if the lead works again, but the idle interval does not.
+  var isIdleAfterAccept: Bool {
+    state == .completed && brief?.state == .accepted && pause == nil && running == nil && openWork.isEmpty
+      && questions.isEmpty && items.isEmpty && !members.contains { $0.activity.isBlocked }
+  }
+
   private var parts: [Task] { tasks.filter { !$0.isBrief && !$0.isOfChildMission } }
 
   private func parties(where condition: (MemberActivity) -> Bool) -> [Party] {
