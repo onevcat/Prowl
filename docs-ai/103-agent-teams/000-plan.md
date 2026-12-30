@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | In progress. Release 1 shipped in v2026.12.27 and is accepted (G1). Releases 2 to 5 are planned; the next slice is B1a |
 | **Anchor date** | 2026-12-20 |
-| **Primary PRs** | #1251 (this plan), #1256 (a team as a lasting place). See also #1336 [coordination receipts](033-coordination-receipts.md). The PRs of each slice are in the **Status** column of [slices.md](slices.md) |
+| **Primary PRs** | #1251 (this plan), #1256 (a team as a lasting place). See also #1336 [coordination receipts](033-coordination-receipts.md) and [recently closed Missions](043-recently-closed-missions.md). The PRs of each slice are in the **Status** column of [slices.md](slices.md) |
 | **Related** | [053-agent-profiles](../053-agent-profiles/000-plan.md), [063-agent-workflows](../063-agent-workflows/000-plan.md), [064-agent-completion-signals](../064-agent-completion-signals/000-plan.md), [090-agent-composer-adapters](../090-agent-composer-adapters/000-plan.md), [100-merged-worktree-cleanup](../100-merged-worktree-cleanup/000-plan.md), [101-portable-config-directory](../101-portable-config-directory/000-plan.md), [102-config-sync-command](../102-config-sync-command/000-plan.md), `docs/components/cli.md`, `docs/components/workflows.md` |
 
 This entry has four more files:
@@ -132,9 +132,10 @@ learned. A Mission is one piece of work in that place, as a thread is in a chann
    in a Mission becomes a Mission with one seat (a *coordinator*) when it starts its first
    Mission. A coordinator is a node of the tree and nothing more: it uses one level of the
    depth, but it does not count as a live member, its pane is not closed to other agents, and
-   it can speak to agents that are in no Mission, as today. A coordinator is durable: Prowl
-   saves its identity and its native session when it starts its first Mission, and refuses the
-   start when it cannot (the error says how to correct this). Thus an app restart does not cut
+   it can speak to agents that are in no Mission, as today. A coordinator is durable: New
+   Mission saves it before its agent starts, and a different agent is saved when it starts its
+   first Mission. Prowl refuses to start a Mission when it does not know the native session of
+   the coordinator (the error says how to correct this). Thus an app restart does not cut
    the root from its tree.
 3. Only two parties speak across the boundary of a Mission: the parent and the lead. Tasks and
    replies go down. Reports go up, and only the lead sends them. A team file cannot name a
@@ -773,8 +774,9 @@ Mission runs normally; a drill-down does not leave the view.
   commands are outside the channels of a Mission.
 - **Mission summary**: roll-up states needs you, problem, running, waiting, completed.
   "Waiting" is new: a member that ended its turn and waits for another party is not Done.
-- **Sidebar**: one collapsed row for each Mission under its worktree, with member avatars; an
-  agent without a Mission is a row too. The order of worktrees does not change.
+- **Sidebar**: a second page with one flat list of all Missions, the ones that need the person
+  first; a worktree row has only a mark. **New Mission** starts a coordinator from one text. See
+  [045](045-missions-sidebar-and-coordinator.md). The order of worktrees does not change.
 - **Active Agents and Agent Island**: one row for each Mission, not one for each member. The
   counts of the island count rows. Attention cells: items for the person, members on a
   permission prompt, completed Missions.
@@ -868,6 +870,9 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
+- 2026-12-30 — [The Missions page and the coordinator](045-missions-sidebar-and-coordinator.md). The sidebar gets a page
+  for all Missions, and the rows below the worktrees go away. **New Mission** takes one text, and a coordinator splits it
+  into Missions. From the acceptance of release 2 by onevcat.
 - 2026-12-30 — [The decision of the person through the lead](042-decision-through-lead.md). The person can accept or
   return a result with a message in the pane of the lead.
 - 2026-12-29 — [Reminders inside a Mission](039-mission-reminders.md) (B8). A turn that Prowl started makes no reminder.
@@ -1028,3 +1033,4 @@ Mission runs normally; a drill-down does not leave the view.
   See [005-worktree-archive.md](005-worktree-archive.md).
 - Updated 2026-12-29: C3b maps Review Loop verdicts for ad hoc teams. See [041-gate-verdicts.md](041-gate-verdicts.md).
 - Updated 2026-12-29: C3a records and runs submit gates. See [040-gate-attempts.md](040-gate-attempts.md).
+- Updated 2026-12-30: Store close reasons and prepare paged history and reopening for the Missions sidebar. See [043](043-recently-closed-missions.md).

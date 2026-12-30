@@ -1,0 +1,106 @@
+import Foundation
+import ProwlCLIShared
+import Testing
+
+@testable import Prowl
+
+@MainActor
+struct ClosedMissionTests {
+  @Test func historyBelongsToTheProjectAndSurvivesRestart() async throws {
+    let team = try MissionTeamFixture()
+    let first = try await team.start(from: team.person).mission
+    let root = first.worktree.root
+    #expect(try team.store.closedMissions(root: root).isEmpty)
+    _ = try await team.run(.close(id: first.id), from: team.person).get(MissionClosePayload.self)
+    let second = try await team.start(from: team.person).mission
+    do {
+      let guardClient = try MissionWorktreeGuard.checking(#require(team.closer))
+      let confirmation = try #require(try guardClient.protection(for: [second.worktree.id]))
+      #expect(try guardClient.close(confirmation) == nil)
+    }
+    try team.restart()
+    #expect(try team.store.closedMissions(root: root + "other").isEmpty)
+    let latest = try team.store.closedMissions(root: root, limit: 1)
+    let row = try #require(latest.first)
+    #expect(latest.count == 1)
+    #expect(try team.store.closedMissions().map(\.id) == [second.id, first.id])
+    #expect(try team.store.closedMissions().map(\.name) == [row.name, row.name])
+    #expect(row.id == second.id)
+    #expect(row.reason?.kind == "manual")
+    let older = try team.store.closedMissions(root: root, before: row.sequence)
+    #expect(older.map(\.id) == [first.id])
+    #expect(older.first?.reason?.kind == "command")
+  }
+
+  @Test func aReopenInvalidatesThePreviousCloseEvenIfClosedAgain() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission
+    let root = mission.worktree.root
+    _ = try await team.run(.close(id: mission.id), from: team.person).get(MissionClosePayload.self)
+    let old = try #require(try team.store.closedMissions(root: root).first)
+    #expect(try team.store.isCurrentClose(old))
+    _ = try await team.run(.reopen(id: mission.id), from: team.person).get(MissionReopenPayload.self)
+    #expect(try team.store.closedMissions(root: root).isEmpty)
+    #expect(try !team.store.isCurrentClose(old))
+    _ = try await team.run(.close(id: mission.id), from: team.person).get(MissionClosePayload.self)
+    #expect(try !team.store.isCurrentClose(old))
+    let first = try #require(try team.store.closedMissionEvents(old, limit: 1).first)
+    let rest = try team.store.closedMissionEvents(old, after: first.sequence)
+    #expect(rest.last?.sequence == old.sequence)
+    #expect(rest.allSatisfy { $0.sequence > first.sequence && $0.sequence <= old.sequence })
+    #expect(try team.store.closedMissionEvents(old, after: old.sequence).isEmpty)
+    let commands = try #require(team.teamCommands)
+    guard case .failed = await commands.reopenInApp(old) else {
+      Issue.record("Used a stale close")
+      return
+    }
+    let recent = try team.store.closedMissions(root: root)
+    #expect(recent.map(\.id) == [mission.id])
+    #expect(try team.store.closedMissions(root: root, before: recent[0].sequence).isEmpty)
+  }
+
+  @Test func legacyAndFutureReasonsDoNotHideClosedMissions() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission
+    _ = try await team.run(.close(id: mission.id), from: team.person).get(MissionClosePayload.self)
+    let root = mission.worktree.root
+    let row = try #require(try team.store.closedMissions(root: root).first)
+    try team.store.database.run("UPDATE missions SET body = json_remove(body, '$.closeReasons') WHERE id = ?", [row.id])
+    let legacy = try #require(try team.store.closedMissions(root: root).first)
+    #expect(legacy.reason?.kind == "command")
+    #expect(MissionCloseReason(legacyActor: "unknown") == nil)
+    let future = MissionCloseReason(kind: "future", reference: "1", url: "https://example.org/1")
+    try team.store.saveClose(of: row.id, sequence: row.sequence, members: [], reason: future)
+    #expect(try team.store.closedMissions(root: root).first?.reason == future)
+  }
+
+  @Test func simultaneousReopensDoNotStartTheTeamTwice() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission
+    _ = try await team.run(.close(id: mission.id), from: team.person).get(MissionClosePayload.self)
+    let row = try #require(try team.store.closedMissions(root: mission.worktree.root).first)
+    let commands = try #require(team.teamCommands)
+    async let first = commands.reopenInApp(row)
+    async let second = commands.reopenInApp(row)
+    let results = await [first, second]
+    #expect(results.filter { $0 == .reopened(warnings: []) }.count == 1)
+    #expect(team.openPanes.count == 1)
+  }
+
+  @Test func aMissingMemberIsNamedWhenTheLeadReturns() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission
+    _ = try await team.assign("dev", "Work", from: team.pane(of: "lead", in: mission.id))
+    let members = try team.store.missionMembers(of: mission.id)
+    team.failingResumes = [try #require(members.first { $0.name == "dev-1" }?.agentID)]
+    try #require(team.closer).forceClose([#require(try team.store.mission(id: mission.id))])
+    let row = try #require(try team.store.closedMissions(root: mission.worktree.root).first)
+    let commands = try #require(team.teamCommands)
+    guard case .reopened(let warnings) = await commands.reopenInApp(row) else {
+      Issue.record("The lead did not return")
+      return
+    }
+    #expect(warnings.first?.hasPrefix("dev-1: ") == true)
+    #expect(try team.store.closedMissions(root: mission.worktree.root).isEmpty)
+  }
+}
