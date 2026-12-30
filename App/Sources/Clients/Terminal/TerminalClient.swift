@@ -11,6 +11,7 @@ struct TerminalClient {
   var events: @MainActor @Sendable () -> AsyncStream<Event>
   /// Per-surface multicast stream. Independent from the single-consumer event stream.
   var observeAgentState: @MainActor @Sendable (UUID) -> AgentObservationStream
+  var hasProtectedPanes: @MainActor @Sendable (Worktree.ID) -> Bool = { _ in false }
   var canvasFocusedCard: @MainActor @Sendable () -> CanvasCardRef? = { nil }
   /// The card to focus when Canvas returns to `card`: the card itself while its tab is open,
   /// else the selected tab of its worktree, else the selected tab of another open worktree.

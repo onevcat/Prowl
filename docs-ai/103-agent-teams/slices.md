@@ -1399,7 +1399,7 @@ of a saved team.
   last Mission of a worktree closes, Prowl decides again from the facts of that moment, with the
   check of [100](../100-merged-worktree-cleanup/002-lossless-selection.md). An action of the
   person on a guarded worktree offers to close the Missions first. Before an automatic delete of
-  an archived worktree, Prowl makes the risk check again.
+  an archived worktree, Prowl makes the [risk check](049-automatic-worktree-cleanup.md) again.
 - **Verify.** Scenario `merged-while-working`, more variants: after the merge, a file is changed
   or a different branch is checked out, and a timer closes the Mission: the worktree stays. With
   two Missions, the close of the first one changes nothing. With no risk, the close of the last

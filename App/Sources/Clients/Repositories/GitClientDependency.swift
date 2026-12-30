@@ -51,6 +51,7 @@ struct GitClientDependency: Sendable {
   var remoteNames: @Sendable (_ repoRoot: URL) async throws -> [String]
   var fetchRemote: @Sendable (_ remote: String, _ repoRoot: URL) async throws -> Void
   var fetchAllRemotes: @Sendable (_ repoRoot: URL) async throws -> Void
+  var archiveRevision: @Sendable (Worktree) async -> GitClient.ArchiveRevision?
   var removalRisks: @Sendable (_ worktreeURL: URL, _ mergedPullRequestHead: String?) async -> [GitRemovalRisk]
 }
 
@@ -138,6 +139,7 @@ extension GitClientDependency: DependencyKey {
     fetchAllRemotes: { repoRoot in
       try await GitClient.local.fetchAllRemotes(for: repoRoot)
     },
+    archiveRevision: { await GitClient.local.archiveRevision($0) },
     removalRisks: { worktreeURL, mergedPullRequestHead in
       await GitClient.local.removalRisks(at: worktreeURL, mergedPullRequestHead: mergedPullRequestHead)
     }

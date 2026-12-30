@@ -166,6 +166,34 @@ struct GitlabCLITests {
     }
   }
 
+  @Test func aMergedGitlabHeadSupportsBothSavedAndLookedUpArchiveEvidence() async throws {
+    let merged = mergeRequest(iid: 9, state: "merged", status: "NOT_OPEN")
+    let output = response([merged], detailed: [merged])
+    let client = client(installed: ["glab"]) { _ in output }
+    let tree = Worktree(
+      name: "feat", detail: "", location: .local(URL(filePath: "/feat")),
+      repositoryLocation: .local(URL(filePath: "/main")))
+    let revision = GitClient.ArchiveRevision(head: "abc", branch: "feat")
+    try await withHost {
+      let rows = try await client.batchPullRequests(Self.host, "group/sub", "app", ["feat"], [], nil)
+      let saved = ArchivedWorktree.Identity(tree, revision: revision, merged: rows["feat"])
+      #expect(saved.mergedHead == revision.head)
+
+      let check = ArchiveInspection(
+        id: UUID(), target: .init(worktreeID: tree.id, repositoryID: tree.repositoryLocation.id),
+        archive: .init(id: tree.id, archivedAt: .distantPast), tree: tree, period: .oneDay,
+        created: nil, fetchesPullRequests: true, account: nil)
+      var git = GitClientDependency.testValue
+      git.githubRemoteInfos = { [remote = Self.remote] _ in [remote] }
+      git.archiveRevision = { _ in revision }
+      git.removalRisks = { _, head in
+        head == revision.head ? [] : [.init(submodulePath: nil, kind: .unpushedCommits(1))]
+      }
+      let outcome = await check.inspect(git: git, client: client)
+      #expect(outcome == .safe(onBranch: true))
+    }
+  }
+
   @Test func mergeRequestsMapToPullRequestsOfTheirBranch() async throws {
     let output = response([
       mergeRequest(iid: 9, state: "merged", status: "NOT_OPEN"),

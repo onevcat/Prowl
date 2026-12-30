@@ -70,6 +70,7 @@ struct ArchivedWorktreesDetailView: View {
     ArchivedWorktreeRowView(
       worktree: worktree,
       info: store.state.worktreeInfo(for: worktree.id),
+      hold: store.state.archiveHolds[worktree.id]?.reason,
       onUnarchive: {
         store.send(.worktreeLifecycle(.unarchiveWorktree(worktree.id)))
       },

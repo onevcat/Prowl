@@ -494,6 +494,10 @@ struct RepositoryHostTests {
       },
       fetchRemote: { _, _ in recordLocalGitCall("fetchRemote") },
       fetchAllRemotes: { _ in recordLocalGitCall("fetchAllRemotes") },
+      archiveRevision: { _ in
+        recordLocalGitCall("archiveRevision")
+        return nil
+      },
       removalRisks: { _, _ in
         recordLocalGitCall("removalRisks")
         return []
