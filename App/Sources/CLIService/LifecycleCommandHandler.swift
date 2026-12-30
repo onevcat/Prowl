@@ -29,6 +29,8 @@ struct CLIProfileLaunchRequest: Sendable, Equatable {
   let resume: CLIProfileResume?
   /// Only for the launch of a member of a Mission.
   var systemPromptFile: URL?
+  /// The commands that the agent runs without a question to the person, when its runtime has such a rule.
+  var allowedCommands: [String] = []
   /// The agent becomes a member of a Mission, so Prowl must be able to identify its commands.
   var startsMember = false
   /// The agent record of a member that gets a new session. The launch starts no record of its own.
