@@ -122,14 +122,14 @@ extension GhosttySurfaceView: NSTextInputClient {
     } else {
       insertCommittedTextForBroadcast(chars)
     }
-    if !isAutomaticSubmit { onCommittedText?(chars) }
+    if inputOrigin == .interactive { onCommittedText?(chars) }
   }
 
   func insertCommittedTextForBroadcast(_ text: String, origin: TerminalInputOrigin = .interactive) {
     guard let surface else { return }
     guard !text.isEmpty else { return }
     recordEditingActivity(origin: origin)
-    if origin == .interactive { recordLocalDraft { $0.typed(text) } }
+    if origin != .automated { recordLocalDraft { $0.typed(text) } }
     unmarkText()
     let len = text.utf8CString.count
     guard len > 0 else { return }
@@ -154,10 +154,10 @@ extension GhosttySurfaceView: NSTextInputClient {
   }
 
   /// Clearing a draft can send several keys. Only the synchronous key event belongs to the delivery.
-  func withInputOrigin(_ origin: TerminalInputOrigin, send: () -> Bool) -> Bool {
-    let previous = isAutomaticSubmit
-    isAutomaticSubmit = origin == .automated
-    defer { isAutomaticSubmit = previous }
+  func withInputOrigin<Result>(_ origin: TerminalInputOrigin, send: () -> Result) -> Result {
+    let previous = inputOrigin
+    inputOrigin = origin
+    defer { inputOrigin = previous }
     return send()
   }
 

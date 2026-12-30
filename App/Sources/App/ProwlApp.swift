@@ -1230,7 +1230,7 @@ struct ProwlApp: App {
           return KeyDeliveryResult(attempted: repeatCount, delivered: 0)
         }
         let delivered = (0..<repeatCount).count { _ in
-          state.sendKeyToken(token, in: target.paneID)
+          state.sendKeyToken(token, in: target.paneID, origin: .cli)
         }
         return KeyDeliveryResult(attempted: repeatCount, delivered: delivered)
       }
@@ -2184,7 +2184,8 @@ struct ProwlApp: App {
         for: request.profile,
         intent: intent,
         homeBaseDirectory: ProwlPaths.agentProfileHomesDirectory,
-        systemPromptFile: request.systemPromptFile
+        systemPromptFile: request.systemPromptFile,
+        allowedCommands: request.allowedCommands
       )
       plan = request.startsMember ? planned.attachingMember() : planned
     } catch {

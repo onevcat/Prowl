@@ -9,6 +9,8 @@ let surfaceLogger = ProwlLogger("Surface")
 
 nonisolated enum TerminalInputOrigin: Sendable {
   case interactive
+  /// Interactive in the addressed pane, but never forwarded to other Canvas cards.
+  case cli
   case automated
 }
 
@@ -180,7 +182,7 @@ final class GhosttySurfaceView: NSView, Identifiable {
 
   func recordEditingActivity(origin: TerminalInputOrigin = .interactive) {
     lastEditingAt = ProcessInfo.processInfo.systemUptime
-    if origin == .interactive {
+    if origin != .automated {
       lastLocalEditingAt = lastEditingAt
       if !isAutomaticSubmit { onPersonInput?() }
     }
@@ -207,7 +209,8 @@ final class GhosttySurfaceView: NSView, Identifiable {
   }
 
   /// Prowl clears or submits the input line as part of an automatic delivery.
-  var isAutomaticSubmit = false
+  var inputOrigin: TerminalInputOrigin = .interactive
+  var isAutomaticSubmit: Bool { inputOrigin == .automated }
   /// The key press comes from a phone and answers only the open prompt.
   var isPromptKey = false
 
