@@ -22,6 +22,7 @@ nonisolated private struct MissionBody: Codable, Equatable {
   var wakes: MissionWakes?
   var reportLink: MissionReportLink?
   var activity: MissionActivity?
+  var closeTimer: MissionCloseTimer?
 
   func nextActivity(person: Bool = false) -> MissionActivity {
     var next = activity ?? MissionActivity()
@@ -394,6 +395,16 @@ extension CoordinationStore {
     guard next != body else { return }
     guard let text = String(data: try JSONEncoder().encode(next), encoding: .utf8) else { throw Failure.invalidRecord }
     try database.run("UPDATE missions SET body = ? WHERE id = ?", [text, missionID])
+  }
+
+  /// Keep the observation in this one read. An external version snapshot would end every typing batch
+  /// on each list refresh. An action must still take its own snapshot before it can proceed.
+  func updateCloseTimer(of id: String, _ change: (inout MissionCloseTimer?, UUID) -> Void) throws {
+    try updateBody(of: id) { body in
+      let activity = body.activity ?? MissionActivity()
+      body.activity = activity
+      change(&body.closeTimer, activity.version)
+    }
   }
 
   /// Old rows have no activity history. Start with a stable baseline, not the date of the last state change.
