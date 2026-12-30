@@ -1,0 +1,190 @@
+import ComposableArchitecture
+import SwiftUI
+
+/// One list of all open Missions (docs-ai 103.045). It reads the Missions, the names of the worktrees and the pane
+/// with the focus itself, so their changes do not draw the list of repositories again.
+struct MissionsPageView: View {
+  let store: StoreOf<RepositoriesFeature>
+  let terminalManager: WorktreeTerminalManager
+  /// The place of Active Agents, which is above the end of the list.
+  let bottomPadding: Double
+  @State private var pointer = PointerRest()
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  var body: some View {
+    let page = store.missions.page
+    let names = SidebarListView.activeAgentWorktreeMetadata(
+      repositories: store.repositories, customTitles: store.repositoryCustomTitles)
+    let focusedPane = Self.focusedPane(state: store.state, terminalManager: terminalManager)
+    ScrollViewReader { scrollProxy in
+      ScrollView {
+        // Not lazy, as the list of repositories: a jump needs the place of each row.
+        VStack(spacing: 1) {
+          ForEach(page.groups) { group in
+            rootView(group, names: names, focusedPane: focusedPane)
+            if !store.missions.closedCoordinatorIDs.contains(group.id), !group.children.isEmpty {
+              VStack(spacing: 1) {
+                ForEach(group.children) { child in
+                  missionView(child.row, parentName: child.parentName, names: names, focusedPane: focusedPane)
+                }
+              }
+              .padding(.leading, 12)
+              .overlay(alignment: .leading) {
+                Rectangle()
+                  .fill(.separator)
+                  .frame(width: 1)
+                  .padding(.leading, 17)
+                  .accessibilityHidden(true)
+              }
+            }
+          }
+        }
+        // A scroll view is only as wide as its content, and an empty list has no width for its text.
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 2)
+        .padding(.bottom, bottomPadding)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: page.rowIDs)
+      }
+      .scrollIndicators(.never)
+      .contentShape(.rect)
+      .onContinuousHover { phase in
+        switch phase {
+        case .active: pointer.moved()
+        case .ended: pointer.left()
+        }
+      }
+      .onAppear { pointer.onChange = { store.send(.missions(.orderHeld($0))) } }
+      .onDisappear { pointer.left() }
+      .overlay {
+        if page.groups.isEmpty { MissionsEmptyView() }
+      }
+      .task(id: store.missions.reveal) {
+        guard let id = store.missions.reveal?.missionID else { return }
+        // A group that opens for this row must have its rows first.
+        await Task.yield()
+        await Task.yield()
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { scrollProxy.scrollTo(id, anchor: .center) }
+      }
+    }
+  }
+
+  static func focusedPane(state: RepositoriesFeature.State, terminalManager: WorktreeTerminalManager) -> UUID? {
+    // No worktree is selected on the canvas: its card with the focus counts.
+    let worktreeID =
+      state.isShowingCanvas ? terminalManager.canvasFocusedWorktreeID : state.selectedTerminalWorktree?.id
+    return worktreeID.flatMap { terminalManager.stateIfExists(for: $0)?.activeSurfaceID }
+  }
+
+  // The rows read the store, not a copy of its state: SwiftUI can draw one row again without this body, and a copy
+  // from the last run of the body is old then.
+  @ViewBuilder
+  private func rootView(
+    _ group: MissionPage.Group, names: ActiveAgentWorktreeMetadata, focusedPane: UUID?
+  ) -> some View {
+    switch group.root {
+    case .mission(let row):
+      missionView(row, names: names, focusedPane: focusedPane)
+    case .coordinator(let row):
+      MissionCoordinatorRowView(
+        row: row, missionCount: group.children.count, isOpen: !store.missions.closedCoordinatorIDs.contains(row.id),
+        isSelected: focusedPane != nil && row.pane?.surfaceID == focusedPane,
+        onTap: { send(.rowTapped(row.id)) }, onToggle: { send(.chevronTapped(row.id)) }
+      )
+      .id(row.id)
+    }
+  }
+
+  private func missionView(
+    _ row: MissionRow, parentName: String? = nil, names: ActiveAgentWorktreeMetadata, focusedPane: UUID?
+  ) -> some View {
+    MissionPageRowView(
+      row: row,
+      place: MissionRowPlace(parentName: parentName, worktreeID: row.worktreeID, names: names),
+      isExpanded: store.missions.expandedIDs.contains(row.id),
+      isSelected: focusedPane != nil && row.agents.contains { $0.pane?.surfaceID == focusedPane },
+      isHighlighted: store.missions.highlightedID == row.id,
+      isRecovering: store.missions.recovering.contains(row.id),
+      failure: store.missions.failures[row.id],
+      onTap: { send(.rowTapped(row.id)) },
+      onToggle: { send(.chevronTapped(row.id)) },
+      onOpenPane: { store.send(.missions(.agentTapped($0))) },
+      onRecover: { store.send(.missions(.recoveryTapped(row.id, $0))) },
+      onChooseParent: { store.send(.missions(.newParentTapped(row.id))) }
+    )
+    .id(row.id)
+  }
+
+  private func send(_ action: SidebarMissionsFeature.Action) {
+    store.send(.missions(action), animation: reduceMotion ? nil : .easeOut(duration: 0.2))
+  }
+}
+
+private struct MissionsEmptyView: View {
+  var body: some View {
+    VStack(spacing: 6) {
+      Text("No Missions")
+        .font(.callout.weight(.semibold))
+      Text("A Mission is a team of agents that works on one goal. Each one that an agent starts is here.")
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+    .multilineTextAlignment(.center)
+    .padding(.horizontal, 24)
+    .offset(y: -40)
+    .accessibilityElement(children: .combine)
+  }
+}
+
+/// The third line of a Mission.
+nonisolated struct MissionRowPlace: Equatable {
+  var parentName: String?
+  var repository: String?
+  var worktree: String?
+
+  init(parentName: String? = nil, worktreeID: Worktree.ID, names: ActiveAgentWorktreeMetadata) {
+    self.parentName = parentName
+    // The ID in a Mission has no slash at its end, and the one of a folder can have it.
+    for id in [worktreeID, worktreeID + "/"] where repository == nil {
+      (repository, worktree) = (names.repositoryNamesByWorktreeID[id], names.branchNamesByWorktreeID[id])
+    }
+  }
+
+  var text: String {
+    // A folder has one name for both.
+    let worktree = worktree == repository ? nil : worktree
+    return [parentName.map { String(localized: "for \($0)") }, repository, worktree]
+      .compactMap(\.self).joined(separator: " · ")
+  }
+}
+
+/// Knows if the pointer moves. The store gets only the two changes, not each move.
+@MainActor
+final class PointerRest {
+  var onChange: (Bool) -> Void = { _ in }
+  private let clock: any Clock<Duration>
+  private var isMoving = false
+  private var wait: Task<Void, Never>?
+
+  init(clock: any Clock<Duration> = ContinuousClock()) { self.clock = clock }
+
+  func moved() {
+    if !isMoving {
+      isMoving = true
+      onChange(true)
+    }
+    wait?.cancel()
+    wait = Task { [weak self, clock] in
+      guard (try? await clock.sleep(for: .seconds(2))) != nil else { return }
+      self?.left()
+    }
+  }
+
+  func left() {
+    wait?.cancel()
+    wait = nil
+    guard isMoving else { return }
+    isMoving = false
+    onChange(false)
+  }
+}

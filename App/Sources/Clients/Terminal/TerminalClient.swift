@@ -50,6 +50,11 @@ struct TerminalClient {
     NeedsYouFailure.other.message
   }
 
+  /// What the person asked a coordinator of New Mission for. Nil when it has no row.
+  var newMissionRequest: @MainActor @Sendable (String) -> NewMissionRequest? = { _ in nil }
+  /// Closes the pane and the row of a coordinator. Returns nil then, or why both stay.
+  var removeCoordinator: @MainActor @Sendable (String) -> String? = { _ in NeedsYouFailure.other.message }
+
   var setMissionPause: @MainActor @Sendable (MissionPauseCommand) -> Bool = { _ in false }
 
   enum Command: Equatable {

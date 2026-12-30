@@ -156,6 +156,7 @@ final class MissionTeamFixture {
     if reason == .paneClosed {
       dispatches.surfaceClosed(surfaceID: pane)
       queue.targetClosed(pane.uuidString)
+      store.closeCoordinatorPane(pane, pendingWrites: dispatches.pendingWrites)
     } else {
       queue.targetAgentGone(pane.uuidString)
     }
@@ -361,7 +362,8 @@ final class MissionTeamFixture {
       store: store, pendingWrites: dispatches.pendingWrites,
       environment: .init(
         profiles: { [unowned self] in [profile] }, folder: { [unowned self] in target(worktrees[0]) },
-        launch: launchEnvironment(), closePane: { [unowned self] in close($0) }))
+        launch: launchEnvironment(), closePane: { [unowned self] in close($0) },
+        isResuming: { [unowned self] in isResuming($0) }))
   }
 
   private func connectStore() {
@@ -607,6 +609,15 @@ final class MissionTeamFixture {
       try restart(id, in: pane)
     }
     return pane
+  }
+
+  func isResuming(_ id: String) -> Bool { waiting[id] != nil }
+
+  /// The agent of `resumeOutside(waits: true)` reported its session.
+  func confirmResume(_ id: String) throws {
+    let pane = try #require(waiting[id])
+    waiting[id] = nil
+    try restart(id, in: pane)
   }
 
   /// As in the app: the interrupted tasks move, and one line has them with the unread items.

@@ -35,9 +35,11 @@ Its data is invented. Where this text and the mock differ, this text applies.
 - The top control, the footer, Active Agents and the toggle of all repositories do not change. The toggle is only on the
   Repos page. Each page keeps its scroll position. The app saves the visible page and starts with it; the first time it
   is Repos.
-- The command that shows the selected worktree in the sidebar goes to the Repos page. A selection by a hotkey does not
-  change the page. The order of worktrees and their hotkeys do not know the Missions page.
+- The command that shows the selected worktree in the sidebar goes to the Repos page, and so does a new empty group. A
+  selection by a hotkey does not change the page. The order of worktrees and their hotkeys do not know the Missions
+  page.
 - The hidden page takes no focus and no hotkey, and VoiceOver does not read it.
+- A folder that the person drops on the sidebar is added from each page.
 
 ## The list
 
@@ -57,12 +59,17 @@ main item of the page, with one sentence that says what a coordinator does.
 - The time is the last event of the Mission in the log, such as a task, a report, a question or an accept. The turn of a
   member is no event, so a Mission that works does not change its place each minute. The events that Prowl writes for a
   quit, and a reminder about an open question, do not count: a restart keeps the times and the order. A coordinator has
-  the time of the latest of its Missions.
-- The row of the Mission whose pane has the focus is selected.
+  the time of the latest one of its Missions and of its own events: the submit, the start, a start that failed, and a
+  turn that ended while no Mission of it runs.
+- The row of the Mission whose pane has the focus is selected. On the canvas, this is the pane of the card with the
+  focus.
 - **A click opens the pane of the lead.** If the lead is gone, the click opens the row, because the buttons that bring
   it back are there. The chevron always opens and closes the row. All rows are closed at first.
 - **An open row has**, in this order: the first line of the question or the text of the result, the buttons, and the
   members and workflow roles with their states. A click on a member opens its pane.
+
+B15 has the question, the buttons that exist before it, and the agents. The text of the result comes with its buttons
+(B16).
 
 A coordinator has a row too: its icon, its name, its state, and "Coordinator · 3 Missions". Its chevron hides its
 Missions. It has no worktree in the third line and no list of members. See [The coordinator](#the-coordinator).
@@ -88,7 +95,9 @@ Missions. It has no worktree in the third line and no list of members. See [The 
   other rows have the same order inside the group. All of them have one indentation; the third line of a deeper child
   starts with "for" and the name of its parent. Three levels of indentation do not fit in 220 points.
 - A row moves with a short animation. While the pointer moves above the list, the order waits until the pointer rests
-  for two seconds or leaves, so that a click does not hit a different Mission.
+  for two seconds or leaves, so that a click does not hit a different Mission. A Mission that starts in this time shows
+  at once: a new group at the end of the list, and a new child at the end of its group. Only the groups after a new
+  child move down.
 
 ### Buttons in the open row
 
@@ -261,13 +270,14 @@ its Missions. Until now a coordinator had no state for a surface ([036](036-miss
 | --- | --- |
 | Needs you | Its pane shows a prompt: folder trust or a permission |
 | Problem | It did not start, or it is gone before it started a Mission or while one is not completed |
-| Running | It starts, or its turn runs |
+| Problem | Prowl has not detected its agent, or its last turn ended with an error of the runtime |
+| Running | It starts, or its turn or its background work runs |
 | Waiting | Its turn ended, and it has a Mission that is not completed or an item to read |
 | Needs you | Its turn ended, and it never started a Mission: it asks for something, or it did not split the request |
 | Completed | All its Missions are completed or closed. New until the person sees its pane, because its last text is the report |
 
 - **A question is text in the pane, not an item of Needs You.** A coordinator has no command to ask the person, and
-  Prowl does not read the text. Thus the row says "Ended its turn and started no Mission", a click opens the pane, and
+  Prowl does not read the text. Thus the row says "It ended its turn and started no Mission", a click opens the pane, and
   the person answers there. A question while its Missions run shows only as waiting. The card thus tells it to ask
   before it starts.
 - A coordinator that is gone and has only completed Missions is no problem. Its row stays completed and has **Resume**.
@@ -276,7 +286,8 @@ its Missions. Until now a coordinator had no state for a surface ([036](036-miss
 
 - **A coordinator from New Mission stays until the person removes it**, also when all its Missions are closed: this row
   is the only way to its pane. **Remove** closes the pane and the row, and is for the person only. When the person
-  closes the pane and no Mission of the coordinator is open, the row goes away too.
+  closes the pane and no Mission of the coordinator is open, the row goes away too. It comes back when the agent is
+  resumed. The row of a failed start stays without its pane, because it has the only copy of the request.
 - **Prowl refuses Remove while a Mission of the coordinator is open.** A completed Mission is open until it closes.
 - **A different coordinator has a row only while one of its Missions is open.** Its pane belongs to a worktree of the
   person.

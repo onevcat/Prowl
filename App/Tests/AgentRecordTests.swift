@@ -95,6 +95,19 @@ struct AgentRecordTests {
       ])
   }
 
+  /// The row of a coordinator goes away with its pane, also when the agent ended first.
+  @Test func aPaneOfACoordinatorThatClosesAfterItsAgentIsSaved() throws {
+    let fixture = try RecordFixture()
+    let pane = try fixture.launch()
+    let agentID = try #require(fixture.manager.agentRecords.agentID(surfaceID: pane))
+    let request = NewMissionRequest(text: "Fix it", profileID: fixture.profileID.uuidString)
+    try fixture.owner.bindCoordinator(fixture.owner.registerCoordinator(request).id, agentID: agentID)
+    fixture.endAgent(in: pane)
+    #expect(try fixture.owner.agent(id: agentID)?.goneReason == .agentExit)
+    #expect(fixture.state.closeSurface(id: pane, confirmation: .skip))
+    #expect(try fixture.owner.agent(id: agentID)?.goneReason == .paneClosed)
+  }
+
   /// Without `COMMAND_FINISHED`, the next agent can appear before the entry is released.
   @Test func aNewLocalLaunchRootEndsTheRecordAndAnEngineReplacementDoesNot() throws {
     let fixture = try RecordFixture()
@@ -118,6 +131,55 @@ struct AgentRecordTests {
     let gone = try #require(try fixture.owner.agents(state: .gone).first)
     #expect(gone.id == agentID && gone.goneReason == .agentExit && gone.sessionID == "original")
     #expect(try fixture.events().last == ["agent.gone", "app.agent-gone", agentID])
+  }
+
+  /// For example a command that is not installed: no probe ever sees an agent.
+  @Test func aLaunchThatEndsBeforeAProbeSeesItEndsTheRecord() throws {
+    let fixture = try RecordFixture()
+    let surfaceID = try fixture.launch()
+    let agentID = try #require(fixture.manager.agentRecords.agentID(surfaceID: surfaceID))
+    #expect(fixture.state.surfaceAgentStates[surfaceID]?.detectedAgent == nil)
+    fixture.state.handleCommandFinished(exitCode: 127, durationNs: 1_000_000, surfaceId: surfaceID)
+    #expect(fixture.manager.agentRecords.agentID(surfaceID: surfaceID) == nil)
+    #expect(try fixture.owner.agents(state: .gone).map(\.goneReason) == [.agentExit])
+    // The next command in this pane is one of the person.
+    fixture.state.handleCommandFinished(exitCode: 0, durationNs: 1_000_000, surfaceId: surfaceID)
+    #expect(try fixture.events().filter { $0[0] == "agent.gone" } == [["agent.gone", "app.agent-gone", agentID]])
+  }
+
+  /// A prompt that returns below a running agent is not the end of the launch.
+  @Test func aLaunchThatAProbeSeesEndsOnlyWithItsProcess() async throws {
+    let fixture = try RecordFixture()
+    let surfaceID = try fixture.launch()
+    let agentID = try #require(fixture.manager.agentRecords.agentID(surfaceID: surfaceID))
+    let surface = try #require(fixture.state.surfaceView(for: surfaceID))
+    let tabID = try #require(fixture.state.tabID(containing: surfaceID))
+    let pid = getpid()
+    var job: ForegroundJob? = ForegroundJob(
+      processGroupID: pid,
+      processes: [
+        ForegroundProcess(pid: pid, parentProcessID: getppid(), name: "claude", argv0: "claude", cmdline: "claude")
+      ])
+    fixture.state.agentProcessProbeForTesting = { _, _, _ in job }
+    // The test makes each poll itself.
+    fixture.state.agentDetectionTasks[surfaceID]?.cancel()
+    fixture.state.agentDetectionTasks[surfaceID] = Task {}
+    func detect() async -> Bool {
+      await fixture.state.detectAgentState(
+        for: surface, tabId: tabID, resolveSession: { _, _, _, _, _ in (nil, 0) }, now: Date())
+    }
+
+    #expect(await detect())
+    #expect(fixture.manager.agentRecords.agentID(surfaceID: surfaceID) == agentID)
+    fixture.state.handleCommandFinished(exitCode: 0, durationNs: 1_000_000, surfaceId: surfaceID)
+    #expect(await detect())
+    #expect(fixture.manager.agentRecords.agentID(surfaceID: surfaceID) == agentID)
+    #expect(try fixture.owner.agents(state: .gone).isEmpty)
+
+    fixture.state.handleCommandFinished(exitCode: 0, durationNs: 1_000_000, surfaceId: surfaceID)
+    job = nil
+    #expect(await detect() == false)
+    #expect(try fixture.owner.agents(state: .gone).map(\.goneReason) == [.agentExit])
   }
 
   @Test func aRestartRetiresEveryLiveRecordAndGoneRecordsAreNewestFirst() throws {

@@ -66,7 +66,7 @@ struct AppFeature {
       repositories.showActiveAgentTabTitles = settings.showActiveAgentTabTitles
       repositories.showActiveAgentNames = settings.showActiveAgentNames
       repositories.showSidebarChangeCounts = settings.showSidebarChangeCounts
-      repositories.missions.showsRows = settings.showSidebarMissions
+      repositories.missions.showsMissions = settings.showSidebarMissions
       repositories.activeAgents.sortOrder = settings.activeAgentsSortOrder
       repositories.activeAgents.isIslandEnabled = settings.agentIslandEnabled
       self.repositories = repositories
@@ -530,7 +530,7 @@ struct AppFeature {
         state.repositories.showActiveAgentTabTitles = settings.showActiveAgentTabTitles
         state.repositories.showActiveAgentNames = settings.showActiveAgentNames
         state.repositories.showSidebarChangeCounts = settings.showSidebarChangeCounts
-        state.repositories.missions.showsRows = settings.showSidebarMissions
+        state.repositories.missions.showsMissions = settings.showSidebarMissions
         if state.repositories.activeAgents.sortOrder != settings.activeAgentsSortOrder {
           // Set outside `RepositoriesFeature`, so its `onChange` does not see this change.
           state.repositories.activeAgents.sortOrder = settings.activeAgentsSortOrder
