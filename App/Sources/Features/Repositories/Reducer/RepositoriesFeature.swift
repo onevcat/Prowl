@@ -247,9 +247,10 @@ struct RepositoriesFeature {
     /// The caller took the outcome, or gave up. A later outcome of the request is not kept.
     case backgroundArchiveOutcomeConsumed(UUID)
     case archiveScriptProgressUpdated(worktreeID: Worktree.ID, progress: ArchiveScriptProgress)
-    case archiveScriptSucceeded(worktreeID: Worktree.ID, repositoryID: Repository.ID)
+    case archiveScriptSucceeded(
+      worktreeID: Worktree.ID, repositoryID: Repository.ID, identity: ArchivedWorktree.Identity? = nil)
     case archiveScriptFailed(worktreeID: Worktree.ID, message: String, exitCode: Int32? = nil)
-    case archiveWorktreeApply(Worktree.ID, Repository.ID)
+    case archiveWorktreeApply(Worktree.ID, Repository.ID, identity: ArchivedWorktree.Identity? = nil)
     case unarchiveWorktree(Worktree.ID)
     case requestDeleteWorktree(Worktree.ID, Repository.ID)
     case requestDeleteWorktrees([DeleteWorktreeTarget])
@@ -470,6 +471,8 @@ struct RepositoriesFeature {
     var pinnedWorktreeIDs: [Worktree.ID] = []
     var archivedWorktrees: [ArchivedWorktree] = []
     var archivedAutoDeletePeriod: AutoDeletePeriod?
+    var archiveInspections: [Worktree.ID: ArchiveInspection] = [:]
+    var archiveHolds: [Worktree.ID: ArchiveHold] = [:]
     var mergedWorktreeAction: MergedWorktreeAction?
     var moveNotifiedWorktreeToTop = true
     var lastFocusedWorktreeID: Worktree.ID?
@@ -667,6 +670,7 @@ struct RepositoriesFeature {
     case setArchivedAutoDeletePeriod(AutoDeletePeriod?, initialTargets: [ArchivedAutoDeleteTarget]? = nil)
     case autoDeleteExpiredArchivedWorktrees
     case deleteExpiredArchivedWorktree(ArchivedAutoDeleteTarget, period: AutoDeletePeriod)
+    case archiveInspected(ArchiveInspection, ArchiveInspection.Outcome)
     case sidebarLayoutLoaded(SidebarLayout)
     case worktreeOrderByRepositoryLoaded([Repository.ID: [Worktree.ID]])
     case lastFocusedWorktreeIDLoaded(Worktree.ID?)

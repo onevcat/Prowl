@@ -434,6 +434,114 @@ struct WorktreeArchiveIntegrationTests {
     #expect(state.missionWorktreeRefusal(saved) == .worktreeMissing)
   }
 
+  @Test(.dependencies, arguments: [false, true])
+  func anExpiredArchiveKeepsLocalWork(initial: Bool) async throws {
+    let fixture = try await makeFixture(script: "")
+    let topic = try fixture.worktree("topic")
+    let path = topic.location.path
+    _ = try git(["update-ref", "refs/remotes/origin/main", "HEAD"], in: path)
+    let draft = URL(filePath: path).appending(path: "draft")
+    try Data("keep".utf8).write(to: draft)
+    let store = fixture.store
+    store.send(.archivedWorktreesLoaded([.init(id: topic.id, archivedAt: .distantPast)]))
+    let target = ArchivedAutoDeleteTarget(worktreeID: topic.id, repositoryID: fixture.repository.id)
+    await store.send(.setArchivedAutoDeletePeriod(.oneDay, initialTargets: initial ? [target] : nil)).finish()
+    #expect(store.state.isWorktreeArchived(topic.id))
+    #expect(fileManager.fileExists(atPath: draft.path))
+    #expect(store.state.archiveHolds[topic.id]?.reason == .changes)
+    // An unrelated repository refresh must not recheck this worktree immediately.
+    try fileManager.removeItem(at: draft)
+    await store.send(.autoDeleteExpiredArchivedWorktrees).finish()
+    #expect(store.state.isWorktreeArchived(topic.id))
+  }
+
+  @Test(.dependencies, arguments: [false, true])
+  func aSquashMergeStillCoversTheArchivedHeadAfterBranchDeletion(extraCommit: Bool) async throws {
+    let fixture = try await makeFixture(script: "")
+    let topic = try fixture.worktree("topic")
+    let path = topic.location.path
+    let main = fixture.main.location.path
+    try Data("merged".utf8).write(to: URL(filePath: path).appending(path: "source"))
+    _ = try git(["add", "source"], in: path)
+    _ = try git(["commit", "-qm", "topic change"], in: path)
+    let head = try git(["rev-parse", "HEAD"], in: path).trimmingCharacters(in: .whitespacesAndNewlines)
+    _ = try git(["update-ref", "refs/remotes/origin/topic", head], in: main)
+    _ = try git(["merge", "--squash", "topic"], in: main)
+    _ = try git(["commit", "-qm", "squash"], in: main)
+    _ = try git(["update-ref", "refs/remotes/origin/main", "HEAD"], in: main)
+    _ = try git(["update-ref", "-d", "refs/remotes/origin/topic"], in: main)
+    let merged = GithubPullRequest(
+      number: 1, title: "PR", state: "MERGED", additions: 1, deletions: 0, isDraft: false, reviewDecision: nil,
+      mergeable: nil, mergeStateStatus: nil, updatedAt: nil, url: "https://github.com/org/app/pull/1",
+      headRefName: topic.name, baseRefName: "main", commitsCount: 1, authorLogin: "dev", statusCheckRollup: nil,
+      headRefOid: head)
+    let store = fixture.store
+    store.send(.githubIntegration(.setMergedWorktreeAction(.archive)))
+    await store.send(
+      .githubIntegration(
+        .repositoryPullRequestsLoaded(
+          repositoryID: fixture.repository.id, pullRequestsByWorktreeID: [topic.id: merged]))
+    ).finish()
+    let archive = try #require(fixture.savedLists.value.last?.first)
+    #expect(archive.identity?.mergedHead == head)
+    let saved = try JSONDecoder().decode(ArchivedWorktree.self, from: JSONEncoder().encode(archive))
+    #expect(saved == archive)
+    if extraCommit { _ = try git(["commit", "-q", "--allow-empty", "-m", "later"], in: path) }
+    let expired = ArchivedWorktree(id: saved.id, archivedAt: .distantPast, identity: saved.identity)
+    store.send(.archivedWorktreesLoaded([expired]))
+    await store.send(.setArchivedAutoDeletePeriod(.oneDay)).finish()
+    #expect(store.state.isWorktreeArchived(topic.id) == extraCommit)
+    #expect(fileManager.fileExists(atPath: path) == extraCommit)
+    if extraCommit { #expect(store.state.archiveHolds[topic.id]?.reason == .unpushed) }
+  }
+
+  @Test(.dependencies, arguments: [true, false])
+  func anArchiveCannotDeleteADifferentCheckout(replace: Bool) async throws {
+    let fixture = try await makeFixture(script: "")
+    let topic = try fixture.worktree("topic")
+    let path = topic.location.path
+    let store = fixture.store
+    let revision = try #require(await GitClient.local.archiveRevision(topic))
+    let archive = ArchivedWorktree(id: topic.id, archivedAt: .distantPast, identity: .init(topic, revision: revision))
+    _ = try git(["update-ref", "refs/remotes/origin/main", "HEAD"], in: path)
+    if replace {
+      _ = try git(["worktree", "move", path, home + "/previous"], in: fixture.main.location.path)
+      _ = try git(["branch", "-m", "previous"], in: home + "/previous")
+      _ = try git(["worktree", "add", "-q", "-b", "topic", path], in: fixture.main.location.path)
+    } else {
+      _ = try git(["switch", "-qc", "different"], in: path)
+    }
+    store.send(.archivedWorktreesLoaded([archive]))
+    await store.send(.setArchivedAutoDeletePeriod(.oneDay)).finish()
+    #expect(store.state.isWorktreeArchived(topic.id))
+    #expect(store.state.archiveHolds[topic.id] != nil)
+    #expect(fileManager.fileExists(atPath: path))
+  }
+
+  @Test(.dependencies, arguments: [false, true])
+  func aDetachedArchiveRequiresTheSameCommitAndKeepsTheNamesakeBranch(change: Bool) async throws {
+    let fixture = try await makeFixture(script: "")
+    let topic = try fixture.worktree("topic")
+    let path = topic.location.path
+    _ = try git(["switch", "--detach", "-q"], in: path)
+    let store = fixture.store
+    @Shared(.settingsFile) var settings
+    $settings.withLock { $0.global.deleteBranchOnAutomaticCleanup = true }
+    store.state.$prowlCreatedWorktreeIDs.withLock { $0.append(topic.id) }
+    await store.send(.worktreeLifecycle(.archiveWorktreeConfirmed(topic.id, fixture.repository.id))).finish()
+    let archive = try #require(fixture.savedLists.value.last?.first)
+    let head = try git(["rev-parse", "HEAD"], in: path).trimmingCharacters(in: .whitespacesAndNewlines)
+    #expect(archive.identity?.checkout == .detached(head))
+    if change { _ = try git(["commit", "-q", "--allow-empty", "-m", "other"], in: path) }
+    // Both revisions are pushed, so it is the change of checkout that stops deletion.
+    _ = try git(["update-ref", "refs/remotes/origin/main", "HEAD"], in: path)
+    store.send(.archivedWorktreesLoaded([.init(id: topic.id, archivedAt: .distantPast, identity: archive.identity)]))
+    await store.send(.setArchivedAutoDeletePeriod(.oneDay)).finish()
+    #expect(fileManager.fileExists(atPath: path) == change)
+    _ = try git(["show-ref", "--verify", "refs/heads/topic"], in: fixture.main.location.path)
+    if change { #expect(store.state.archiveHolds[topic.id]?.reason == .replaced) }
+  }
+
   @Test(.dependencies) func mixedCleanupLeavesTheGuardedWorktreeAndSettlesTheSheet() async throws {
     let fixture = try await makeFixture(script: "")
     let topic = try fixture.worktree("topic")

@@ -350,6 +350,7 @@ struct ArchivedAutoDeletePeriodAppTests {
     let store = TestStore(initialState: makeState(currentPeriod: nil)) {
       AppFeature()
     } withDependencies: {
+      $0.useCleanArchive()
       $0.gitClient.removeWorktree = { worktree, _ in
         removed.withValue { $0.append(worktree.id) }
         return worktree.localURL!
@@ -385,6 +386,7 @@ struct ArchivedAutoDeletePeriodAppTests {
       AppFeature()
     } withDependencies: {
       $0.date = DateGenerator { date.value }
+      $0.useCleanArchive()
       $0.gitClient.removeWorktree = { worktree, _ in
         removed.withValue { $0.append(worktree.id) }
         return worktree.localURL!
@@ -416,6 +418,7 @@ struct ArchivedAutoDeletePeriodAppTests {
       AppFeature()
     } withDependencies: {
       $0.date = DateGenerator { date.value }
+      $0.useCleanArchive()
       $0.gitClient.removeWorktree = { worktree, _ in
         removed.withValue { $0.append(worktree.id) }
         return worktree.localURL!
@@ -472,6 +475,7 @@ struct ArchivedAutoDeletePeriodAppTests {
     let store = TestStore(initialState: makeState(currentPeriod: nil)) {
       AppFeature()
     } withDependencies: {
+      $0.useCleanArchive()
       $0.gitClient.removeWorktree = { worktree, _ in
         removed.withValue { $0.append(worktree.id) }
         return worktree.localURL!
@@ -495,6 +499,7 @@ struct ArchivedAutoDeletePeriodAppTests {
       RepositoriesFeature()
     } withDependencies: {
       $0.date.now = archivedAutoDeleteTestNow.addingTimeInterval(7 * 86_400)
+      $0.useCleanArchive()
       $0.gitClient.removeWorktree = { worktree, _ in
         removed.withValue { $0.append(worktree.id) }
         return worktree.localURL!
@@ -535,10 +540,45 @@ struct ArchivedAutoDeletePeriodAppTests {
     await store.finish()
   }
 
+  enum Change: CaseIterable { case unarchive, disable, protectedPane }
+
+  @Test(.dependencies, arguments: Change.allCases)
+  func aLateCleanResultCannotOverrideAChange(_ change: Change) async throws {
+    var state = makeState(currentPeriod: .sevenDays).repositories
+    let tree = try #require(state.worktree(for: "/tmp/first/old-alpha"))
+    let archive = try #require(state.archivedWorktrees.first { $0.id == tree.id })
+    @Shared(.repositorySettings(tree.repositoryLocation)) var settings
+    let check = ArchiveInspection(
+      id: UUID(), target: .init(worktreeID: tree.id, repositoryID: "/tmp/first"), archive: archive,
+      tree: tree, period: .sevenDays, created: nil, fetchesPullRequests: settings.fetchesPullRequestState,
+      account: settings.githubAccountOverride)
+    state.archiveInspections[tree.id] = check
+    let store = TestStore(initialState: state) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.terminalClient.hasProtectedPanes = { _ in change == .protectedPane }
+      $0.gitClient.removeWorktree = { worktree, _ in
+        Issue.record("A late answer must not delete the worktree")
+        return worktree.localURL!
+      }
+    }
+    store.exhaustivity = .off
+    switch change {
+    case .unarchive: await store.send(.worktreeLifecycle(.unarchiveWorktree(tree.id)))
+    case .disable: await store.send(.setArchivedAutoDeletePeriod(nil))
+    case .protectedPane: break
+    }
+    await store.send(.archiveInspected(check, .safe(onBranch: true)))
+    #expect(store.state.deletingWorktreeIDs.isEmpty)
+    #expect(store.state.archiveInspections.isEmpty)
+    if change == .protectedPane { #expect(store.state.archiveHolds[tree.id]?.reason == .busy) }
+  }
+
   @Test(.dependencies) func cancellingLeavesRepositoriesUntouched() async {
     let store = TestStore(initialState: makeState(currentPeriod: nil)) {
       AppFeature()
     } withDependencies: {
+      $0.useCleanArchive()
       $0.gitClient.removeWorktree = { worktree, _ in
         Issue.record("Cancelled change must not delete \(worktree.id)")
         return worktree.localURL!

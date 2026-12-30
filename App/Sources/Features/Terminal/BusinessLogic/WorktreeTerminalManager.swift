@@ -1607,6 +1607,10 @@ final class WorktreeTerminalManager {
     states.values.filter { !$0.tabManager.tabs.isEmpty }
   }
 
+  func hasProtectedPanes(in worktreeID: Worktree.ID) -> Bool {
+    stateIfExists(for: worktreeID)?.archiveCloseCheck().protectedPanes.isEmpty == false
+  }
+
   func stateIfExists(for worktreeID: Worktree.ID) -> WorktreeTerminalState? {
     states[worktreeID]
   }

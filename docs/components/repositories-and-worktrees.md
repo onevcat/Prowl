@@ -289,10 +289,17 @@ Archiving hides a worktree from the main list without deleting it.
   When the panel was opened from Shelf, picking a worktree in the sidebar also
   returns to Shelf and opens it as a book. Returning to Canvas restores keyboard
   focus to the previously focused tab and its active pane.
-- **Auto-delete:** if `archivedAutoDeletePeriod` is set, archived worktrees older
-  than the period are deleted automatically. When you pick a period in Settings →
-  Worktree that would delete existing archived worktrees right away, Prowl lists
-  them and asks first; Cancel keeps the previous period and the worktrees.
+- **Auto-delete:** `archivedAutoDeletePeriod` makes older archives eligible for deletion.
+  When you shorten the period in Settings → Worktree, Prowl lists the affected
+  archives and asks first. Cancel keeps the previous period and the worktrees.
+  Before deleting, Prowl checks for uncommitted and untracked files, unpushed
+  commits and the same risks in submodules. Git-ignored files are outside this
+  check. An archive created by a merge can still be deleted after a squash merge
+  removes the remote branch if the checked-out commit matches the merged head.
+- **Kept archives:** the Archived Worktrees panel explains why Prowl kept a
+  worktree. For example, the branch may have changed or Git may have failed.
+  Prowl checks again on the next repository scan at least an hour later, or
+  after a restart. You can still unarchive or delete the worktree yourself.
 
 The **main worktree cannot be archived.**
 

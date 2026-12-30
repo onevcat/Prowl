@@ -88,7 +88,8 @@ extension RepositoriesFeature {
 
     case .archiveWorktreeConfirmed(let worktreeID, let repositoryID, let automatic):
       guard !blocksCleanup(worktreeID, automatic: automatic, state: &state) else { return .none }
-      return beginWorktreeArchive(worktreeID, repositoryID: repositoryID, isBackground: false, state: &state)
+      return beginWorktreeArchive(
+        worktreeID, repositoryID: repositoryID, isBackground: false, afterMerge: automatic, state: &state)
 
     case .archiveWorktreeInBackground(let requestID, let worktreeID, let repositoryID):
       state.awaitedBackgroundWorktreeArchiveIDs.insert(requestID)
@@ -121,14 +122,14 @@ extension RepositoriesFeature {
       state.archiveScriptProgressByWorktreeID[worktreeID] = progress
       return .none
 
-    case .archiveScriptSucceeded(let worktreeID, let repositoryID):
+    case .archiveScriptSucceeded(let worktreeID, let repositoryID, let identity):
       guard state.archivingWorktreeIDs.contains(worktreeID) else {
         // The worktree left its archive while the script ran; a caller that waits gets its end.
         state.endBackgroundArchive(of: worktreeID, with: .failed(.interrupted, outputTail: []))
         return .none
       }
       state.archiveScriptProgressByWorktreeID.removeValue(forKey: worktreeID)
-      return .send(.worktreeLifecycle(.archiveWorktreeApply(worktreeID, repositoryID)))
+      return .send(.worktreeLifecycle(.archiveWorktreeApply(worktreeID, repositoryID, identity: identity)))
 
     case .archiveScriptFailed(let worktreeID, let message, let exitCode):
       guard state.archivingWorktreeIDs.contains(worktreeID) else {
@@ -150,7 +151,8 @@ extension RepositoriesFeature {
       state.alert = messageAlert(title: String(localized: "Archive script failed"), message: message)
       return .none
 
-    case .archiveWorktreeApply(let worktreeID, let repositoryID):
+    case .archiveWorktreeApply(let worktreeID, let repositoryID, let identity):
+      guard identity == nil || state.archivingWorktreeIDs.contains(worktreeID) else { return .none }
       state.archivingWorktreeIDs.remove(worktreeID)
       // A background archive leaves the alert that the person sees as it is.
       let backgroundArchive = state.backgroundWorktreeArchives[worktreeID]
@@ -193,7 +195,8 @@ extension RepositoriesFeature {
           }
           didUpdateWorktreeOrder = true
         }
-        state.archivedWorktrees.append(ArchivedWorktree(id: worktreeID, archivedAt: now))
+        state.archivedWorktrees.append(
+          ArchivedWorktree(id: worktreeID, archivedAt: now, identity: identity ?? .init(worktree)))
         state.recordMergedWorktreeCleanupOutcome(.archived, for: worktreeID)
         state.endBackgroundArchive(
           of: worktreeID,
@@ -239,6 +242,7 @@ extension RepositoriesFeature {
       return .merge(effects)
 
     case .unarchiveWorktree(let worktreeID):
+      state.clearArchiveInspection(worktreeID)
       if !state.isWorktreeArchived(worktreeID) {
         return .none
       }
@@ -410,6 +414,7 @@ extension RepositoriesFeature {
       withAnimation(.easeOut(duration: 0.2)) {
         state.deletingWorktreeIDs.remove(worktreeID)
         state.archivingWorktreeIDs.remove(worktreeID)
+        state.clearArchiveInspection(worktreeID)
         // The result of an archive script that still runs is dropped from here on.
         state.endBackgroundArchive(of: worktreeID, with: .failed(.interrupted, outputTail: []))
         state.pendingWorktrees.removeAll { $0.id == worktreeID }
@@ -652,6 +657,7 @@ extension RepositoriesFeature {
     _ worktreeID: Worktree.ID,
     repositoryID: Repository.ID,
     isBackground: Bool,
+    afterMerge: Bool = false,
     state: inout State
   ) -> Effect<Action> {
     guard let repository = state.repositories[id: repositoryID],
@@ -678,6 +684,8 @@ extension RepositoriesFeature {
       state.alert = nil
     }
     state.archivingWorktreeIDs.insert(worktreeID)
+    // Capture before an archive script can change the checkout or a refresh replaces the PR.
+    let merged = afterMerge ? state.worktreeInfoByID[worktreeID]?.pullRequest : nil
     @Shared(.repositorySettings(worktree.repositoryLocation)) var repositorySettings
     let script = repositorySettings.archiveScript
     let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -699,17 +707,23 @@ extension RepositoriesFeature {
       return .send(.worktreeLifecycle(.archiveWorktreeApply(worktreeID, repositoryID)))
     }
     let commandText = archiveScriptCommand(script)
-    if trimmed.isEmpty {
-      return .send(.worktreeLifecycle(.archiveWorktreeApply(worktreeID, repositoryID)))
+    if !trimmed.isEmpty {
+      state.archiveScriptProgressByWorktreeID[worktreeID] = ArchiveScriptProgress(
+        titleText: String(localized: "Running archive script"),
+        detailText: String(localized: "Preparing archive script"),
+        commandText: commandText
+      )
     }
-    state.archiveScriptProgressByWorktreeID[worktreeID] = ArchiveScriptProgress(
-      titleText: String(localized: "Running archive script"),
-      detailText: String(localized: "Preparing archive script"),
-      commandText: commandText
-    )
     let shellClient = self.shellClient
     let scriptWithEnv = worktree.scriptEnvironmentExportPrefix + script
-    return .run { send in
+    return .run { [gitClient] send in
+      let revision = await gitClient.archiveRevision(worktree)
+      try Task.checkCancellation()
+      let identity = ArchivedWorktree.Identity(worktree, revision: revision, merged: merged)
+      if trimmed.isEmpty {
+        await send(.worktreeLifecycle(.archiveWorktreeApply(worktreeID, repositoryID, identity: identity)))
+        return
+      }
       let envURL = URL(fileURLWithPath: "/usr/bin/env")
       var progress = ArchiveScriptProgress(
         titleText: String(localized: "Running archive script"),
@@ -730,14 +744,9 @@ extension RepositoriesFeature {
             progress.appendOutputLine(text, maxLines: archiveScriptProgressLineLimit)
             await send(.worktreeLifecycle(.archiveScriptProgressUpdated(worktreeID: worktreeID, progress: progress)))
           case .finished:
-            await send(
-              .worktreeLifecycle(
-                .archiveScriptSucceeded(
-                  worktreeID: worktreeID,
-                  repositoryID: repositoryID
-                )
-              )
-            )
+            let success = WorktreeLifecycleAction.archiveScriptSucceeded(
+              worktreeID: worktreeID, repositoryID: repositoryID, identity: identity)
+            await send(.worktreeLifecycle(success))
           }
         }
       } catch {

@@ -151,6 +151,10 @@ extension RepositoriesFeature {
       return .none
 
     case .setArchivedAutoDeletePeriod(let period, let initialTargets):
+      if period != state.archivedAutoDeletePeriod {
+        state.archiveInspections.removeAll()
+        state.archiveHolds.removeAll()
+      }
       state.archivedAutoDeletePeriod = period
       guard let period else { return .none }
       guard let initialTargets else { return .send(.autoDeleteExpiredArchivedWorktrees) }
@@ -167,22 +171,10 @@ extension RepositoriesFeature {
         })
 
     case .deleteExpiredArchivedWorktree(let target, let period):
-      // Recheck membership immediately before entering the existing deletion path. An accepted
-      // snapshot must not delete a worktree that was unarchived or removed in the meantime.
-      guard state.archivedAutoDeletePeriod == period,
-        state.expiredArchivedWorktrees(for: period, now: now).contains(where: {
-          $0.worktree.id == target.worktreeID && $0.repository.id == target.repositoryID
-        })
-      else { return .none }
-      @Shared(.settingsFile) var settingsFile
-      let shouldDeleteBranch =
-        settingsFile.global.deleteBranchOnAutomaticCleanup
-        && state.prowlCreatedWorktreeIDs.contains(target.worktreeID)
-      return reduceWorktreeLifecycle(
-        state: &state,
-        action: .deleteWorktreeConfirmed(
-          target.worktreeID, target.repositoryID, deleteBranch: shouldDeleteBranch, automatic: true
-        ))
+      return inspectArchive(target, period: period, state: &state)
+
+    case .archiveInspected(let check, let outcome):
+      return finishArchiveInspection(check, outcome: outcome, state: &state)
 
     case .sidebarLayoutLoaded(let sidebarLayout):
       state.sidebarLayout = sidebarLayout
