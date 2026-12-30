@@ -45,12 +45,14 @@ extension WorktreeCommandHandler {
         : [WorktreeReference(id: repository.id, name: repository.name, path: repository.path)]
       return references.map { ResolvedWorktree(worktree: $0, repository: repository) }
     }
-    let reference = WorktreePathSpelling.known(
+    let references = WorktreePathSpelling.known(
       reference, in: worktrees.filter { $0.repository.host == nil }.map(\.worktree.path))
     // An id or a path names one folder, so it wins over a name.
-    let exact = worktrees.filter {
-      $0.worktree.id == reference
-        || ListCommandHost.selector(reference, namesPath: $0.worktree.path, host: $0.repository.host)
+    let exact = worktrees.filter { candidate in
+      references.contains {
+        candidate.worktree.id == $0
+          || ListCommandHost.selector($0, namesPath: candidate.worktree.path, host: candidate.repository.host)
+      }
     }
     let matches = exact.isEmpty ? worktrees.filter { $0.worktree.name == reference } : exact
     guard let worktree = matches.first else { return .failure(.notFound) }
