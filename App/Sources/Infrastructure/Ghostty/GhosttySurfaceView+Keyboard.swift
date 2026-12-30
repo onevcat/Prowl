@@ -13,7 +13,7 @@ extension GhosttySurfaceView {
     bridge.state.bellCount = 0
     onKeyInput?()
     // An automated Return must not submit a draft in another pane.
-    if !isAutomaticSubmit, let mirroredKey = MirroredTerminalKey(event: event) {
+    if inputOrigin == .interactive, let mirroredKey = MirroredTerminalKey(event: event) {
       onMirroredKey?(mirroredKey)
     }
     let (translationEvent, translationMods) = translationState(event, surface: surface)
@@ -126,7 +126,7 @@ extension GhosttySurfaceView {
         onFontSizeShortcut?()
       }
       // Ghostty handled paste internally; broadcast the pasted text to followers.
-      if onCommittedText != nil,
+      if inputOrigin == .interactive, onCommittedText != nil,
         event.modifierFlags.contains(.command),
         event.charactersIgnoringModifiers == "v",
         let text = NSPasteboard.general.string(forType: .string),
@@ -455,7 +455,7 @@ extension GhosttySurfaceView {
   @IBAction func paste(_ sender: Any?) {
     noteInput()
     performBindingAction("paste_from_clipboard")
-    if let text = NSPasteboard.general.string(forType: .string), !text.isEmpty {
+    if inputOrigin == .interactive, let text = NSPasteboard.general.string(forType: .string), !text.isEmpty {
       onCommittedText?(text)
     }
   }
