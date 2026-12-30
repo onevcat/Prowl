@@ -316,6 +316,7 @@ private struct MissionAgentRowView: View {
     .disabled(agent.pane == nil)
     .help(Text(verbatim: help))
   }
+
   private var help: String {
     agent.wait ?? (agent.pane == nil ? String(localized: "The pane is closed") : String(localized: "Show the pane"))
   }
