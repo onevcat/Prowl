@@ -115,6 +115,7 @@ final class ProwlAppDelegate: NSObject, NSApplicationDelegate {
     }
     saveTerminalLayout()
     terminalManager?.missionList.saveCloseTimers()
+    terminalManager?.needsYou.saveReminders()
     terminalManager?.hangUpStartingShells()
   }
 
@@ -1661,7 +1662,16 @@ struct ProwlApp: App {
         guard let taskHandler else { return .other }
         return await taskHandler.decideInApp(input, about: subject)
       }
+      #if DEBUG
+        ResultReminderPlayback.start(terminalManager.needsYou)
+      #endif
       terminalManager.needsYou.start()
+      terminalManager.missionList.idleClose = MissionIdleClose(
+        inspect: { try await GitClient.local.idleCloseHold(in: $0) },
+        closer: { [weak terminalManager, weak appStore] in
+          guard let terminalManager, let appStore else { return nil }
+          return makeMissionCloser(terminalManager) { appStore }
+        })
       #if DEBUG
         MissionTimerPlayback.start(terminalManager.missionList)
       #endif

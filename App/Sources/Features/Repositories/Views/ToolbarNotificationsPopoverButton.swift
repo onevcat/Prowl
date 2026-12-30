@@ -22,7 +22,7 @@ struct ToolbarNotificationsPopoverButton: View {
   private var hasItems: Bool { needsYou?.items.isEmpty == false }
 
   var body: some View {
-    let wantsAttention = unseenWorktreeCount > 0 || hasItems
+    let wantsAttention = unseenWorktreeCount > 0 || needsYou?.callsPerson == true
     Button {
       popovers.toggle(.notifications)
     } label: {

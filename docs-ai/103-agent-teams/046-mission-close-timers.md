@@ -30,13 +30,44 @@ of the existing sidebar changes.
   latest row. For `.retry`, tell the person that the postponement was not saved and ask them to try again.
   The original deadline can still apply.
 
-`due` is a set of IDs for another check, **not** authorization to close. This slice has no close, archive or
-cleanup action. A later close must get a fresh activity snapshot and apply the shared safety checks again after
-any asynchronous work. Never use just the date or `due` to close a Mission.
+## When the time is up
+
+`due` starts at most one check per Mission. It is **not** permission to close. A build without the notice
+line cannot start a check. The private Debug fixture can enable the line data with its own clock.
+
+1. Take the ID of the plan, a fresh activity version and the worktree identity. Check the worktree in the
+   background. Confirm the repository, path, branch and HEAD on both sides of the Git risk check. The branch
+   at the start of the Mission is not its identity.
+2. Use the same standard as the [cleanup check](../100-merged-worktree-cleanup/000-plan.md): **any** remote-tracking
+   branch that contains HEAD is enough. For example, after a merge the topic branch can be gone and `origin/main`
+   can still contain its tip. No configured upstream is necessary. An idle timer has no verified merge to exempt
+   a squash. It never fetches, even for submodules. Stale local refs can delay a close. Set `GIT_NO_LAZY_FETCH=1`
+   for these checks instead of the Git 2.45 command-line option. Also set `GIT_ALLOW_PROTOCOL` to the empty
+   string: on older Git a partial clone must not contact a remote to get a missing object.
+3. On the main actor use [the shared close](048-mission-close-after-merge.md) without an exemption, a wait or a
+   forced close. The last synchronous check reads the plan again. The same ID, activity version, both time limits,
+   retry date and idle facts must still hold. **Keep Open 3 Days** changes the ID but need not change the activity
+   version. Discard a late result in either direction: no close and no reason on the new plan.
+4. Commit the close before ending panes. Record `inactive` with no PR reference in the [history](043-recently-closed-missions.md).
+   Release the worktree but do not archive it, delete it or close children. Reopen follows the existing rules.
+
+## Why a Mission stays open
+
+Work or input invalidates the interval. A pause, interruption or unaccepted result prevents a close. A failed
+read or a pending write is never proof of safety. The shared check also protects members that are starting,
+workflows, child Missions, tasks, questions, gates and protected panes, including recent input.
+
+For a plan that is still due, keep the reason and the next check together in the timer. The next check is
+24 hours later, even across a restart. The row can show `blockedReason` and still offer postponement. Do not
+add an event or a reminder. Distinguish **no remote branch to compare** from **unpushed commits**. A repository
+with no remote refs can therefore stay open indefinitely. Uncommitted or untracked files, local work in a
+submodule, a missing or replaced folder, an archive or removal in progress and inconclusive checks also keep
+the Mission open. None of these checks requires the PR service.
 
 ## Checks
 
-`MissionTimerTests` controls the two clocks independently, including restart, loss of unsaved time, typing,
-a stale button and a busy lead. `timers` in the private Debug copy runs an actual accept, advances only the
-clock of the list, postpones once, and checks the new deadline, Mission log, summary, Needs You and reminders.
-The fixture has no public command to set a clock or to select a Mission.
+`MissionTimerTests` drives the two clocks independently. `MissionIdleCloseTests` changes the plan, activity,
+work and checkout during inspection. `GitRemovalRisksIntegrationTests` uses local bare repositories and a
+submodule. A Git wrapper simulates an older client with a complete repository and a partial clone.
+The private `timers` scenario postpones once, observes a missing remote with no change in attention,
+pushes to another branch, advances to the next check and verifies one close, its reason and a reopen.

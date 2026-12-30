@@ -18,6 +18,13 @@ struct NeedsYouFeature {
     var confirming: Set<String> = []
     /// The versions that took over the draft or the refused answer of an older version.
     var renewed: Set<String> = []
+    /// The rows of the section for old results. A row does not change its section while the person uses it.
+    var oldVersions: Set<String> = []
+
+    var current: [NeedsYouItem] { items.filter { !oldVersions.contains($0.version) } }
+    var old: [NeedsYouItem] { items.filter { oldVersions.contains($0.version) } }
+    /// The bell has its color only then.
+    var callsPerson: Bool { items.contains { !$0.isQuiet } }
 
     /// The answer went to nobody, and no answer is possible.
     func isLost(_ item: NeedsYouItem) -> Bool {
@@ -36,6 +43,18 @@ struct NeedsYouFeature {
       failures[version] = nil
       confirming.remove(version)
       renewed.remove(version)
+      oldVersions.remove(version)
+    }
+
+    private func isInUse(_ version: String) -> Bool {
+      drafts[version] != nil || failures[version] != nil || sending.contains(version) || confirming.contains(version)
+    }
+
+    fileprivate mutating func sortOutOldResults() {
+      oldVersions = Set(
+        items.filter { item in
+          item.isQuiet && !isLost(item) && (oldVersions.contains(item.version) || !isInUse(item.version))
+        }.map(\.version))
     }
 
     /// One item has one row, so its new version takes the draft of the old one. The person must send it again.
@@ -90,6 +109,7 @@ struct NeedsYouFeature {
         state.failures = state.failures.filter { versions.contains($0.key) }
         state.confirming.formIntersection(open)
         state.renewed.formIntersection(versions)
+        state.sortOutOldResults()
         return .none
 
       case .draftChanged(let version, let text):
@@ -137,6 +157,7 @@ struct NeedsYouFeature {
 
       case .popoverClosed:
         state.confirming = []
+        state.sortOutOldResults()
         return .none
 
       case .openPaneTapped(let version):

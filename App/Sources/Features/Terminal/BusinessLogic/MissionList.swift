@@ -21,6 +21,7 @@ final class MissionList {
   private var watch: Task<Void, Never>?
   private var timerWake: Task<Void, Never>?
   let timers = MissionCloseTimers()
+  var idleClose: MissionIdleClose?
 
   var changed: ([MissionRow]) -> Void = { _ in }
   /// A pane of a Mission shows a prompt. Each read reports it, because an answer and the next prompt can come between
@@ -74,14 +75,25 @@ final class MissionList {
     waitForLaunchEnd()
     do {
       try readEvents(in: store)
+      var quiet: Set<String> = []
       let missions = try store.openMissions().map { mission in
-        (mission, try store.missionFacts(of: mission, needsYou: store.needsYouWithoutText(in: mission.id)))
+        let items = try store.needsYouWithoutText(in: mission.id)
+        // Only the app has an item for an automatic pause.
+        if !items.isEmpty, items.allSatisfy(\.isQuiet), !store.pauses.automatic.contains(mission.id) {
+          quiet.insert(mission.id)
+        }
+        return (mission, try store.missionFacts(of: mission, needsYou: items))
       }
       let needed = missions.filter(\.1.needsParent).map(\.0.parent)
       timers.beginRead(missions.map(\.0))
       let current = try missions.compactMap { mission, facts in
         // An agent that one of its Missions needs does not wait, also when a different one still runs.
-        try row(for: mission, facts, waitingParent: needed.contains(mission.parent) ? nil : mission.parent, in: store)
+        var row = try row(
+          for: mission, facts, waitingParent: needed.contains(mission.parent) ? nil : mission.parent, in: store)
+        // A prompt in a pane calls the person, also when the reason of the row is the result.
+        let hasPrompt = row?.prompts.isEmpty == false
+        row?.isQuiet = quiet.contains(mission.id) && facts.gateAttention == nil && !hasPrompt
+        return row
       }
       let parents = try coordinators(of: missions.map(\.0), in: store)
       scheduleCloseTimers()
@@ -93,6 +105,14 @@ final class MissionList {
       // First the notifications, so the number of the Dock does not count a prompt two times for a moment.
       for row in current {
         for prompt in row.prompts where try !store.holdsPromptReminder(in: prompt.surfaceID) { prompted(row, prompt) }
+      }
+      if let idleClose {
+        for row in current where timers.due.contains(row.id) {
+          guard let notice = row.closeNotice else { continue }
+          idleClose.check(row.id, timerID: notice.timerID, in: store, timers: timers) { [weak self] in
+            self?.scheduleCloseTimers()
+          }
+        }
       }
       guard isChanged else { return }
       changed(current)
