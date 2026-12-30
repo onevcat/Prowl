@@ -12,7 +12,8 @@ extension GhosttySurfaceView {
     }
     bridge.state.bellCount = 0
     onKeyInput?()
-    if let mirroredKey = MirroredTerminalKey(event: event) {
+    // An automated Return must not submit a draft in another pane.
+    if !isAutomaticSubmit, let mirroredKey = MirroredTerminalKey(event: event) {
       onMirroredKey?(mirroredKey)
     }
     let (translationEvent, translationMods) = translationState(event, surface: surface)

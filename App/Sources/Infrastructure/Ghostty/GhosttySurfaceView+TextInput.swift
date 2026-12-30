@@ -119,11 +119,10 @@ extension GhosttySurfaceView: NSTextInputClient {
     if var acc = keyTextAccumulator {
       acc.append(chars)
       keyTextAccumulator = acc
-      onCommittedText?(chars)
-      return
+    } else {
+      insertCommittedTextForBroadcast(chars)
     }
-    insertCommittedTextForBroadcast(chars)
-    onCommittedText?(chars)
+    if !isAutomaticSubmit { onCommittedText?(chars) }
   }
 
   func insertCommittedTextForBroadcast(_ text: String, origin: TerminalInputOrigin = .interactive) {
