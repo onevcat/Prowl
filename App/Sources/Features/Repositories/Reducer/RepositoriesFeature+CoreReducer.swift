@@ -62,7 +62,7 @@ extension RepositoriesFeature {
         await terminalClient.markNotificationsReadForSurface(entry.worktreeID, entry.surfaceID)
       }
 
-    case .missions(.rowsChanged(let rows)):
+    case .missions(.rowsChanged(let rows, _)):
       let waits = rows.waits
       if state.activeAgents.waits != waits { state.activeAgents.waits = waits }
       return .none

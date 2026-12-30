@@ -146,8 +146,9 @@ final class WorktreeTerminalManager {
     }
     missionList.prompted = { [weak self] in self?.remind(of: $1, in: $0) }
     missionList.changed = { [weak self] in
-      self?.emit(.missionsChanged($0))
-      self?.emitNotificationIndicatorCountIfNeeded()
+      guard let self else { return }
+      emit(.missionsChanged($0, coordinators: missionList.coordinators))
+      emitNotificationIndicatorCountIfNeeded()
     }
     missions?.missionListChanged = { [weak self] in self?.refreshMissionPauseCommands() }
     missions?.pausesChanged = { [weak self] in
@@ -1160,7 +1161,7 @@ final class WorktreeTerminalManager {
       emit(.needsYouChanged(needsYou.items, new: []))
     }
     if let rows = missionList.rows {
-      emit(.missionsChanged(rows))
+      emit(.missionsChanged(rows, coordinators: missionList.coordinators))
     }
     return stream
   }

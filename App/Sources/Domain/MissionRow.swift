@@ -17,6 +17,13 @@ nonisolated struct MissionRow: Equatable, Identifiable, Sendable {
   var recoveries: [MissionRecovery] = []
   /// The parent agent of the Mission has no session, so the person can choose a different one.
   var isParentGone = false
+  /// The Mission or the coordinator that started it. Nil when the person did.
+  var parentID: String?
+  var lastEvent: MissionLastEvent?
+  /// The turn of the lead runs. No event of the log says so.
+  var isLeadWorking = false
+  /// The person started it in New Mission, and it does not run yet.
+  var isNewStart = false
 
   /// The full line, with the start of the question.
   var help: String { [summary.text, question].compactMap(\.self).joined(separator: "\n") }

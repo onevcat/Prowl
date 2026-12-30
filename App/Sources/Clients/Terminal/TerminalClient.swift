@@ -128,7 +128,7 @@ struct TerminalClient {
     case needsYouChanged([NeedsYouItem], new: [NeedsYouItem])
     case missionNotice(MissionNotice)
     /// The Missions that are not closed. Prowl sends it only with the switch of Missions (docs-ai 103.036).
-    case missionsChanged([MissionRow])
+    case missionsChanged([MissionRow], coordinators: [MissionCoordinator] = [])
     case missionPauseCommandsChanged([MissionPauseCommand])
     /// A pane's `ssh` waits for the user's answer before Prowl connects (docs-ai 082).
     case remoteAgentConsentNeeded(worktreeID: Worktree.ID, surfaceID: UUID, destination: String)
