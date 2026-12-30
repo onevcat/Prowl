@@ -1,5 +1,6 @@
 import AppKit
 import GhosttyKit
+import ProwlCLIShared
 import Testing
 
 @testable import Prowl
@@ -45,13 +46,43 @@ struct TerminalBroadcastTests {
     }
   }
 
+  @Test func aPhoneMessageStaysInItsTargetPane() async throws {
+    try await withPanes(script: Self.composer()) { pair in
+      try await pair.waitForClaudeComposer("")
+      #expect(await pair.sendFromPhone("sample", policy: .refuse).ok)
+      pair.expectTargetSubmit()
+      pair.expectUntouchedDraft()
+    }
+  }
+
+  /// The key that clears the target must not clear the drafts of the other panes.
+  @Test func aPhoneMessageReplacesOnlyTheDraftOfItsTarget() async throws {
+    try await withPanes(script: Self.composer(draft: "old draft")) { pair in
+      try await pair.waitForClaudeComposer("old draft")
+      #expect(await pair.sendFromPhone("sample", policy: .replace).ok)
+      pair.expectTargetSubmit()
+      pair.expectUntouchedDraft()
+    }
+  }
+
+  /// A Claude input box. It takes one key to clear a draft, and then the terminal echoes the text.
+  private static func composer(draft: String = "") -> String {
+    let clear = #"dd bs=1 count=1 >/dev/null 2>&1; printf '\r\033[2K❯ '; "#
+    return #"stty raw -echo; printf '───\r\n❯ \#(draft)\r\n───\r\nfooter\033[2A\r\033[2C'; "#
+      + (draft.isEmpty ? "" : clear) + "stty sane; exec /bin/cat"
+  }
+
   private func withPanes(waitForEcho: Bool = false, _ run: (Pair) async throws -> Void) async throws {
+    // Show an empty Devin composer. The terminal echoes the inserted text on the prompt line.
+    let devin = #"printf '───\n❭ \n───\nfooter\033[2A\r\033[2C'; exec /bin/cat"#
+    try await withPanes(script: waitForEcho ? devin : nil, run)
+  }
+
+  private func withPanes(script: String?, _ run: (Pair) async throws -> Void) async throws {
     let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: home) }
-    if waitForEcho {
-      // Show an empty Devin composer. The terminal echoes the inserted text on the prompt line.
-      let script = #"printf '───\n❭ \n───\nfooter\033[2A\r\033[2C'; exec /bin/cat"#
+    if let script {
       try script.write(to: home.appendingPathComponent("prompt.sh"), atomically: true, encoding: .utf8)
     }
     let runtime = GhosttyRuntime(configSource: .file(path: "/dev/null"))
@@ -70,7 +101,7 @@ struct TerminalBroadcastTests {
       state.configureSurfaceCallbacks(for: view, tabId: tab)
       return view
     }
-    let primary = pane(waitForEcho ? "/bin/sh prompt.sh" : "/bin/cat")
+    let primary = pane(script != nil ? "/bin/sh prompt.sh" : "/bin/cat")
     let follower = pane("/bin/cat")
     defer {
       primary.closeSurface()
@@ -112,6 +143,40 @@ struct TerminalBroadcastTests {
         try await Task.sleep(for: .milliseconds(10))
       }
       try #require(Bool(false), "The empty composer did not appear")
+    }
+
+    func waitForClaudeComposer(_ text: String) async throws {
+      state.surfaceAgentStates[primary.id] = PaneAgentState(detectedAgent: .claude)
+      for _ in 0..<200 {
+        if let screen = primary.readActiveContentsForCLI(),
+          ClaudeScreenProfile.composerContents(in: AgentScreenSnapshot(text: screen)) == text
+        {
+          return
+        }
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      try #require(Bool(false), "The composer did not appear")
+    }
+
+    /// `agents.input`, the command of a whole message from a phone.
+    func sendFromPhone(_ text: String, policy: AgentDraftPolicy) async -> CommandResponse {
+      let id = primary.id
+      let target = TabResolvedTarget(
+        worktreeID: "w", worktreeName: "w", worktreePath: "/w", worktreeRootPath: "/w", worktreeKind: "worktree",
+        tabID: "t", tabTitle: "t", tabSelected: true, paneID: id.uuidString, paneTitle: "p", paneCWD: nil,
+        paneFocused: true)
+      let agent = ActiveAgentEntry(
+        id: id, worktreeID: "w", worktreeName: "w", workingDirectory: URL(fileURLWithPath: "/w"),
+        tabID: TerminalTabID(rawValue: UUID()), paneTitle: "p", surfaceID: id, paneIndex: 0,
+        iconLookupToken: "claude", agent: .claude, rawState: .idle, displayState: .idle, lastChangedAt: .now)
+      let handler = AgentDispatchCommandHandler(
+        resolveTarget: { _ in .success(target) },
+        conditionSnapshot: { _ in .init(agent: agent, signal: nil, revision: 0, isLive: true, signals: .empty) },
+        deliverPrompt: { [state] _, text, policy, origin in
+          await state.deliverAgentInput(text, surfaceID: id, policy: policy, origin: origin)
+        })
+      let input = DispatchInput(pane: id.uuidString, prompt: text, onDraft: policy)
+      return await handler.handle(envelope: .init(output: .json, command: .agentsInput(input)))
     }
 
     func expectTargetSubmit() {

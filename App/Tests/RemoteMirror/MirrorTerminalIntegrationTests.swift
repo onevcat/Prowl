@@ -55,7 +55,15 @@ struct MirrorTerminalIntegrationTests {
     // At the primary prompt, an old draft is cleared and only the mirror's command runs.
     try fixture.source.write(Data("echo DRAFT".utf8), to: pane)
     try await fixture.wait("Draft visible") { fixture.hostText.contains("echo DRAFT") && primary() }
+    // The command and the keys that clear the line are for this pane, also while Canvas broadcasts.
+    let follower = GhosttySurfaceView(
+      runtime: fixture.runtime, workingDirectory: home, context: GHOSTTY_SURFACE_CONTEXT_TAB, command: "/bin/cat")
+    defer { follower.closeSurface() }
+    follower.insertCommittedTextForBroadcast("unfinished")
+    try #require(follower.localDraft.mayExist)
+    fixture.hostView.onMirroredKey = { _ = follower.applyMirroredKeyForBroadcast($0) }
     #expect(idleSource.sendShellLine("echo MIRROR-RAN", in: pane, isLive: { true }) == nil)
+    #expect(follower.localDraft.mayExist && follower.localDraft.returns == 0)
     try await fixture.wait("Command output") {
       fixture.hostText.components(separatedBy: "\n").contains {
         $0.trimmingCharacters(in: .whitespaces) == "MIRROR-RAN"

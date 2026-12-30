@@ -31,7 +31,9 @@ Canvas lets you **type a command once and send it to many agents at once**:
    whole fleet of agents in one keystroke.
 
 `prowl send` and `prowl key` affect only the pane the command targets, even
-when broadcasting is on. This includes the Enter that `prowl send` adds.
+when broadcasting is on. This includes the Enter that `prowl send` adds. The same
+is true for a message or a shell command that you send from a phone. Single keys
+from the key bar of the phone still go to all selected cards.
 
 Selection controls:
 - `⌘`-click a card body → toggle it in/out of the selection.
