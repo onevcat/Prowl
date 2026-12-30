@@ -54,6 +54,20 @@ extension SidebarMissionsFeature {
         }
       }
 
+    case .newMissionSaved(let request, let retryID, let start):
+      state.newMission = nil
+      state.dropDraft(request.text, retrying: retryID)
+      state.select(.missions)
+      return .send(.delegate(.newMissionSaved(start: start)))
+
+    default:
+      return reduceNewLead(&state, action)
+    }
+  }
+
+  /// One Mission in the current worktree, without a coordinator.
+  func reduceNewLead(_ state: inout State, _ action: Action) -> Effect<Action> {
+    switch action {
     case .newMission(.presented(.delegate(.startLead(let lead)))):
       // The pane of an earlier coordinator does not open over this one.
       state.newMissionStart += 1
@@ -71,12 +85,6 @@ extension SidebarMissionsFeature {
       state.dropDraft(lead.text, retrying: nil)
       state.select(.missions)
       return pane.map { .send(.delegate(.openPane($0))) } ?? .none
-
-    case .newMissionSaved(let request, let retryID, let start):
-      state.newMission = nil
-      state.dropDraft(request.text, retrying: retryID)
-      state.select(.missions)
-      return .send(.delegate(.newMissionSaved(start: start)))
 
     default:
       return .none

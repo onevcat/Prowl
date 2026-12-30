@@ -226,9 +226,11 @@ struct NewMissionView: View {
       VStack(alignment: .leading, spacing: 4) {
         if let trust {
           let name = AgentRuntimeAdapterRegistry.displayName(for: trust)
-          store.leadWorktree == nil
-            ? Text("\(name) may first ask if you trust the folder of the coordinator. Answer in its pane.")
-            : Text("\(name) may first ask if you trust this folder. Answer in its pane.")
+          if store.leadWorktree == nil {
+            Text("\(name) may first ask if you trust the folder of the coordinator. Answer in its pane.")
+          } else {
+            Text("\(name) may first ask if you trust this folder. Answer in its pane.")
+          }
         }
         if store.lacksNetwork {
           Text(
