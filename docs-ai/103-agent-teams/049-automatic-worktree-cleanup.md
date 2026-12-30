@@ -57,6 +57,12 @@ close, the app can check the released tree once. This applies to ordinary and fo
 the merge decision and the idle timer. A manual archive or delete owns its targets even if
 its script immediately fails. Starting the app and replaying a close never start this check.
 
+Closing a pane removes its surface and undo record synchronously. After closing all panes,
+verify that none remain. If any survive, log the failure and keep the tree. Send the check
+on the same terminal event stream as the agent removals, after all of them. This lets the
+sidebar drop the closed agents before it checks for other occupants. Process exit can come
+later. A skipped check never retries on the same evidence.
+
 Check the close event before starting the lookup and again before acting. A later close on the
 same worktree invalidates the earlier check, even if a different team occupied it in between.
 
