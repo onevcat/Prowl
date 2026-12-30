@@ -279,6 +279,7 @@ final class AgentRecordBook {
     failResume(surfaceID: surfaceID, .paneClosed)
     retire(surfaceID, reason: .paneClosed)
     store?.endMissionLaunch(at: surfaceID, reason: .paneClosed, pendingWrites: pendingWrites)
+    store?.closeCoordinatorPane(surfaceID, pendingWrites: pendingWrites)
   }
 
   /// The launched agent ended and the pane stays.

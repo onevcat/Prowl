@@ -95,6 +95,19 @@ struct AgentRecordTests {
       ])
   }
 
+  /// The row of a coordinator goes away with its pane, also when the agent ended first.
+  @Test func aPaneOfACoordinatorThatClosesAfterItsAgentIsSaved() throws {
+    let fixture = try RecordFixture()
+    let pane = try fixture.launch()
+    let agentID = try #require(fixture.manager.agentRecords.agentID(surfaceID: pane))
+    let request = NewMissionRequest(text: "Fix it", profileID: fixture.profileID.uuidString)
+    try fixture.owner.bindCoordinator(fixture.owner.registerCoordinator(request).id, agentID: agentID)
+    fixture.endAgent(in: pane)
+    #expect(try fixture.owner.agent(id: agentID)?.goneReason == .agentExit)
+    #expect(fixture.state.closeSurface(id: pane, confirmation: .skip))
+    #expect(try fixture.owner.agent(id: agentID)?.goneReason == .paneClosed)
+  }
+
   /// Without `COMMAND_FINISHED`, the next agent can appear before the entry is released.
   @Test func aNewLocalLaunchRootEndsTheRecordAndAnEngineReplacementDoesNot() throws {
     let fixture = try RecordFixture()

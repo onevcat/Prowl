@@ -156,6 +156,7 @@ final class MissionTeamFixture {
     if reason == .paneClosed {
       dispatches.surfaceClosed(surfaceID: pane)
       queue.targetClosed(pane.uuidString)
+      store.closeCoordinatorPane(pane, pendingWrites: dispatches.pendingWrites)
     } else {
       queue.targetAgentGone(pane.uuidString)
     }
