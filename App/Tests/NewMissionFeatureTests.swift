@@ -242,18 +242,25 @@ struct NewMissionFeatureTests {
 
   @Test func theChoiceOfTheWorktreeChecksThatPlace() async {
     setProfiles([Self.codex])
-    let store = makeStore(.init(repositories: [], currentWorktree: Self.worktree, text: "Fix it")) {
-      $0.missionUsing = { $0 == Self.worktree.id ? "Old" : nil }
-      $0.asksNewMissionTrust = { _, worktree in worktree == Self.worktree }
-      $0.lacksNetwork = { profiles, worktree in profiles == [Self.codex] && worktree == Self.worktree }
+    // Not in its sheet, because the effect of a sheet does not finish.
+    let form = NewMissionFeature.State(repositories: [], currentWorktree: Self.worktree, text: "Fix it")
+    let store = TestStore(initialState: form) {
+      NewMissionFeature()
+    } withDependencies: {
+      $0[TerminalClient.self].missionUsing = { $0 == Self.worktree.id ? "Old" : nil }
+      $0[TerminalClient.self].asksNewMissionTrust = { _, worktree in worktree == Self.worktree }
+      $0[TerminalClient.self].lacksNetwork = { profiles, worktree in
+        profiles == [Self.codex] && worktree == Self.worktree
+      }
     }
+    store.exhaustivity = .off
     for isWorktree in [true, false] {
       // The two checks can end in each order.
-      await store.send(.newMission(.presented(.binding(.set(\.usesCurrentWorktree, isWorktree))))).finish()
+      await store.send(.binding(.set(\.usesCurrentWorktree, isWorktree))).finish()
       await store.skipReceivedActions(strict: false)
-      let form = store.state.newMission
-      #expect(form?.worktreeUser == (isWorktree ? "Old" : nil) && form?.canStart == !isWorktree)
-      #expect(form?.asksTrust == isWorktree && form?.lacksNetwork == isWorktree)
+      let form = store.state
+      #expect(form.worktreeUser == (isWorktree ? "Old" : nil) && form.canStart == !isWorktree)
+      #expect(form.asksTrust == isWorktree && form.lacksNetwork == isWorktree)
     }
   }
 
