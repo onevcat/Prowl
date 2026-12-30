@@ -159,7 +159,7 @@ The sheet closes, the Missions page shows the new row, and its pane opens on the
 | The coordinator reads | "Reads your request and the repositories." | Type in the pane |
 | Missions start | "Coordinates 2 Missions." Each new Mission is a row below: "Starting lead…", then its summary | Open each pane |
 | It asks before it starts a Mission | Needs you: "Ended its turn and started no Mission." | Click the row and answer in the pane |
-| A trust prompt, in the coordinator or in a lead | Needs you: "Claude Code may ask you to trust this folder. Answer in the pane of the lead." | Click the row to open that pane |
+| A trust prompt, in the coordinator or in a lead | Needs you: "Claude Code may ask you to trust this folder. Answer in its pane." | Click the row to open that pane |
 | The coordinator does not start | Problem: "The coordinator didn't start: its command ended at once." | **Edit and Retry** (the sheet with the same text), **Remove** |
 | The coordinator is gone and has a session, as after a restart, and its work is not completed | Problem, with the reason | **Resume** |
 | The lead of a new Mission ends after its pane opened | Problem in the row of that Mission | The buttons of 037 |
