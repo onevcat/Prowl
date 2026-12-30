@@ -64,6 +64,7 @@ nonisolated struct AgentDispatchBinding: Codable, Equatable, Sendable {
     let facts: TaskFacts
     let body: String
     var returnBody: String?
+    var report: MissionReportEvidence?
   }
 
   struct Move: Codable, Equatable, Sendable {
@@ -820,7 +821,8 @@ final class AgentDispatchStore {
 
   func answerTask(
     id: String, submitter: TaskSubmitter, assignment: Int, outcome: DispatchCompletionOutcome, summary: String,
-    facts: TaskFacts = .init(), isReport: Bool = false, isForced: Bool = false
+    facts: TaskFacts = .init(), isReport: Bool = false, isForced: Bool = false,
+    checkout: TaskFactReader.Reading? = nil, humanInput: UUID? = nil
   ) throws -> AgentDispatchMutationResult {
     let caller = submitter.pane
     guard deferred[id]?.releasesPane != true else { throw AgentDispatchStoreError.storageFailed }
@@ -841,14 +843,19 @@ final class AgentDispatchStore {
       facts.working = try? coordination.workingMembers(of: mission, except: item.binding?.agentID)
     }
     let name = UUID().uuidString
-    task.submissions =
-      (task.submissions ?? []) + [
-        .init(assignment: assignment, outcome: outcome, facts: facts, body: name)
-      ]
+    var submission = AgentDispatchBinding.Submission(assignment: assignment, outcome: outcome, facts: facts, body: name)
+    if isReport, let checkout, let humanInput {
+      submission.report = try? coordination?.reportEvidence(
+        for: id, task: task, submission: submission,
+        checkout: checkout, humanInput: humanInput)
+    }
+    task.submissions = (task.submissions ?? []) + [submission]
     binding.task = task
     let change = TaskChange(snapshot: .init(record: record, binding: binding), kind: "completed", body: (name, summary))
-    return try applyTaskChange(
+    let result = try applyTaskChange(
       change, from: item, actor: TaskParty.pane(caller).stored, agentID: submitter.agentID, sender: submitter.label)
+    if let report = submission.report { coordination?.reportSubmitted(report.mission) }
+    return result
   }
 
   /// A step and an ordinary dispatch can share a pane, never a receipt.
