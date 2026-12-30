@@ -111,7 +111,7 @@ with a result and no lead has the buttons for the result, for the lead and for t
 | A question or a request for the person | **Answer…** opens the item in Needs You |
 | The lead is gone, or Prowl quit | The buttons of [037](037-resume-tree.md#the-buttons-of-the-app): **Resume Mission**, **Resume Lead**, **New Session** |
 | The parent agent is gone | **Choose a New Parent…**, as in [037](037-resume-tree.md#a-new-parent) |
-| The Mission has no pause of its own | **Pause** |
+| The Mission has no pause of its own, and is not completed | **Pause** |
 | The Mission has a pause of its own | **End Pause**, or **End Automatic Pause** |
 | Completed | **Close Mission**; with a planned close also **Keep Open 3 Days** |
 
@@ -121,9 +121,12 @@ with a result and no lead has the buttons for the result, for the lead and for t
   Pause here, and not "Resume Mission" as in the menu of today. It ends only the pause of this Mission. While all
   Missions are paused, the list has a line above the rows with **Resume All**, and each other pause stays.
 - A member that is gone has no button. Its lead gets the notice and decides, and the line says who is gone.
-- **Return…** asks for the reason in the row. **Close Mission** is also in the context menu of each other open
-  Mission. In both places it uses the confirmation and the checks of [035](035-close-and-reopen.md), also for a
-  completed Mission: its lead can work again after the accept.
+- **Answer…** opens the popover of the bell at the item. Where the window has no bell, it first shows the pane that asks.
+- **Return…** asks for the reason in the row, and so does an accept that needs one ([041](041-gate-verdicts.md)). While
+  the text field has the focus, no row moves, and the keys that select a worktree or an agent or delete a worktree do
+  nothing. Escape closes the field and keeps its text. Needs You has the same text.
+- **Close Mission** is also in the context menu of each other open Mission. In both places it uses the confirmation and
+  the checks of [035](035-close-and-reopen.md), also for a completed Mission: its lead can work again after the accept.
 - Needs You keeps all its items. A decision in one place ends the item in the other.
 
 ### The planned close

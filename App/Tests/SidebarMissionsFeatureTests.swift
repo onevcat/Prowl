@@ -315,6 +315,42 @@ struct SidebarMissionsFeatureTests {
     }
   }
 
+  /// The bell is in the toolbar of a terminal and of the canvas. In another place the pane of the item brings it.
+  @Test(arguments: [SidebarSelection.canvas, .worktree("/tmp/repo/wt"), nil])
+  func anAnswerOpensThePaneOnlyWithoutABell(_ selection: SidebarSelection?) async {
+    let root = URL(filePath: "/tmp/repo")
+    let worktree = Worktree(
+      id: "/tmp/repo/wt", name: "wt", detail: "", workingDirectory: root.appending(path: "wt"), repositoryRootURL: root)
+    let repository = Repository(id: "/tmp/repo", rootURL: root, name: "repo", kind: .git, worktrees: [worktree])
+    let item = NeedsYouItem(
+      id: "q", kind: .question(.judgment), time: .now, missionID: "m", agentID: "lead", task: nil, text: "Text",
+      missionName: "Work")
+    let pane = AgentPane(worktreeID: worktree.id, tabID: TerminalTabID(rawValue: UUID()), surfaceID: UUID())
+    var repositories = RepositoriesFeature.State(repositories: [repository])
+    repositories.snapshotPersistencePhase = .active
+    repositories.selection = selection
+    var state = AppFeature.State(repositories: repositories)
+    state.needsYou.items = [item]
+    let focused = LockIsolated<[AgentPane]>([])
+    let store = TestStore(initialState: state) {
+      AppFeature()
+    } withDependencies: {
+      $0.terminalClient.agentPane = { $0 == "lead" ? pane : nil }
+      $0.terminalClient.focusSurface = { worktreeID, surfaceID in
+        focused.withValue { $0.append(.init(worktreeID: worktreeID, tabID: pane.tabID, surfaceID: surfaceID)) }
+        return true
+      }
+    }
+    store.exhaustivity = .off
+    await store.send(.needsYou(.showTapped(version: item.version)))
+    await store.finish()
+    await store.skipReceivedActions(strict: false)
+    #expect(focused.value == (selection == nil ? [pane] : []))
+    #expect(store.state.repositories.selection == selection ?? .worktree(worktree.id))
+    // The popover comes after the pane, so it still has its item.
+    #expect(store.state.needsYou.shown == item.version)
+  }
+
   // MARK: - A lead or a parent that is gone
 
   private static func lost(_ id: String = "a", isParentGone: Bool = false) throws -> MissionRow {
@@ -414,7 +450,8 @@ struct SidebarMissionsFeatureTests {
     let view = MissionPageRowView(
       row: row, place: .init(worktreeID: row.worktreeID, names: names),
       isExpanded: isExpanded, isSelected: false, isHighlighted: false, isRecovering: false, failure: failure,
-      onTap: {}, onToggle: {}, onOpenPane: { _ in }, onRecover: { _ in }, onChooseParent: {})
+      needsYou: nil, pause: nil, onClose: {}, onTap: {}, onToggle: {}, onOpenPane: { _ in }, onRecover: { _ in },
+      onChooseParent: {}, onPause: { _ in }, onWriting: { _ in })
     return NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: width, height: 2_000)).height
   }
 
@@ -472,5 +509,58 @@ struct SidebarMissionsFeatureTests {
     let order = state.orderedWorktreeRows()
     state.missions = .init(rows: [try Self.row("a", in: "/tmp/repo/wt2", Self.needsYou)])
     #expect(order.map(\.id) == worktrees.map(\.id) && state.orderedWorktreeRows() == order)
+  }
+
+  // MARK: - Writing
+
+  /// A field that moves away or closes while the person types would lose the keys.
+  @Test func theOrderWaitsWhileThePersonWrites() async throws {
+    let (first, second) = (try Self.row("a"), try Self.row("b"))
+    let urgent = try Self.row("b", Self.needsYou)
+    let store = makeStore([first, second])
+    store.exhaustivity = .off
+    await store.send(.writingChanged("a", true))
+    #expect(store.state.isWriting)
+    await store.send(.rowsChanged([first, urgent]))
+    #expect(store.state.page.rowIDs == ["a", "b"])
+    // The field of a different row lost the focus before.
+    await store.send(.writingChanged("b", false))
+    #expect(store.state.isWriting)
+    await store.send(.writingChanged("a", false))
+    #expect(!store.state.isWriting)
+    #expect(store.state.page.rowIDs == ["b", "a"])
+  }
+
+  /// Otherwise the hotkeys of the sidebar would stay off.
+  @Test func theWritingEndsWithItsRow() async throws {
+    let store = makeStore([try Self.row("a"), try Self.row("b")])
+    store.exhaustivity = .off
+    await store.send(.writingChanged("a", true))
+    await store.send(.rowsChanged([try Self.row("b")]))
+    #expect(!store.state.isWriting)
+  }
+
+  @Test func theRowSaysWhichWorkStopsTheAccept() throws {
+    let blocked = MissionFacts(
+      tasks: [.init(isBrief: true, holder: .lead, giver: .person, state: .submitted(.blocked))], items: [.result],
+      openWork: [.working(agentID: "x")])
+    #expect(blocked.resultBlocker != nil)
+    let free = MissionFacts(
+      tasks: [.init(isBrief: true, holder: .lead, giver: .person, state: .submitted(.acceptable))], items: [.result])
+    #expect(free.resultBlocker == nil)
+
+    func answers(_ kind: NeedsYouItem.Kind, blocker: String?) throws -> [NeedsYouAnswer] {
+      var row = try Self.row("a")
+      row.resultBlocker = blocker
+      return row.answers(
+        to: .init(
+          id: "t", kind: kind, time: .now, missionID: "a", agentID: "lead", task: nil, text: "Text", missionName: "a",
+          outcome: .succeeded))
+    }
+    #expect(try answers(.result(.succeeded), blocker: nil) == [.return, .accept])
+    #expect(try answers(.result(.succeeded), blocker: "Tests run") == [.return])
+    #expect(try answers(.result(.failed), blocker: nil) == [.cancel, .return])
+    // The question about a review is not the one about the result.
+    #expect(try answers(.question(.returnLimit), blocker: "Tests run") == [.cancel, .return, .accept])
   }
 }

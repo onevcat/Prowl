@@ -9,14 +9,25 @@ struct MissionsPageView: View {
   /// The place of Active Agents, which is above the end of the list.
   let bottomPadding: Double
   @State private var pointer = PointerRest()
+  // Optional: the tests of the page have none.
+  @Environment(StoreOf<NeedsYouFeature>.self) private var needsYou: StoreOf<NeedsYouFeature>?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
+    VStack(spacing: 0) {
+      if let command = store.activeAgents.missionPauseCommands.first(where: { $0.missionID == nil && !$0.paused }) {
+        AllMissionsPausedView(help: command.detail) { store.send(.activeAgents(.missionPauseTapped(command))) }
+      }
+      list
+    }
+  }
+
+  private var list: some View {
     let page = store.missions.page
     let names = SidebarListView.activeAgentWorktreeMetadata(
       repositories: store.repositories, customTitles: store.repositoryCustomTitles)
     let focusedPane = Self.focusedPane(state: store.state, terminalManager: terminalManager)
-    ScrollViewReader { scrollProxy in
+    return ScrollViewReader { scrollProxy in
       ScrollView {
         // Not lazy, as the list of repositories: a jump needs the place of each row.
         VStack(spacing: 1) {
@@ -105,17 +116,45 @@ struct MissionsPageView: View {
       isHighlighted: store.missions.highlightedID == row.id,
       isRecovering: store.missions.recovering.contains(row.id),
       failure: store.missions.failures[row.id],
+      needsYou: needsYou,
+      pause: store.activeAgents.missionPauseCommands.first { $0.missionID == row.id },
+      onClose: store.missionProtection == nil
+        ? { store.send(.worktreeLifecycle(.requestCloseWorktreeMissions([row.worktreeID]))) } : nil,
       onTap: { send(.rowTapped(row.id)) },
       onToggle: { send(.chevronTapped(row.id)) },
       onOpenPane: { store.send(.missions(.agentTapped($0))) },
       onRecover: { store.send(.missions(.recoveryTapped(row.id, $0))) },
-      onChooseParent: { store.send(.missions(.newParentTapped(row.id))) }
+      onChooseParent: { store.send(.missions(.newParentTapped(row.id))) },
+      onPause: { store.send(.activeAgents(.missionPauseTapped($0))) },
+      onWriting: { store.send(.missions(.writingChanged(row.id, $0))) }
     )
     .id(row.id)
   }
 
   private func send(_ action: SidebarMissionsFeature.Action) {
     store.send(.missions(action), animation: reduceMotion ? nil : .easeOut(duration: 0.2))
+  }
+}
+
+/// Each other pause stays, so the rows keep their own button.
+private struct AllMissionsPausedView: View {
+  let help: String
+  let onResume: () -> Void
+
+  var body: some View {
+    HStack(spacing: 8) {
+      Label("All Missions are paused.", systemImage: "pause.circle.fill")
+        .font(.caption)
+        .foregroundStyle(.secondary)
+      Spacer(minLength: 0)
+      Button("Resume All", action: onResume)
+        .controlSize(.small)
+        .fixedSize()
+        .help(Text(verbatim: help))
+        .accessibilityIdentifier("missions-resume-all")
+    }
+    .padding(.horizontal, 12)
+    .padding(.vertical, 6)
   }
 }
 

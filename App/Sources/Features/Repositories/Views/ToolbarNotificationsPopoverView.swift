@@ -12,17 +12,26 @@ struct ToolbarNotificationsPopoverView: View {
 
   var body: some View {
     let hasItems = needsYou?.items.isEmpty == false
-    ScrollView {
-      VStack(alignment: .leading, spacing: 12) {
-        if let needsYou, hasItems {
-          NeedsYouSection(store: needsYou, isPinned: isPinned, onEdit: onEdit)
-          if !groups.isEmpty { Divider() }
+    ScrollViewReader { scrollProxy in
+      ScrollView {
+        VStack(alignment: .leading, spacing: 12) {
+          if let needsYou, hasItems {
+            NeedsYouSection(store: needsYou, isPinned: isPinned, onEdit: onEdit)
+            if !groups.isEmpty { Divider() }
+          }
+          if !groups.isEmpty || !hasItems { notifications }
         }
-        if !groups.isEmpty || !hasItems { notifications }
+        // The popover takes its height from the ideal size, where a long text without a width is one line.
+        .frame(width: hasItems ? NeedsYouSection.width : nil, alignment: .leading)
+        .padding()
       }
-      // The popover takes its height from the ideal size, where a long text without a width is one line.
-      .frame(width: hasItems ? NeedsYouSection.width : nil, alignment: .leading)
-      .padding()
+      .task(id: needsYou?.shown) {
+        guard let item = needsYou?.shown else { return }
+        // A popover that opens now must have its rows first.
+        await Task.yield()
+        scrollProxy.scrollTo(item, anchor: .top)
+        needsYou?.send(.itemShown)
+      }
     }
     .frame(minWidth: 320, maxWidth: 520, maxHeight: 440)
     // An open popover keeps its first size without this, and cuts an item that comes later.

@@ -1327,6 +1327,13 @@ struct AppFeature {
       case .needsYou(.delegate(.openPane(let pane))):
         return .send(.repositories(.showPane(pane)))
 
+      case .needsYou(.showTapped(let version)):
+        // Without a terminal the window has no bell. The pane that asks brings it.
+        guard !state.repositories.isShowingCanvas, state.repositories.selectedTerminalWorktree == nil else {
+          return .none
+        }
+        return .send(.needsYou(.openPaneTapped(version: version)))
+
       case .needsYou:
         return .none
 

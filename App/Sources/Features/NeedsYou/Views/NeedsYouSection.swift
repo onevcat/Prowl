@@ -104,11 +104,11 @@ private struct NeedsYouRow: View {
     if isRenewed { warning(item.renewal) }
     if item.takesText { textField }
     if let failure { warning(failure.message) }
-    if isConfirming { CancelConfirmation(onCancel: onCancel) } else { answers }
+    if isConfirming { NeedsYouCancelConfirmation(onCancel: onCancel) } else { answers }
   }
 
   private var textField: some View {
-    TextField(prompt, text: $draft, axis: .vertical)
+    TextField(item.answerPrompt, text: $draft, axis: .vertical)
       .textFieldStyle(.roundedBorder)
       .lineLimit(1...6)
       .focused($isWriting)
@@ -152,7 +152,7 @@ private struct NeedsYouRow: View {
         .textSelection(.enabled)
         .fixedSize(horizontal: false, vertical: true)
     }
-    warning(String(localized: "This item ended or changed before your answer. Nothing was sent."))
+    warning(NeedsYouItem.lostAnswer)
     HStack {
       Spacer(minLength: 0)
       Button("Dismiss", action: onDismiss)
@@ -161,7 +161,7 @@ private struct NeedsYouRow: View {
     }
   }
 
-  private func warning(_ message: String) -> some View { WarningText(message: message) }
+  private func warning(_ message: String) -> some View { NeedsYouWarning(message: message) }
 
   @ViewBuilder
   private func button(_ answer: NeedsYouAnswer) -> some View {
@@ -180,22 +180,9 @@ private struct NeedsYouRow: View {
     Task { isWriting = true }
   }
 
-  private var prompt: LocalizedStringKey {
-    switch item.kind {
-    case .question(.judgment): "Your answer"
-    case .question(.approval): "Add a condition or a reason (optional)"
-    case .question(.returnLimit), .result:
-      if item.attempt != nil && item.answers.contains(.accept) {
-        "What must change, or why you accept this version"
-      } else {
-        "What must change (for Return)"
-      }
-    case .leadGone, .gate, .paused: ""
-    }
-  }
 }
 
-private struct WarningText: View {
+struct NeedsYouWarning: View {
   let message: String
 
   var body: some View {
@@ -208,12 +195,12 @@ private struct WarningText: View {
 
 /// In the row, because a click in a dialog can close the popover. A double click on the first "Cancel Task" must not
 /// confirm it, so the last step is at the other edge of the row and starts after a moment.
-private struct CancelConfirmation: View {
+struct NeedsYouCancelConfirmation: View {
   let onCancel: (_ isConfirmed: Bool) -> Void
   @State private var isReady = false
 
   var body: some View {
-    WarningText(message: String(localized: "Cancel this task? It ends without a result, and you cannot undo this."))
+    NeedsYouWarning(message: String(localized: "Cancel this task? It ends without a result, and you cannot undo this."))
     HStack {
       Button("Cancel Task", role: .destructive) { onCancel(true) }
         .disabled(!isReady)
@@ -235,10 +222,10 @@ private struct CancelConfirmation: View {
 enum NeedsYouText {
   static let shortLineCount = 6
 
-  static func isLong(_ text: String, width: CGFloat) -> Bool {
+  static func isLong(_ text: String, width: CGFloat, style: NSFont.TextStyle = .callout) -> Bool {
     // More than six lines of the narrowest letters need no measure.
     guard text.utf16.count < 2_000 else { return true }
-    let font = NSFont.preferredFont(forTextStyle: .callout)
+    let font = NSFont.preferredFont(forTextStyle: style)
     // SwiftUI can break a line a little earlier. A button too many is better than a hidden line.
     let size = NSSize(width: width - 12, height: .greatestFiniteMagnitude)
     func height(_ text: String) -> CGFloat {
@@ -251,10 +238,27 @@ enum NeedsYouText {
   }
 }
 
-extension NeedsYouAnswer {
-  fileprivate var identifier: String { if case .recover(let recovery) = self { "\(recovery)" } else { "\(self)" } }
+extension NeedsYouItem {
+  /// The empty text field says what its text is for.
+  var answerPrompt: LocalizedStringKey {
+    switch kind {
+    case .question(.judgment): "Your answer"
+    case .question(.approval): "Add a condition or a reason (optional)"
+    case .question(.returnLimit), .result:
+      if attempt != nil && answers.contains(.accept) {
+        "What must change, or why you accept this version"
+      } else {
+        "What must change (for Return)"
+      }
+    case .leadGone, .gate, .paused: ""
+    }
+  }
+}
 
-  fileprivate var label: LocalizedStringKey {
+extension NeedsYouAnswer {
+  var identifier: String { if case .recover(let recovery) = self { "\(recovery)" } else { "\(self)" } }
+
+  var label: LocalizedStringKey {
     switch self {
     case .reply: "Reply"
     case .approve: "Approve"
@@ -267,7 +271,7 @@ extension NeedsYouAnswer {
     }
   }
 
-  fileprivate var help: LocalizedStringKey {
+  var help: LocalizedStringKey {
     switch self {
     case .reply: "Send your answer to the agent"
     case .approve: "Tell the agent that it can continue"

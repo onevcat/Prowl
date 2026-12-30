@@ -284,6 +284,9 @@ nonisolated extension MissionFacts {
     parent == .parent && (brief?.result != nil || questions.contains { $0.receiver == .parent })
   }
 
+  /// Nil when no work stops the accept of a result.
+  var resultBlocker: Reason? { brief?.result == .blocked ? openWork.first.map(blocker) : nil }
+
   private var acceptedCount: Int { parts.count { $0.state == .accepted } }
 
   fileprivate var needsYou: Reason? {
@@ -305,7 +308,7 @@ nonisolated extension MissionFacts {
   }
 
   private func resultDecision(of party: Party, _ result: Result) -> Reason {
-    .resultDecision(party, result, blocker: result == .blocked ? openWork.first.map(blocker) : nil)
+    .resultDecision(party, result, blocker: resultBlocker)
   }
 
   private func blocker(_ work: MissionOpenWork) -> Reason {

@@ -2,6 +2,7 @@ import AppKit
 import ComposableArchitecture
 import DependenciesTestSupport
 import Foundation
+import ProwlCLIShared
 import SwiftUI
 import Testing
 
@@ -62,6 +63,45 @@ struct MissionsPageViewTests {
     #expect(await eventually { height() > closed })
     store.send(.missions(.chevronTapped("a")))
     #expect(await eventually { height() == closed })
+  }
+
+  private func result(in missionID: String) -> NeedsYouItem {
+    NeedsYouItem(
+      id: "t", kind: .result(.succeeded), time: Date(timeIntervalSinceReferenceDate: 0), missionID: missionID,
+      agentID: "lead", task: .init(id: "t", assignment: 1, submission: 1), text: "Text", missionName: missionID,
+      outcome: .succeeded)
+  }
+
+  private func makeNeedsYou(_ items: [NeedsYouItem]) -> StoreOf<NeedsYouFeature> {
+    var state = NeedsYouFeature.State()
+    state.items = items
+    return Store(initialState: state) { NeedsYouFeature() }
+  }
+
+  /// The hotkeys of the sidebar are off for as long as the field has the focus, and never longer.
+  @Test(arguments: ["escape", "button", "end", "close", "page"])
+  func theFieldHasTheFocusUntilItGoesAway(_ end: String) async throws {
+    let item = result(in: "a")
+    let (store, needsYou) = (try makeStore(missions: ["a", "b"]), makeNeedsYou([item]))
+    let window = makeWindow(page(store).environment(needsYou))
+    var editor: NSTextView? { window.firstResponder as? NSTextView }
+    store.send(.missions(.chevronTapped("a")))
+    needsYou.send(.writingStarted(version: item.version))
+    #expect(await eventually { store.missions.isWriting && editor != nil })
+    editor?.insertText("Add a test", replacementRange: NSRange(location: NSNotFound, length: 0))
+    #expect(await eventually { needsYou.drafts[item.version] == "Add a test" })
+
+    switch end {
+    case "escape": editor?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    case "button": needsYou.send(.writingEnded(version: item.version))
+    case "end": needsYou.send(.itemsChanged([]))
+    case "close": store.send(.missions(.chevronTapped("a")))
+    default: window.contentView = nil
+    }
+    #expect(await eventually { !store.missions.isWriting })
+    if end == "escape" { #expect(await eventually { needsYou.writing.isEmpty }) }
+    // The text is never lost.
+    #expect(needsYou.drafts[item.version] == "Add a test")
   }
 
   /// The text of the empty list is above the scroll view, and has the width of it.

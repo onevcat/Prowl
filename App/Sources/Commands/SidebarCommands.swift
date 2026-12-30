@@ -6,6 +6,9 @@ struct SidebarCommands: Commands {
   @FocusedValue(\.toggleLeftSidebarAction) private var toggleLeftSidebarAction
   @FocusedValue(\.revealInSidebarAction) private var revealInSidebarAction
 
+  /// The keys go to the text field in the sidebar.
+  private var isWriting: Bool { store.repositories.missions.isWriting }
+
   var body: some Commands {
     CommandGroup(replacing: .sidebar) {
       Button("Toggle Left Sidebar") {
@@ -61,6 +64,7 @@ struct SidebarCommands: Commands {
         KeyboardShortcutModifier(shortcut: keyboardShortcut(for: AppShortcuts.CommandID.selectNextActiveAgent))
       )
       .help(helpText(title: "Select Next Agent", commandID: AppShortcuts.CommandID.selectNextActiveAgent))
+      .disabled(isWriting)
       Button("Select Previous Agent") {
         store.send(.repositories(.activeAgents(.selectPreviousEntry)))
       }
@@ -70,6 +74,7 @@ struct SidebarCommands: Commands {
         )
       )
       .help(helpText(title: "Select Previous Agent", commandID: AppShortcuts.CommandID.selectPreviousActiveAgent))
+      .disabled(isWriting)
       Button("Canvas") {
         store.send(.repositories(.toggleCanvas))
       }
@@ -87,6 +92,7 @@ struct SidebarCommands: Commands {
         KeyboardShortcutModifier(shortcut: keyboardShortcut(for: AppShortcuts.CommandID.selectNextShelfBook))
       )
       .help(helpText(title: "Select Next Book", commandID: AppShortcuts.CommandID.selectNextShelfBook))
+      .disabled(isWriting)
       Button("Select Previous Book") {
         store.send(.repositories(.selectPreviousShelfBook))
       }
@@ -96,6 +102,7 @@ struct SidebarCommands: Commands {
         )
       )
       .help(helpText(title: "Select Previous Book", commandID: AppShortcuts.CommandID.selectPreviousShelfBook))
+      .disabled(isWriting)
       shelfBookMenuButtons
       Divider()
       Button("Show Diff", systemImage: "plusminus.circle") {
@@ -122,6 +129,7 @@ struct SidebarCommands: Commands {
       }
       .modifier(KeyboardShortcutModifier(shortcut: keyboardShortcut(for: commandID)))
       .help(helpText(title: title, commandID: commandID))
+      .disabled(isWriting)
     }
   }
 
