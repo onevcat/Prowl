@@ -30,6 +30,8 @@ struct SidebarMissionsFeature {
     private(set) var marks: [Worktree.ID: MissionWorktreeMark]
     /// The pointer moves above the list, so no row changes its place.
     var isOrderHeld = false
+    /// The row whose text field has the focus. It must not move, and the hotkeys of the sidebar are off.
+    private(set) var writingID: MissionRow.ID?
 
     @Shared(.appStorage("sidebarPage")) var selectedPage: SidebarPage = .repositories
     var expandedIDs: Set<MissionRow.ID> = []
@@ -60,6 +62,7 @@ struct SidebarMissionsFeature {
     }
 
     var isVisible: Bool { isOn && showsMissions }
+    var isWriting: Bool { writingID != nil }
 
     func mark(in worktreeID: Worktree.ID) -> MissionWorktreeMark? {
       isVisible ? marks[PathPolicy.trimmingTrailingSlashes(worktreeID)] : nil
@@ -75,12 +78,23 @@ struct SidebarMissionsFeature {
       if !isOn { isOn = true }
       let marks = MissionWorktreeMark.marks(for: rows)
       if marks != self.marks { self.marks = marks }
+      if let writingID, !rows.contains(where: { $0.id == writingID }) { self.writingID = nil }
       sort()
     }
 
     mutating func sort() {
       let new = MissionPage(missions: rows, coordinators: coordinators)
-      page = isOrderHeld ? new.keepingOrder(of: page) : new
+      page = isOrderHeld || isWriting ? new.keepingOrder(of: page) : new
+    }
+
+    mutating func setWriting(_ isWriting: Bool, in id: MissionRow.ID) {
+      if isWriting {
+        guard rows.contains(where: { $0.id == id }) else { return }
+        writingID = id
+      } else if writingID == id {
+        writingID = nil
+        sort()
+      }
     }
   }
 
@@ -92,6 +106,7 @@ struct SidebarMissionsFeature {
     case markTapped(Worktree.ID)
     case highlightEnded
     case orderHeld(Bool)
+    case writingChanged(MissionRow.ID, Bool)
     case agentTapped(AgentPane)
     case recoveryTapped(MissionRow.ID, MissionRecovery)
     case recoveryFinished(MissionRow.ID, failure: String?)
@@ -179,6 +194,10 @@ struct SidebarMissionsFeature {
         guard state.isOrderHeld != isHeld else { return .none }
         state.isOrderHeld = isHeld
         if !isHeld { state.sort() }
+        return .none
+
+      case .writingChanged(let id, let isWriting):
+        state.setWriting(isWriting, in: id)
         return .none
 
       case .agentTapped(let pane):

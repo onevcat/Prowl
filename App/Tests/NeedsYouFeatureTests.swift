@@ -332,6 +332,18 @@ struct NeedsYouFeatureTests {
     #expect(store.state.old == [old])
   }
 
+  /// The field of the Missions page is open, and it has no text yet.
+  @Test func anItemWithAnOpenFieldInItsRowStaysInItsSection() async {
+    let result = Self.item(.result(.succeeded), id: "t")
+    let (old, version) = (Self.quiet(result), result.version)
+    let store = makeStore([result])
+    await store.send(.writingStarted(version: version)) { $0.writing = [version] }
+    await store.send(.itemsChanged([old])) { $0.items = [old] }
+    #expect(store.state.current == [old])
+    await store.send(.writingEnded(version: version)) { $0.writing = [] }
+    await store.send(.itemsChanged([old])) { $0.oldVersions = [version] }
+  }
+
   /// The list can lose the item before the answer about it comes back.
   @Test(arguments: [nil, NeedsYouFailure.changed])
   func aRowThatSendsStaysInItsSection(_ failure: NeedsYouFailure?) async {
@@ -426,6 +438,93 @@ struct NeedsYouFeatureTests {
     if isEnabled {
       #expect(banners.value.first == "Work needs your approval: Text")
       #expect(banners.value.last?.hasPrefix("Work stopped without a result") == true)
+    }
+  }
+
+  // MARK: - The row of the Missions page
+
+  @Test func theFieldInTheRowOpensAndKeepsTheDraft() async {
+    let item = Self.item(.result(.succeeded), id: "t")
+    let version = item.version
+    let store = makeStore([item])
+    await store.send(.writingStarted(version: "gone"))
+    await store.send(.writingStarted(version: version)) { $0.writing = [version] }
+    await store.send(.draftChanged(version: version, "Add a test")) { $0.drafts = [version: "Add a test"] }
+    await store.send(.writingEnded(version: version)) { $0.writing = [] }
+    await store.send(.writingStarted(version: version)) { $0.writing = [version] }
+    await store.send(.answerTapped(.return, version: version)) { $0.sending = [version] }
+    await store.receive(.answerFinished(version: version, nil)) {
+      $0 = .init()
+    }
+  }
+
+  /// The field follows the draft to the new version of the result, and the person sends it again.
+  @Test func theFieldInTheRowStaysForTheNextVersion() async {
+    let (first, second) = (
+      Self.item(.result(.succeeded), id: "t"), Self.item(.result(.succeeded), id: "t", submission: 2)
+    )
+    let store = makeStore([first])
+    await store.send(.writingStarted(version: first.version)) { $0.writing = [first.version] }
+    await store.send(.draftChanged(version: first.version, "Add a test")) {
+      $0.drafts = [first.version: "Add a test"]
+    }
+    await store.send(.itemsChanged([second])) {
+      $0.items = [second]
+      $0.drafts = [second.version: "Add a test"]
+      $0.writing = [second.version]
+      $0.renewed = [second.version]
+    }
+    await store.send(.itemsChanged([])) {
+      $0.items = [second]
+      $0.ended = [second.version]
+    }
+    await store.send(.dismissTapped(version: second.version)) { $0 = .init() }
+  }
+
+  @Test func anEmptyFieldInTheRowEndsWithItsItem() async {
+    let item = Self.item(.result(.succeeded), id: "t")
+    let store = makeStore([item])
+    await store.send(.writingStarted(version: item.version)) { $0.writing = [item.version] }
+    await store.send(.itemsChanged([])) { $0 = .init() }
+  }
+
+  /// Only a reason can make this accept valid, so the row needs its field.
+  @Test func anAcceptThatNeedsAReasonOpensTheField() async {
+    var item = Self.item(.result(.succeeded), id: "t")
+    item.attempt = 1
+    let version = item.version
+    let store = makeStore([item], failure: .gateReason(.notClean))
+    // The popover has its own field. A field that opens in the row would take the focus of the window.
+    await store.send(.answerTapped(.accept, version: version)) { $0.sending = [version] }
+    await store.receive(.answerFinished(version: version, .gateReason(.notClean))) {
+      $0.sending = []
+      $0.failures = [version: .gateReason(.notClean)]
+    }
+
+    await store.send(.rowAnswerTapped(.accept, version: version)) { $0.answeredInRow = [version] }
+    await store.receive(.answerTapped(.accept, version: version)) {
+      $0.sending = [version]
+      $0.failures = [:]
+    }
+    await store.receive(.answerFinished(version: version, .gateReason(.notClean))) {
+      $0.sending = []
+      $0.answeredInRow = []
+      $0.failures = [version: .gateReason(.notClean)]
+      $0.writing = [version]
+    }
+  }
+
+  @Test func theRowAsksThePopoverForItsItem() async {
+    let item = Self.item(.question(.judgment))
+    let store = makeStore([item])
+    await store.send(.showTapped(version: "gone"))
+    await store.send(.showTapped(version: item.version)) { $0.shown = item.version }
+    await store.send(.showEnded) { $0.shown = nil }
+    // No popover came, and the question ended.
+    await store.send(.showTapped(version: item.version)) { $0.shown = item.version }
+    await store.send(.itemsChanged([])) {
+      $0.items = []
+      $0.shown = nil
     }
   }
 }
