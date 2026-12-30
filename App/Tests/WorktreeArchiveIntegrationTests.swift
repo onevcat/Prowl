@@ -614,7 +614,7 @@ struct WorktreeArchiveIntegrationTests {
     #expect(confirmed.nextCleanups.map(\.worktreeID) == [topic.id, other.id])
     #expect(confirmed.nextCleanups.allSatisfy { $0.isDelete == delete })
     let end = store.send(.worktreeLifecycle(.closeWorktreeMissions(confirmed)))
-    // No other action came between the close and the cleanup.
+    // The cleanup starts with the close, without a new request.
     let busy = delete ? store.state.deletingWorktreeIDs : store.state.archivingWorktreeIDs
     #expect(busy == [topic.id, other.id])
     #expect(fixture.closedPanes.value == [first.lead, second.lead])
