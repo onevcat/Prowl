@@ -294,6 +294,7 @@ struct NewMissionFeatureTests {
     let focused = LockIsolated<[UUID]>([])
     var state = RepositoriesFeature.State()
     state.selection = .canvas
+    state.missions.newMissionStart = 1
     let store = TestStore(initialState: state) {
       RepositoriesFeature()
     } withDependencies: {
@@ -319,6 +320,7 @@ struct NewMissionFeatureTests {
     let focused = LockIsolated<[UUID]>([])
     var state = RepositoriesFeature.State()
     state.selection = .canvas
+    state.missions.newMissionStart = 2
     let store = TestStore(initialState: state) {
       RepositoriesFeature()
     } withDependencies: {

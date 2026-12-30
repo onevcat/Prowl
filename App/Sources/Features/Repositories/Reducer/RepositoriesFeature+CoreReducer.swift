@@ -77,11 +77,13 @@ extension RepositoriesFeature {
       }
 
     case .newMissionPlaceRead(let origin, let pane):
+      // The person started one more while the agent started.
+      guard origin.start == state.missions.newMissionStart else { return .none }
       guard let pane else {
-        if origin.start > state.newMissionOrigin?.start ?? 0 { state.newMissionOrigin = origin }
+        state.newMissionOrigin = origin
         return .none
       }
-      // The person selected something different, or started one more, while the agent started.
+      // The person selected something different.
       guard state.newMissionOrigin == origin else { return .none }
       return showPane(pane, state: &state)
 
