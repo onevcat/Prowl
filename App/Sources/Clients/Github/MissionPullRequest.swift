@@ -132,7 +132,7 @@ extension MissionPullRequest {
     case changed(afterMerge: Bool)
   }
 
-  var reference: String { platform == .github ? "PR #\(number)" : "MR !\(number)" }
+  nonisolated var reference: String { platform == .github ? "PR #\(number)" : "MR !\(number)" }
 
   func matches(_ remote: GithubRemoteInfo, path: String) -> Bool {
     host.lowercased() == remote.host.lowercased()

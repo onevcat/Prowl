@@ -429,6 +429,11 @@ struct ProwlApp: App {
     let reports = MissionReportLinks(store: coordination) { id in
       storeBox.store?.state.repositories.worktree(for: id)
     }
+    reports.mergedResult = { [weak manager] link, activity in
+      guard let manager, storeBox.store != nil else { throw MissionMergeReason.unavailable }
+      let closer = makeMissionCloser(manager) { storeBox.store }
+      try closer.closeAfterMerge(link, activity: activity)
+    }
     coordination?.reportSubmitted = { reports.submitted($0) }
     return PullRequestRefreshCoordinator(
       githubCLI: .liveValue,

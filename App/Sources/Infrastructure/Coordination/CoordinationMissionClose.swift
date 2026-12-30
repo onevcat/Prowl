@@ -3,6 +3,7 @@ import ProwlCLIShared
 
 /// What a close changed, for the owners of the live state.
 nonisolated struct MissionClosure {
+  var merged: AgentDispatchSnapshot?
   var cancelled: [AgentDispatchSnapshot] = []
   var notices: [TaskNotice] = []
 }
@@ -42,13 +43,23 @@ extension CoordinationStore {
   /// Closes the Missions in one transaction. It cancels the tasks with no decision, withdraws the questions, and
   /// frees all places. The caller names each child Mission before its parent.
   @discardableResult
-  func closeMissions(_ ids: [String], by closer: MissionParent = .person, actor: String) throws -> MissionClosure {
+  func closeMissions(
+    _ ids: [String], by closer: MissionParent = .person, actor: String,
+    automatic: (activity: UUID, cause: MissionAutomaticClose)? = nil
+  ) throws -> MissionClosure {
     var closure = MissionClosure()
     let reason = (name: UUID().uuidString, text: "The Mission of this task was closed.")
-    let changes = try ids.flatMap(undecidedTasks).compactMap { task in
+    let changes = try (automatic == nil ? ids : []).flatMap(undecidedTasks).compactMap { task in
       CoordinationMachine(snapshot: task).cancelled(reason: reason, at: Date()).map { (task.record.state, $0) }
     }
     func commit() throws {
+      if let automatic {
+        guard ids.count == 1, let id = ids.first else { throw Failure.invalidRecord }
+        if let change = try settleIdleMission(id, activity: automatic.activity, cause: automatic.cause) {
+          try saveTaskChange(change, from: .completed, actor: actor)
+          closure.merged = change.snapshot
+        }
+      }
       for (state, change) in changes {
         try saveTaskChange(change, from: state, actor: actor)
         closure.cancelled.append(change.snapshot)
@@ -83,7 +94,7 @@ extension CoordinationStore {
         // A member still starting could have been dismissed before this launch.
         try saveClose(
           of: id, sequence: lastEvent(), members: team.filter { $0.state == .live }.map(\.id),
-          reason: MissionCloseReason(kind: source))
+          reason: automatic?.cause.reason ?? MissionCloseReason(kind: source))
       }
       for (agentID, id) in parents where !members.contains(agentID) {
         var item = InboxItem(id: UUID().uuidString, kind: .missionClosed, sender: "Prowl", wake: true)
@@ -122,5 +133,51 @@ extension CoordinationStore {
       ORDER BY q.rowid
       """, [missionID]
     ).map { ($0[0], $0[1]) }
+  }
+}
+
+/// Only the link to this exact submission can exempt a task from the open work check.
+nonisolated enum MissionAutomaticClose {
+  case merged(MissionReportLink)
+  case idle(MissionCloseReason)
+
+  var reason: MissionCloseReason {
+    switch self {
+    case .merged(let link):
+      .init(kind: "merged", reference: link.request.reference, url: link.request.url)
+    case .idle(let reason): reason
+    }
+  }
+}
+
+extension CoordinationStore {
+  /// Re-read the version and all outstanding work under the same lock as the decision.
+  private func settleIdleMission(_ id: String, activity: UUID, cause: MissionAutomaticClose) throws -> TaskChange? {
+    guard let mission = try mission(id: id), mission.state != .closed, mission.state != .starting,
+      !pauses.holds(id), try missionActivityVersion(of: id) == activity,
+      try database.run("SELECT 1 FROM mission_panes WHERE mission_id = ? AND state = 'starting' LIMIT 1", [id]).isEmpty,
+      try !missionMembers(of: id).contains(where: { $0.state == .starting })
+    else { throw MissionMergeReason.busy }
+    // A workflow role can already be recorded before its live session is visible to the app.
+    for (role, _) in try missionWorkflowPanes(of: id) {
+      if let run = try workflowRun(id: role.runID), run.finishedAt == nil { throw MissionMergeReason.work }
+    }
+    let open = try openWorkBeforeClose(of: id)
+    switch cause {
+    case .idle:
+      guard mission.state == .completed, open.isEmpty else { throw MissionMergeReason.work }
+      return nil
+    case .merged(let link):
+      let report = link.report
+      guard mission.reportLink == link, try pendingReport(in: id) == report,
+        link.request.head == report.head, link.request.branch == report.branch,
+        try missionHumanInputVersion(of: id) == report.humanInput,
+        open.count == 1, let item = open.first, item.kind == .task, item.id == report.task,
+        item.assignment == report.assignment, item.submission == report.submission,
+        let snapshot = try currentBrief(of: id), var binding = snapshot.binding
+      else { throw MissionMergeReason.work }
+      binding.task?.decision = .merged
+      return TaskChange(snapshot: .init(record: snapshot.record, binding: binding), kind: "merged", body: nil)
+    }
   }
 }

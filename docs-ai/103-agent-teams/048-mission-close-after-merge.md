@@ -58,3 +58,20 @@ adds “The Mission stayed open after the merge.” before the reason. A GitLab 
 | Pause | The Mission is paused. |
 | Unfinished work | The Mission still has unfinished work. |
 | Protected pane | A pane still needs your attention before it can close. |
+
+## One decision and one close
+
+Before the platform and Git checks, take the activity version from [044](044-mission-activity.md).
+On the main actor match the same worktree ID, path, repository root and directory creation date.
+Check the activity version again, and compare the human input version with the one at delivery.
+A pause, a launch, a workflow run, activity in a pane, a pending delivery or a protected pane stops
+this attempt. Do not wait for input protection to expire inside an automatic close.
+
+Under the write lock check the exact brief, assignment, submission, gate attempt and link again.
+Only this undecided task is exempt. A child Mission, open question, gate or another undecided task
+still prevents closure. Persist the decision, the close event, its reason (`merged`, reference such
+as `PR #72` or `MR !72`, and URL) and the release of the places in one transaction. Update live
+receipts and close panes only after commit. A repeated observation cannot settle a reopened Mission.
+
+The timer path takes no exemption. It must confirm its own timer ID and deadlines at the last check,
+because postponing a close need not change the activity version. Neither path replays worktree cleanup.

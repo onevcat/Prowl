@@ -763,6 +763,13 @@ final class AgentDispatchStore {
     closure.notices.forEach(offerNotice)
   }
 
+  func closeIdleMission(_ id: String, activity: UUID, cause: MissionAutomaticClose) throws {
+    guard let coordination else { throw AgentDispatchStoreError.storageFailed }
+    let closure = try coordination.closeMissions([id], actor: "app", automatic: (activity, cause))
+    if let merged = closure.merged { adopt(merged) }
+    closure.notices.forEach(offerNotice)
+  }
+
   /// The person gives a Mission whose parent is gone to a different agent.
   func adoptMission(_ id: String, by agentID: String, actor: String) throws {
     var adoption: MissionAdoption?

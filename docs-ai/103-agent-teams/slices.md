@@ -857,7 +857,8 @@ Added on 2026-12-30 from the acceptance of release 2 by onevcat. The design is
 **Order.** B15 and B18a start at the same time. B16, B17 and B19 come after B15 and are free of each other; B19 also
 needs B18b, and B20 comes after B19. The planned close in a row waits for the automatic close (the early part of B3b,
 which uses `044-mission-activity.md`). The reason "Closed when the pull request merged" waits for the close after a
-merge. Its delivery evidence is defined in [047](047-mission-report-pull-request.md).
+merge. See [047](047-mission-report-pull-request.md) for delivery evidence and [048](048-mission-close-after-merge.md)
+for the close.
 Neither holds a slice: B16 and B17 show what the store has.
 
 #### B15 — The Missions page: list, order, marks
