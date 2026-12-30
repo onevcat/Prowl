@@ -353,7 +353,7 @@ final class MissionTeamFixture {
         launch: launchEnvironment(), closePane: { [unowned self] in close($0) }))
   }
 
-  private func connect() {
+  private func connectStore() {
     queue.isResuming = { [unowned self] in waiting[$0] != nil }
     store.memberActivity = { [unowned self] in
       .init(isWorking: working.contains($0), hasBackgroundWork: background.contains($0))
@@ -366,6 +366,10 @@ final class MissionTeamFixture {
       guard let pane = UUID(uuidString: target), case .member = try? store.missionPane(at: pane) else { return "" }
       return MissionCard.reminder
     }
+  }
+
+  private func connect() {
+    connectStore()
     let resolveCaller: @MainActor (CLICommandContext) -> CallerPane? = { [unowned self] context in
       // A click in the app has no process.
       context.origin == .app ? nil : caller.map { CallerPane(worktreeID: worktrees[0].id, surfaceID: $0) }
