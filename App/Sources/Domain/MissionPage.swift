@@ -57,6 +57,31 @@ nonisolated struct MissionPage: Equatable, Sendable {
     let count = ranks.count(where: \.needsPerson)
     tabMark = count > 0 ? .needsPerson(count) : ranks.contains(.new) ? .new : nil
   }
+
+  /// All rows from the top, also those of a closed group.
+  var rowIDs: [String] { groups.flatMap { [$0.id] + $0.children.map(\.id) } }
+
+  private init(groups: [Group], tabMark: TabMark?) {
+    (self.groups, self.tabMark) = (groups, tabMark)
+  }
+
+  /// The new rows in the old order, for the time in which the person can be about to click one. A new group is
+  /// the last one, and a new child is the last one of its group. Thus only the groups after a new child move down.
+  func keepingOrder(of old: MissionPage) -> MissionPage {
+    let children = old.groups.flatMap(\.children).map(\.id)
+    let groups = groups.map { Group(root: $0.root, children: $0.children.sorted(like: children)) }
+    return .init(groups: groups.sorted(like: old.groups.map(\.id)), tabMark: tabMark)
+  }
+}
+
+nonisolated extension Array where Element: Identifiable, Element.ID == String {
+  fileprivate func sorted(like ids: [String]) -> [Element] {
+    let places = Dictionary(zip(ids, ids.indices), uniquingKeysWith: { first, _ in first })
+    let ordered = enumerated().sorted { left, right in
+      (places[left.element.id] ?? .max, left.offset) < (places[right.element.id] ?? .max, right.offset)
+    }
+    return ordered.map(\.element)
+  }
 }
 
 private nonisolated func min(_ place: MissionListPlace, _ other: MissionListPlace?) -> MissionListPlace {
@@ -129,48 +154,28 @@ nonisolated extension MissionRow {
   }
 
   var place: MissionListPlace { .init(rank: rank, sequence: lastEvent?.sequence ?? 0, id: id) }
-}
 
-// MARK: - Coordinator
-
-/// An agent that started Missions and is in none itself. It has no worktree and no team of its own.
-nonisolated struct MissionCoordinator: Equatable, Identifiable, Sendable {
-  let id: String
-  /// The row takes its name from the Profile.
-  let profileID: String?
-  let runtime: String?
-  let state: MissionSummaryState
-  /// Nil when no pane is open.
-  var pane: AgentPane?
-  /// The latest one of its Missions, because the log has no event of a coordinator.
-  var lastEvent: MissionLastEvent?
-  /// The person started it in New Mission, and it does not run yet.
-  var isNewStart = false
-
-  var rank: MissionRank {
-    switch state {
-    case .needsYou: .needsYou
-    case .problem: .problem
-    case .running, .waiting: isNewStart ? .newStart : .inProgress
-    case .completed: .done
-    }
+  /// The reason of the summary. No task records the work after the accept, so the summary does not know it.
+  var reason: String {
+    rank == .inProgress && summary.state == .completed
+      ? String(localized: "The lead is working again.") : summary.text
   }
-
-  var place: MissionListPlace { .init(rank: rank, sequence: lastEvent?.sequence ?? 0, id: id) }
 }
 
-nonisolated extension MissionSummaryState {
-  /// The state of the coordinator itself. The states of its Missions are in their own rows.
-  init(coordinator activity: MemberActivity, isGone: Bool, hasOpenWork: Bool) {
-    self =
-      if isGone {
-        hasOpenWork ? .problem : .completed
-      } else if activity.isBlocked {
-        .needsYou
-      } else if activity.isWorking {
-        .running
-      } else {
-        hasOpenWork ? .waiting : .completed
+// MARK: - Worktrees
+
+/// The Mission that a worktree, a folder or a workspace shows in its own row: the most urgent one.
+nonisolated struct MissionWorktreeMark: Equatable, Sendable {
+  let missionID: String
+  let missionName: String
+  let rank: MissionRank
+  let reason: String
+
+  static func marks(for missions: [MissionRow]) -> [Worktree.ID: Self] {
+    Dictionary(grouping: missions, by: \.worktreeID).compactMapValues { missions in
+      missions.min { $0.place < $1.place }.map { row in
+        .init(missionID: row.id, missionName: row.name, rank: row.rank, reason: row.reason)
       }
+    }
   }
 }
