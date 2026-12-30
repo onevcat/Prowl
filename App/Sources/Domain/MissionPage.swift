@@ -65,8 +65,8 @@ nonisolated struct MissionPage: Equatable, Sendable {
     (self.groups, self.tabMark) = (groups, tabMark)
   }
 
-  /// The new rows in the old order, for the time in which the person can be about to click one. A row that was not
-  /// there is the last one, so no other row moves down.
+  /// The new rows in the old order, for the time in which the person can be about to click one. A new group is
+  /// the last one, and a new child is the last one of its group. Thus only the groups after a new child move down.
   func keepingOrder(of old: MissionPage) -> MissionPage {
     let children = old.groups.flatMap(\.children).map(\.id)
     let groups = groups.map { Group(root: $0.root, children: $0.children.sorted(like: children)) }

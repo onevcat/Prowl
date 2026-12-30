@@ -70,6 +70,51 @@ struct MissionsPageViewTests {
     #expect(await eventually { scrollView(in: window.contentView)?.frame.width == Self.size.width })
   }
 
+  /// No worktree is selected on the canvas, and its cards can be two tabs of one worktree.
+  @Test func theFocusOnTheCanvasIsTheOneOfItsCard() throws {
+    let root = URL(filePath: "/tmp/repo")
+    let worktrees = ["one", "two"].map {
+      Worktree(
+        id: "/tmp/repo/\($0)", name: $0, detail: "", workingDirectory: root.appending(path: $0), repositoryRootURL: root
+      )
+    }
+    let folder = Repository(
+      id: "/tmp/plain", rootURL: URL(filePath: "/tmp/plain"), name: "plain", kind: .plain, worktrees: [])
+    var state = RepositoriesFeature.State(repositories: [
+      Repository(id: "/tmp/repo", rootURL: root, name: "repo", worktrees: .init(uniqueElements: worktrees)), folder,
+    ])
+    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    func pane() -> UUID? { MissionsPageView.focusedPane(state: state, terminalManager: manager) }
+    struct Card {
+      let state: WorktreeTerminalState
+      let tab: TerminalTabID
+      let pane: UUID
+    }
+    var cards: [Card] = []
+    for worktree in [worktrees[0], worktrees[0], worktrees[1], try #require(folder.terminalWorktree)] {
+      let terminal = manager.state(for: worktree)
+      let tab = try #require(terminal.createTab())
+      cards.append(Card(state: terminal, tab: tab, pane: try #require(terminal.focusedSurfaceId(in: tab))))
+    }
+
+    state.selection = .canvas
+    #expect(pane() == nil)
+    for card in cards {
+      card.state.tabManager.selectTab(card.tab)
+      manager.canvasFocusedWorktreeID = card.state.worktreeID
+      #expect(pane() == card.pane)
+    }
+    manager.canvasFocusedWorktreeID = nil
+    #expect(pane() == nil)
+
+    // The last card of the canvas is not the focus of the other views.
+    manager.canvasFocusedWorktreeID = worktrees[1].id
+    state.selection = .worktree(worktrees[0].id)
+    #expect(pane() == cards[1].pane)
+    state.selection = nil
+    #expect(pane() == nil)
+  }
+
   @Test(arguments: SidebarPage.allCases)
   func thePagerStartsOnTheSavedPageAndKeepsItForEachWidth(_ page: SidebarPage) async throws {
     let store = try makeStore(missions: [], page: page)

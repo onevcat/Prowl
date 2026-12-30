@@ -35,8 +35,9 @@ Its data is invented. Where this text and the mock differ, this text applies.
 - The top control, the footer, Active Agents and the toggle of all repositories do not change. The toggle is only on the
   Repos page. Each page keeps its scroll position. The app saves the visible page and starts with it; the first time it
   is Repos.
-- The command that shows the selected worktree in the sidebar goes to the Repos page. A selection by a hotkey does not
-  change the page. The order of worktrees and their hotkeys do not know the Missions page.
+- The command that shows the selected worktree in the sidebar goes to the Repos page, and so does a new empty group. A
+  selection by a hotkey does not change the page. The order of worktrees and their hotkeys do not know the Missions
+  page.
 - The hidden page takes no focus and no hotkey, and VoiceOver does not read it.
 - A folder that the person drops on the sidebar is added from each page.
 
@@ -59,7 +60,8 @@ main item of the page, with one sentence that says what a coordinator does.
   member is no event, so a Mission that works does not change its place each minute. The events that Prowl writes for a
   quit, and a reminder about an open question, do not count: a restart keeps the times and the order. A coordinator has
   the time of the latest of its Missions.
-- The row of the Mission whose pane has the focus is selected.
+- The row of the Mission whose pane has the focus is selected. On the canvas, this is the pane of the card with the
+  focus.
 - **A click opens the pane of the lead.** If the lead is gone, the click opens the row, because the buttons that bring
   it back are there. The chevron always opens and closes the row. All rows are closed at first.
 - **An open row has**, in this order: the first line of the question or the text of the result, the buttons, and the
@@ -92,7 +94,9 @@ Missions. It has no worktree in the third line and no list of members. See [The 
   other rows have the same order inside the group. All of them have one indentation; the third line of a deeper child
   starts with "for" and the name of its parent. Three levels of indentation do not fit in 220 points.
 - A row moves with a short animation. While the pointer moves above the list, the order waits until the pointer rests
-  for two seconds or leaves, so that a click does not hit a different Mission.
+  for two seconds or leaves, so that a click does not hit a different Mission. A Mission that starts in this time shows
+  at once: a new group at the end of the list, and a new child at the end of its group. Only the groups after a new
+  child move down.
 
 ### Buttons in the open row
 

@@ -15,9 +15,7 @@ struct MissionsPageView: View {
     let page = store.missions.page
     let names = SidebarListView.activeAgentWorktreeMetadata(
       repositories: store.repositories, customTitles: store.repositoryCustomTitles)
-    let focusedPane = store.state.selectedTerminalWorktree.flatMap { worktree in
-      terminalManager.stateIfExists(for: worktree.id)?.activeSurfaceID
-    }
+    let focusedPane = Self.focusedPane(state: store.state, terminalManager: terminalManager)
     ScrollViewReader { scrollProxy in
       ScrollView {
         // Not lazy, as the list of repositories: a jump needs the place of each row.
@@ -68,6 +66,13 @@ struct MissionsPageView: View {
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { scrollProxy.scrollTo(id, anchor: .center) }
       }
     }
+  }
+
+  static func focusedPane(state: RepositoriesFeature.State, terminalManager: WorktreeTerminalManager) -> UUID? {
+    // No worktree is selected on the canvas: its card with the focus counts.
+    let worktreeID =
+      state.isShowingCanvas ? terminalManager.canvasFocusedWorktreeID : state.selectedTerminalWorktree?.id
+    return worktreeID.flatMap { terminalManager.stateIfExists(for: $0)?.activeSurfaceID }
   }
 
   // The rows read the store, not a copy of its state: SwiftUI can draw one row again without this body, and a copy
