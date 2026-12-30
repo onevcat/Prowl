@@ -178,6 +178,28 @@ extension CoordinationStore {
     try (questionsForThePerson(in: mission) + resultsForThePerson(in: mission)).sorted { $0.time < $1.time }
   }
 
+  /// Nil for a question to an agent.
+  func questionToPerson(id: String) throws -> (kind: MissionQuestionKind, time: Date)? {
+    let row = try database.run(
+      """
+      SELECT i.header, e.time FROM inbox_items i JOIN events e ON e.record_id = i.id AND e.kind = 'inbox.queued'
+      WHERE i.id = ? AND i.agent_id = ?
+      """, [id, Self.personID]
+    ).first
+    guard let row else { return nil }
+    guard let time = Double(row[1]) else { throw Failure.invalidRecord }
+    let item = try JSONDecoder().decode(InboxItem.self, from: Data(row[0].utf8))
+    return (item.questionKind ?? .judgment, Date(timeIntervalSinceReferenceDate: time))
+  }
+
+  /// An agent in words for the person, at the start of a sentence.
+  func title(ofAgent id: String) -> String {
+    guard let member = try? missionMember(agentID: id), let mission = try? mission(id: member.missionID) else {
+      return "The agent that started this Mission"
+    }
+    return member.isLead ? "The lead of the Mission “\(mission.name)”" : "The agent \(member.name)"
+  }
+
   func questionText(id: String) throws -> String? {
     try database.run("SELECT body FROM inbox_items WHERE id = ?", [id]).first.map { try readBody($0[0]) }
   }

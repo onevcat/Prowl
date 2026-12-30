@@ -46,7 +46,7 @@ extension CoordinationStore {
     guard let state = try MissionMachine(state: mission.state).apply(event) else { return }
     try setState(state, of: id, actor: actor)
     // The person that accepts the result knows that the Mission is completed.
-    if event == .accepted { try setSeen(actor == TaskParty.person.stored, of: id) }
+    if event == .accepted { try setSeen(TaskParty.isPerson(actor: actor), of: id) }
   }
 
   /// A task that never reached its member goes away. When it had started a completed Mission again, the Mission is

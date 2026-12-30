@@ -187,7 +187,9 @@ final class MissionCommandTests: XCTestCase {
       When their answer is not clear, ask them. Do not guess.
       """)
     XCTAssertFalse(OutputRenderer.missionReportText(report(.failed)).contains("task accept"))
-    XCTAssertTrue(OutputRenderer.missionReportText(reported).hasSuffix("Your parent decides. End your turn."))
+    XCTAssertTrue(OutputRenderer.missionReportText(reported).hasSuffix(
+      "Your parent decides. End your turn.\nWhen the person accepts the result here, tell them that it is not accepted "
+        + "yet, and that they can tell your parent."))
     let schema = try Schema(instance: XCTUnwrap(String(data: ProwlCLIContractBundle.schemaData, encoding: .utf8)))
     let response = CommandResponse(
       ok: true, command: "mission.report", schemaVersion: "prowl.cli.mission.report.v1",
@@ -195,6 +197,34 @@ final class MissionCommandTests: XCTestCase {
     let instance = String(decoding: try JSONEncoder().encode(response), as: UTF8.self)
     XCTAssertTrue(instance.contains(#""person_decides":true"#))
     XCTAssertTrue(try schema.validate(instance: instance).isValid, instance)
+  }
+
+  func testTheLeadLearnsWhereThePersonAnswers() throws {
+    let question = QuestionReceipt(id: "q1", state: .open)
+    let schema = try Schema(instance: XCTUnwrap(String(data: ProwlCLIContractBundle.schemaData, encoding: .utf8)))
+    func text(_ place: MissionMessagePayload.PersonPlace?) throws -> String {
+      let payload = MissionMessagePayload(mission: "m1", question: question, personAnswersIn: place)
+      let response = CommandResponse(
+        ok: true, command: "mission.report", schemaVersion: "prowl.cli.mission.report.v1",
+        data: try RawJSON(encoding: payload))
+      let instance = String(decoding: try JSONEncoder().encode(response), as: UTF8.self)
+      XCTAssertEqual(instance.contains("person_answers_in"), place != nil)
+      XCTAssertTrue(try schema.validate(instance: instance).isValid, instance)
+      return OutputRenderer.missionMessageText(payload)
+    }
+    XCTAssertEqual(try text(nil), OutputRenderer.questionText(question))
+    XCTAssertTrue(try text(.pane).contains("prowl mission reply q1 --text - --from-person"))
+    XCTAssertTrue(try text(.pane).contains("exact words, all of them"))
+    XCTAssertTrue(try text(.app).contains("bell menu"))
+    XCTAssertFalse(try text(.app).contains("--from-person"))
+    XCTAssertEqual(OutputRenderer.missionMessageText(.init(mission: "m1")), "Reported progress of the Mission m1.")
+  }
+
+  func testAReplyForThePersonNamesThePerson() throws {
+    let plain = try MissionCommand.Reply.parse(["q1", "--text", "-"]).makeInput { _, _ in "Blue" }
+    XCTAssertEqual(plain, MissionReplyInput(id: "q1", text: "Blue"))
+    let answer = try MissionCommand.Reply.parse(["q1", "--text", "-", "--from-person"]).makeInput { _, _ in "Blue" }
+    XCTAssertEqual(answer.fromPerson, true)
   }
 
   func testTheOpenWorkOfACloseIsReadable() throws {

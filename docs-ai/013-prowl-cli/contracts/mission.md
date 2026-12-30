@@ -269,11 +269,24 @@ has the limits of `prowl message`.
 `progress`, or `question` with a `question_kind` of `judgment`, `approval` or `return_limit` (the third
 [return](agents-wait.md) of a task).
 
-## `prowl mission reply <question> --text <file or ->`
+`person_answers_in` is there only when the question goes to the person. It is `app` for an approval, and `pane` when the
+person can also answer with a message in the pane of the lead.
+
+## `prowl mission reply <question> --text <file or -> [--from-person]`
 
 The parent agent answers a question of the lead. The data is the question receipt of
 [`prowl message --reply`](message.md). To pass the question up, use `prowl message --forward <question>`. The
 person answers in the app and not with this command.
+
+**The answer of the person.** After the person answered in the pane of the lead, the lead that asked sends their exact
+words with `--from-person`. The question is then `answered`, its event has the actor `person via pane:<pane ID>`, and the
+lead gets no line about the answer. The same answer again gives the same receipt. Prowl refuses the flag with
+`MISSION_NOT_PERMITTED` when:
+
+- the caller is not the lead that asked, in its own pane;
+- the question went to an agent, is an approval, or is about the return limit;
+- the question is closed, for example because the person answered it in the app;
+- the present turn has no text that the person typed, or that text is older than the question.
 
 ## `prowl mission close <id>`
 
@@ -294,8 +307,9 @@ The command changes nothing and fails with `MISSION_OPEN_WORK` while the Mission
 | `workflow` | A workflow run of a member, or with a pane of the Mission, did not end | `id` |
 | `pane` | The close confirmation protects a pane | `id`, `reasons` as in [`worktree archive`](worktree.md), `member` when it is known |
 
-`recent_input` ends 10 seconds after the last input to the pane, and not while an input method composes text there. A
-close soon after a turn can need a second try.
+`recent_input` ends 10 seconds after the last input to the pane, and not while an input method composes text there. When
+only panes are open, and only for `agent_active` or `recent_input`, the command waits. It continues when that ends, and
+is refused after 10 seconds.
 
 A shell pane that a member made belongs to the Mission here. Items that a member did not read and results that the
 person did not look at do not prevent the close.

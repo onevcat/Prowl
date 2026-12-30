@@ -177,7 +177,7 @@ enum OutputRenderer {
       if response.command == "mission.report", let data = response.data,
         let payload = try? data.decode(as: MissionMessagePayload.self)
       {
-        print(payload.question.map(questionText) ?? readableText("Reported progress of the Mission \(payload.mission)."))
+        print(missionMessageText(payload))
         return
       }
       if response.command == "mission.card", let data = response.data,
@@ -858,6 +858,11 @@ enum OutputRenderer {
           ? "The person decides. Tell them that the result is ready and that they can answer here. Then end your turn."
           : "Your parent decides. End your turn.")
     ]
+    if !isForPerson, !payload.replayed {
+      lines.append(
+        "When the person accepts the result here, tell them that it is not accepted yet, and that they can tell your "
+          + "parent.")
+    }
     if isForPerson {
       let version = "\(payload.task) --assignment \(payload.assignment) --submission \(payload.submission)"
       if payload.outcome == .succeeded {
@@ -873,6 +878,28 @@ enum OutputRenderer {
       lines.append("It lists this open work: \(open.map(\.text).joined(separator: "; ")).")
     }
     return readableText(lines.joined(separator: "\n"))
+  }
+
+  static func missionMessageText(_ payload: MissionMessagePayload) -> String {
+    guard let question = payload.question else {
+      return readableText("Reported progress of the Mission \(payload.mission).")
+    }
+    let advice: [String] =
+      switch payload.personAnswersIn {
+      case .pane:
+        [
+          "The person answers in the app or here. When they answer here, first pipe their exact words, all of them, to: "
+            + "prowl mission reply \(question.id) --text - --from-person",
+          "When their answer is not clear, ask them. Do not guess.",
+        ]
+      case .app:
+        [
+          "The person answers only in the app. When they answer here, tell them to answer in the bell menu of Prowl, "
+            + "and wait for that answer."
+        ]
+      case nil: []
+      }
+    return ([questionText(question)] + advice.map(readableText)).joined(separator: "\n")
   }
 
   static func missionCloseText(_ payload: MissionClosePayload) -> String {
