@@ -165,21 +165,29 @@ struct MissionCloser {
     }
     guard try store.openWork(of: id).isEmpty else { throw MissionMergeReason.work }
     guard try stillDue() else { throw MissionMergeReason.busy }
-    try tasks.closeIdleMission(id, activity: activity, cause: cause)
+    let merges = try tasks.closeIdleMission(id, activity: activity, cause: cause)
     for entry in scope.panes { closePane(entry.pane.id) }
+    for merge in merges { store.reconsiderMerge(merge) }
   }
 
   /// The person closes the Missions with their open work, in the app. The children are before their parents.
-  func forceClose(_ missions: [MissionRecord]) throws {
-    _ = try end(missions, by: .person, actor: TaskParty.person.stored)
+  func forceClose(_ missions: [MissionRecord], manualTargets: [Worktree.ID] = []) throws {
+    _ = try end(missions, by: .person, actor: TaskParty.person.stored, manualTargets: manualTargets)
   }
 
   /// After the store, no launch that is in progress can open a pane in the Missions.
-  private func end(_ missions: [MissionRecord], by closer: MissionParent, actor: String) throws -> [UUID] {
+  private func end(
+    _ missions: [MissionRecord], by closer: MissionParent, actor: String, manualTargets: [Worktree.ID] = []
+  ) throws -> [UUID] {
     let scopes = try missions.map(scope)
-    try tasks.closeMissions(missions.map(\.id), by: closer, actor: actor)
+    let merges = try tasks.closeMissions(missions.map(\.id), by: closer, actor: actor)
     scopes.flatMap(\.runs).forEach(cancelRun)
     for entry in scopes.flatMap(\.panes) { closePane(entry.pane.id) }
+    // A manual archive or delete owns its targets, even if its script fails immediately.
+    let manual = Set(manualTargets.map { PathPolicy.trimmingTrailingSlashes($0) })
+    for merge in merges where !manual.contains(merge.tree.id) {
+      tasks.coordination?.reconsiderMerge(merge)
+    }
     return scopes.flatMap(\.openPanes).map(\.pane.id)
   }
 

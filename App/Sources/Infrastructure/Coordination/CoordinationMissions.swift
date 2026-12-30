@@ -23,6 +23,7 @@ nonisolated private struct MissionBody: Codable, Equatable {
   var reportLink: MissionReportLink?
   var activity: MissionActivity?
   var closeTimer: MissionCloseTimer?
+  var blockedMerge: BlockedMerge?
 
   func nextActivity(person: Bool = false) -> MissionActivity {
     var next = activity ?? MissionActivity()
@@ -383,6 +384,27 @@ extension CoordinationStore {
       else { return }
       try updateBody(of: report.mission) { $0.reportLink = .init(report: report, request: request) }
     }
+  }
+
+  /// Registration and reopen both require exclusive use of the worktree.
+  func rememberBlockedMerge(_ merge: BlockedMerge) throws {
+    let users = try missions(using: merge.tree.id)
+    guard users.count == 1, let first = users.first,
+      first.worktree.isSame(as: merge.tree) == true
+    else { return }
+    try updateBody(of: first.id) { $0.blockedMerge = merge }
+  }
+
+  /// Consume the evidence inside the close transaction, even when another team holds the tree.
+  /// A reopen or a process restart must never replay the close.
+  func releaseBlockedMerge(of id: String) throws -> BlockedMerge? {
+    var saved: BlockedMerge?
+    try updateBody(of: id) { body in
+      saved = body.blockedMerge
+      body.blockedMerge = nil
+    }
+    guard let saved, try missions(using: saved.tree.id).isEmpty else { return nil }
+    return saved
   }
 
   private func updateBody(of missionID: String, _ change: (inout MissionBody) -> Void) throws {

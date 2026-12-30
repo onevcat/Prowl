@@ -224,7 +224,9 @@ with both Archive and Delete. A local `gh` substitute reports a merge for the te
 For the points in `mergeAfterRestart` it waits until the app has restarted: the Mission is interrupted
 or, with `--all`, already complete. In the other runs it reports the merge before the quit: while the
 lead works, while the parent decides, or after the parent accepts. The first two quit points both finish
-the start step, on opposite sides of the merge.
+the start step, on opposite sides of the merge. In the complete run the person removes the
+test draft and closes the Mission after restart. The team worktree must follow the current
+setting exactly once, without another merge transition.
 
 ### Questions
 

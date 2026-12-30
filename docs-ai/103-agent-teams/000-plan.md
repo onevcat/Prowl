@@ -1042,5 +1042,5 @@ Mission runs normally; a drill-down does not leave the view.
   A supervisor still decides on its own results. See [047](047-mission-report-pull-request.md).
 - Updated 2026-12-30: A verified merge can settle a result waiting directly for the person. Supervisors
   still decide their own briefs. See [048](048-mission-close-after-merge.md).
-- Updated 2026-12-30: Check local work again before deleting an expired archive. See
+- Updated 2026-12-30: Check local work before expiry and recheck a blocked merge after close. See
   [049](049-automatic-worktree-cleanup.md).

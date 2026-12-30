@@ -27,7 +27,14 @@ struct MissionMergeCloseTests {
     let (team, link) = try await linked()
     let lead = try team.pane(of: "lead", in: link.report.mission)
     let id = link.report.mission
+    let merge = BlockedMerge(tree: link.report.worktree, number: 72, url: link.request.url, head: link.report.head)
+    try team.store.rememberBlockedMerge(merge)
     if restart { try team.restart() }
+    var released: [BlockedMerge] = []
+    team.store.reconsiderMerge = { [weak team] item in
+      #expect(team?.ended == (restart ? [] : [lead]))
+      released.append(item)
+    }
     let closer = try #require(team.closer)
     let version = try #require(try team.store.missionActivityVersion(of: id))
     try closer.closeAfterMerge(link, activity: version)
@@ -39,6 +46,7 @@ struct MissionMergeCloseTests {
     #expect(throws: (any Error).self) { try closer.closeAfterMerge(link, activity: version) }
     #expect(try team.store.database.run("SELECT count(*) FROM events WHERE kind = 'dispatch.merged'") == [["1"]])
     #expect(try team.store.closedMissions().count == 1)
+    #expect(released == [merge])
   }
 
   @Test func reopeningDoesNotReplayTheOriginalMerge() async throws {
@@ -152,6 +160,10 @@ struct MissionMergeCloseTests {
     try await team.decide(.accept, link.report.task, assignment: 1, submission: 1, from: team.person)
     let version = try #require(try team.store.missionActivityVersion(of: id))
     let reason = MissionCloseReason(kind: "inactive")
+    let merge = BlockedMerge(tree: link.report.worktree, number: 72, url: link.request.url, head: link.report.head)
+    try team.store.rememberBlockedMerge(merge)
+    var released: [BlockedMerge] = []
+    team.store.reconsiderMerge = { released.append($0) }
     var checked = false
     #expect(throws: MissionMergeReason.busy) {
       try closer.closeIfIdle(id, activity: version, reason: reason) {
@@ -162,7 +174,9 @@ struct MissionMergeCloseTests {
     #expect(checked)
     #expect(try team.store.closedMissions().isEmpty)
     #expect(team.ended.isEmpty)
+    #expect(released.isEmpty)
     try closer.closeIfIdle(id, activity: version, reason: reason) { true }
+    #expect(released == [merge])
     #expect(try team.store.closedMissions().first?.reason == reason)
     #expect(team.ended == [lead])
   }

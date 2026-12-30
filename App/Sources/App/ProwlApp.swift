@@ -370,6 +370,10 @@ struct ProwlApp: App {
     _ terminalManager: WorktreeTerminalManager, storeBox: ProwlAppStoreBox
   ) -> MissionWorktreeGuard {
     let store = terminalManager.agentDispatchStore.coordination
+    store?.reconsiderMerge = { merge in
+      // A user confirmation can itself be a repositories action. Let that reducer turn finish.
+      Task { @MainActor in storeBox.store?.send(.repositories(.reconsiderMerge(merge))) }
+    }
     store?.worktreeRefusal = { saved in
       guard let appStore = storeBox.store else { return .worktreeMissing }
       return appStore.state.repositories.missionWorktreeRefusal(saved)

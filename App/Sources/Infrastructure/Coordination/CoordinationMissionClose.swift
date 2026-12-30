@@ -3,6 +3,7 @@ import ProwlCLIShared
 
 /// What a close changed, for the owners of the live state.
 nonisolated struct MissionClosure {
+  var blockedMerges: [BlockedMerge] = []
   var merged: AgentDispatchSnapshot?
   var cancelled: [AgentDispatchSnapshot] = []
   var notices: [TaskNotice] = []
@@ -95,6 +96,7 @@ extension CoordinationStore {
         try saveClose(
           of: id, sequence: lastEvent(), members: team.filter { $0.state == .live }.map(\.id),
           reason: automatic?.cause.reason ?? MissionCloseReason(kind: source))
+        if let merge = try releaseBlockedMerge(of: id) { closure.blockedMerges.append(merge) }
       }
       for (agentID, id) in parents where !members.contains(agentID) {
         var item = InboxItem(id: UUID().uuidString, kind: .missionClosed, sender: "Prowl", wake: true)

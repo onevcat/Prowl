@@ -34,6 +34,10 @@ of the existing sidebar changes.
 cleanup action. A later close must get a fresh activity snapshot and apply the shared safety checks again after
 any asynchronous work. Never use just the date or `due` to close a Mission.
 
+A timer close itself deletes no files. When a Mission blocked automatic cleanup on merge,
+[B13b](049-automatic-worktree-cleanup.md) checks the merge again after the last close and
+uses the current cleanup setting only if the worktree is still safe.
+
 ## Checks
 
 `MissionTimerTests` controls the two clocks independently, including restart, loss of unsaved time, typing,

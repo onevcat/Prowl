@@ -173,6 +173,12 @@ extension RepositoriesFeature {
     case .deleteExpiredArchivedWorktree(let target, let period):
       return inspectArchive(target, period: period, state: &state)
 
+    case .reconsiderMerge(let merge):
+      return reconsider(merge, state: &state)
+
+    case .blockedMergeChecked(let check, let safe):
+      return finishBlockedMerge(check, safe: safe, state: &state)
+
     case .archiveInspected(let check, let outcome):
       return finishArchiveInspection(check, outcome: outcome, state: &state)
 
