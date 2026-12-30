@@ -622,10 +622,11 @@ this profile with a Dedicated Home".
 
 ### The person and the position
 
-A coordinator and a lead choose profiles for the seats of an ad hoc team. The first plan did not
-say how. Today they see only the name, the runtime, the model, and the effort. A profile thus gets a
-**description**: a text of the person that says what the profile is good for and when to use it.
-Three texts can now say something about a member. Each one has one owner and one reader:
+A coordinator chooses profiles for the seats of an ad hoc team, and a lead chooses them for its
+child Missions. The first plan did not say how. Today they see only the name, the runtime, the
+model, and the effort. A profile thus gets a **description**: a text of the person that says what
+the profile is good for and when to use it. Three texts can now say something about a member. Each
+one has one owner and one reader:
 
 | Text | Says | Reader | Where |
 | --- | --- | --- | --- |
@@ -636,8 +637,9 @@ Three texts can now say something about a member. Each one has one owner and one
 - **The profile is the person, and the seat is the position.** This does not change. One profile
   can hold a different seat in each team. When its description and the charter of its seat are not
   the same, the charter is right for this team.
-- **The description is not an instruction.** The agent that runs with the profile does not get it.
-  A person who writes "never change files" there has not set a limit.
+- **The description is not an instruction.** Prowl does not give it to the agent that runs with the
+  profile, at the launch or in its card. The agent can still read it with `prowl profiles list`, as
+  each one who chooses does. A person who writes "never change files" there has not set a limit.
 - **To confirm by onevcat:** he expects that profiles become roles with a responsibility
   (2026-12-30). In this plan the responsibility in a team stays with the seat, and the profile gets
   only the description. A role that also instructs its agent is a later decision. It then needs a
