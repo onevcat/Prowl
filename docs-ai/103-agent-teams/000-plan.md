@@ -1042,6 +1042,8 @@ Mission runs normally; a drill-down does not leave the view.
   A supervisor still decides on its own results. See [047](047-mission-report-pull-request.md).
 - Updated 2026-12-30: A verified merge can settle a result waiting directly for the person. Supervisors
   still decide their own briefs. See [048](048-mission-close-after-merge.md).
+- Updated 2026-12-30: Recheck idle Missions after the notice period. Keep local work and retry the next day.
+  See [046](046-mission-close-timers.md).
 - Updated 2026-12-30: Check local work again before deleting an expired archive. See
   [049](049-automatic-worktree-cleanup.md).
 - Updated 2026-12-30: The reminder of a result ends after 24 hours of Prowl. The result stays open in the bell and on
