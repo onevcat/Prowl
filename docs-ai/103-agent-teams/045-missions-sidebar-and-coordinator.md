@@ -175,8 +175,8 @@ of all closed Missions says nothing.
 A sheet with one required field, **What do you want done?** Start is disabled while it is empty, and Command-Return
 starts. A line below says that a coordinator splits the text into Missions and chooses the places. The
 line names the trust question of Claude Code only when Prowl expects one.
-A second line says that Codex in a sandbox without network cannot do steps that need it. It shows only when a Profile can
-have such a sandbox.
+A second line says that Codex has no network and how to permit it. It shows when an enabled Profile of Codex gets the
+socket values of [below](#commands-without-a-question), by the check of the launch.
 
 **Options** is closed at first and shows its values in one line:
 
@@ -425,7 +425,7 @@ Know these effects:
 - **The card says it.** Only a session with these values reads: it has no network, and it must report a step that fails
   for this reason to its lead or its parent, not skip it. A resumed session sees it with `prowl mission card`.
 - **The fix is a setting of the person:** permit the network in Codex (`network_access = true` in
-  `[sandbox_workspace_write]`). Prowl then adds nothing. The New Mission form says this when a selected Profile gets
+  `[sandbox_workspace_write]`). Prowl then adds nothing. The New Mission form says this when an enabled Profile gets
   the values: "Codex has no network access here. Installing dependencies, git push and gh will fail. To permit them,
   allow network access in Codex." It is a hint, and the Mission can still start (B18b).
 

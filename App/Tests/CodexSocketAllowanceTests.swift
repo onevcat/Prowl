@@ -124,14 +124,35 @@ struct CodexSocketAllowanceTests {
     #expect(try await !prepare(answer: Self.trusted, version: nil).reachesOnlyProwl)
   }
 
-  private func prepare(
-    answer: String, arguments: [String] = ["Prompt"], prompt: String? = "Prompt", isMember: Bool = true,
-    version: String? = "codex-cli 0.179.0"
-  ) async throws -> AgentProfileLaunchPlan {
+  /// The form of New Mission asks before anything starts (docs-ai 103.045).
+  @MainActor
+  @Test(arguments: [
+    (trusted, "", true), (trusted, "--sandbox read-only", false),
+    (#"{"config":{"sandbox_workspace_write":{"network_access":true}}}"#, "", false),
+  ])
+  func theFormGetsTheAnswerOfTheLaunch(answer: String, options: String, isOnlyProwl: Bool) async throws {
+    let (root, executable) = try makeCodex(answer: answer)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let home = root.path(percentEncoded: false)
+    let manager = WorktreeTerminalManager(
+      runtime: GhosttyRuntime(),
+      codexConfigReadProcess: CodexConfigReadProcess(temporaryBaseDirectory: root, timeout: 15),
+      codexShellEnvironmentResolver: { _, _ in
+        CodexShellLaunchEnvironment(executableURL: executable, processEnvironment: ["HOME": home, "CODEX_HOME": home])
+      },
+      codexVersionQuery: { _, _ in "codex-cli 0.179.0" },
+      hookResourcesProvider: { .init(bundledCLIPath: "/usr/bin/true", socketPath: "/tmp/prowl test.sock") },
+      skipsSurfaceCreationForTesting: true)
+    let codex = AgentProfile(name: "Codex", runtime: .codex, extraArguments: options)
+    #expect(await manager.reachesOnlyProwl(codex, in: root) == isOnlyProwl)
+    #expect(await !manager.reachesOnlyProwl(AgentProfile(name: "Claude", runtime: .claude), in: root))
+  }
+
+  /// A command that answers `config/read`.
+  private func makeCodex(answer: String) throws -> (root: URL, executable: URL) {
     let root = FileManager.default.temporaryDirectory
       .appending(path: "prowl-tests-codex-socket-\(UUID().uuidString)", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: root) }
     let executable = root.appending(path: "codex", directoryHint: .notDirectory)
     try """
     #!/bin/sh
@@ -142,7 +163,15 @@ struct CodexSocketAllowanceTests {
     while IFS= read -r line; do :; done
     """.write(to: executable, atomically: true, encoding: .utf8)
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+    return (root, executable)
+  }
 
+  private func prepare(
+    answer: String, arguments: [String] = ["Prompt"], prompt: String? = "Prompt", isMember: Bool = true,
+    version: String? = "codex-cli 0.179.0"
+  ) async throws -> AgentProfileLaunchPlan {
+    let (root, executable) = try makeCodex(answer: answer)
+    defer { try? FileManager.default.removeItem(at: root) }
     let base = AgentProfileLaunchPlan(
       profileID: UUID(), profileName: "Codex", runtime: .codex,
       invocation: AgentInvocation(executable: "codex", arguments: arguments), commandEnvironment: [],

@@ -33,6 +33,16 @@ extension TerminalClient {
         for: profile, dedicatedHome: profile.bindsDedicatedHome ? home : nil, folder: folder, repositoryRoot: folder)
         != nil
     }
+    client.lacksNetwork = { [weak manager] profiles in
+      // The folder does not exist before the first start.
+      let folder = ProwlPaths.coordinatorDirectory
+      let exists = FileManager.default.fileExists(atPath: folder.path(percentEncoded: false))
+      for profile in profiles {
+        let place = exists ? folder : FileManager.default.homeDirectoryForCurrentUser
+        if await manager?.reachesOnlyProwl(profile, in: place) == true { return true }
+      }
+      return false
+    }
     client.endOfFullPause = { [weak manager] in
       MissionPauseCommand.commands(in: manager?.missions).first { $0.missionID == nil && !$0.paused }
     }

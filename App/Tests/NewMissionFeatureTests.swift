@@ -68,11 +68,11 @@ struct NewMissionFeatureTests {
     let runtime = try #require(AgentProfileRuntime.allCases.first { !AgentRuntimeAdapterRegistry.canResume($0) })
     setProfiles([disabled, AgentProfile(name: "Other", runtime: runtime)])
     var form = NewMissionFeature.State(repositories: Self.repositories, text: "Fix it")
-    #expect(form.profiles.isEmpty && !form.canStart && !form.canLackNetwork)
+    #expect(form.profiles.isEmpty && !form.canStart && form.codexProfiles.isEmpty)
 
     // The person adds them in Settings while the form is open.
     setProfiles([Self.claude, Self.codex])
-    #expect(form.profile == Self.claude && form.canStart && form.canLackNetwork)
+    #expect(form.profile == Self.claude && form.canStart && form.codexProfiles == [Self.codex])
     form.$lastProfileID.withLock { $0 = Self.codex.id.uuidString }
     #expect(form.profile == Self.codex)
     form.chosenProfileID = Self.claude.id
@@ -228,7 +228,7 @@ struct NewMissionFeatureTests {
     answer.continuation.yield()
     await store.receive(\.coordinatorActFinished)
     #expect(resumed.value == ["agent"] && store.state.recovering.isEmpty)
-    #expect(store.state.failures["c"] == AgentResumeFailure.worktreeMissing.message)
+    #expect(store.state.failures["c"] == AgentResumeFailure.worktreeMissing.coordinatorMessage)
   }
 
   // MARK: - The focus

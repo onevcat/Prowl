@@ -46,6 +46,9 @@ struct MissionsPageView: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: page.rowIDs)
       }
       .scrollIndicators(.never)
+      .safeAreaInset(edge: .top, spacing: 0) {
+        if !page.groups.isEmpty { newMissionButton }
+      }
       .contentShape(.rect)
       .onContinuousHover { phase in
         switch phase {
@@ -66,6 +69,20 @@ struct MissionsPageView: View {
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { scrollProxy.scrollTo(id, anchor: .center) }
       }
     }
+  }
+
+  private var newMissionButton: some View {
+    Button {
+      store.send(.missions(.newMissionTapped))
+    } label: {
+      Label("New Mission", systemImage: "plus")
+        .frame(maxWidth: .infinity)
+    }
+    .help("Describe work, and a coordinator splits it into Missions")
+    .accessibilityIdentifier("new-mission")
+    .padding(.horizontal, 10)
+    .padding(.vertical, 6)
+    .background(.bar)
   }
 
   static func focusedPane(state: RepositoriesFeature.State, terminalManager: WorktreeTerminalManager) -> UUID? {

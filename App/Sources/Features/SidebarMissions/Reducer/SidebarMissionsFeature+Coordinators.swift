@@ -94,11 +94,22 @@ extension SidebarMissionsFeature {
     case .resume(let agentID):
       guard state.recovering.insert(id).inserted else { return .none }
       return .run { send in
-        await send(.coordinatorActFinished(id, failure: await terminalClient.resumeAgent(agentID)?.message))
+        await send(.coordinatorActFinished(id, failure: await terminalClient.resumeAgent(agentID)?.coordinatorMessage))
       }
     case .remove:
       state.removal = .removal(of: row)
       return .none
+    }
+  }
+}
+
+extension AgentResumeFailure {
+  /// A coordinator has no worktree of its own.
+  var coordinatorMessage: String {
+    switch self {
+    case .worktreeMissing, .worktreeChanged:
+      String(localized: "Prowl can’t show the folder of the coordinators. Restart Prowl and try again.")
+    default: message
     }
   }
 }

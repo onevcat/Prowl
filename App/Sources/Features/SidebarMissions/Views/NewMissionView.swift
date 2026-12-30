@@ -43,6 +43,7 @@ struct NewMissionView: View {
     .frame(width: 520)
     .onAppear { isTextFocused = true }
     .task(id: store.profile) { await store.send(.profileShown).finish() }
+    .task(id: store.codexProfiles) { await store.send(.codexProfilesShown).finish() }
   }
 
   private var requestField: some View {
@@ -146,7 +147,7 @@ struct NewMissionView: View {
         such as Claude Code or Codex.
         """)
     ) {
-      Button("Open Settings…") { store.send(.settingsTapped) }
+      Button("Open Settings") { store.send(.settingsTapped) }
         .help("Open Agent Profiles in Settings")
         .accessibilityIdentifier("new-mission-settings")
     }
@@ -177,14 +178,18 @@ struct NewMissionView: View {
 
   @ViewBuilder private var notes: some View {
     let trust = store.asksTrust ? store.profile?.runtime : nil
-    if trust != nil || store.canLackNetwork {
+    if trust != nil || store.lacksNetwork {
       VStack(alignment: .leading, spacing: 4) {
         if let trust {
           let name = AgentRuntimeAdapterRegistry.displayName(for: trust)
           Text("\(name) may first ask if you trust the folder of the coordinator. Answer in its pane.")
         }
-        if store.canLackNetwork {
-          Text("A Codex agent whose sandbox has no network can’t do steps that need it, such as a push or a download.")
+        if store.lacksNetwork {
+          Text(
+            """
+            Codex has no network access here. Installing dependencies, git push and gh will fail. To permit them, \
+            allow network access in Codex.
+            """)
         }
       }
       .font(.callout)

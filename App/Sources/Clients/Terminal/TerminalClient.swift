@@ -57,6 +57,8 @@ struct TerminalClient {
   }
   /// The agent of this Profile (by ID) can ask if the person trusts the folder of the coordinators.
   var asksCoordinatorTrust: @MainActor @Sendable (AgentProfile) -> Bool = { _ in false }
+  /// A Mission agent with one of these Profiles has no network.
+  var lacksNetwork: @MainActor @Sendable ([AgentProfile]) async -> Bool = { _ in false }
   /// Ends the pause of all Missions. Nil when there is none.
   var endOfFullPause: @MainActor @Sendable () -> MissionPauseCommand? = { nil }
   /// Closes the pane and the row of a coordinator. Returns nil then, or why both stay.

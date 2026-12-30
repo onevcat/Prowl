@@ -24,6 +24,7 @@ struct NewMissionFeature {
     private let hadLimit: Bool
     var showsOptions = false
     var asksTrust = false
+    var lacksNetwork = false
     /// Not nil while all Missions are paused.
     var endOfPause: MissionPauseCommand?
     var failure: String?
@@ -58,10 +59,8 @@ struct NewMissionFeature {
 
     var hasNoRepository: Bool { !repositories.isEmpty && excluded.count == repositories.count }
 
-    /// Codex closes the network in its standard sandbox. A Mission can use each Profile, not only the chosen one.
-    var canLackNetwork: Bool {
-      settings.agentProfiles.contains { $0.isEnabled && $0.runtime == .codex && $0.executionMode == .standard }
-    }
+    /// A Mission can use each of them, not only the chosen Profile.
+    var codexProfiles: [AgentProfile] { settings.agentProfiles.filter { $0.isEnabled && $0.runtime == .codex } }
 
     var request: NewMissionRequest? {
       guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !hasNoRepository, let profile
@@ -79,6 +78,9 @@ struct NewMissionFeature {
     case profileChosen(UUID?)
     /// The form is open, or it has a different Profile now.
     case profileShown
+    /// The form is open, or Settings has different Profiles of Codex now.
+    case codexProfilesShown
+    case networkChecked(isMissing: Bool)
     case checked(asksTrust: Bool, endOfPause: MissionPauseCommand?)
     case repositoryToggled(String)
     case resumeAllTapped
@@ -112,6 +114,15 @@ struct NewMissionFeature {
 
       case .profileShown:
         return check(state)
+
+      case .codexProfilesShown:
+        return .run { [profiles = state.codexProfiles] send in
+          await send(.networkChecked(isMissing: await terminalClient.lacksNetwork(profiles)))
+        }
+
+      case .networkChecked(let isMissing):
+        state.lacksNetwork = isMissing
+        return .none
 
       case .checked(let asksTrust, let endOfPause):
         (state.asksTrust, state.endOfPause) = (asksTrust, endOfPause)

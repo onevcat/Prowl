@@ -277,6 +277,21 @@ final class WorktreeTerminalManager {
     return .success(PreparedAgentProfileLaunch(context: latestContext, warnings: []))
   }
 
+  /// Whether a member with this Profile reaches only Prowl, by the rule of the launch. It starts and saves nothing.
+  func reachesOnlyProwl(_ profile: AgentProfile, in folder: URL) async -> Bool {
+    guard profile.runtime == .codex, let resources = hookResourcesProvider(),
+      let plan = try? AgentProfileLaunchPlanner.plan(
+        for: profile, intent: .interactive, homeBaseDirectory: ProwlPaths.agentProfileHomesDirectory
+      ).attachingMember()
+    else { return false }
+    let environment = await codexShellEnvironmentResolver(folder, plan.profileEnvironmentOverrides["PATH"])
+    let preparation = await AgentManagedHookPreparer.prepare(
+      plan: plan, inheritedCWD: folder, resources: resources, codexShellEnvironment: environment,
+      codexConfigReadProcess: codexConfigReadProcess, codexVersionQuery: codexVersionQuery)
+    return preparation.preparedInvocation?.invocation.arguments.contains(CodexSocketAllowance.socketsPlaceholder)
+      == true
+  }
+
   /// Turn a completed hook preparation into an execution-ready launch context: materialize
   /// any private files, patch the plan, and keep every failure path fail-open for the user's
   /// launch. Any file already exposed to no child is discarded before returning.

@@ -1154,7 +1154,7 @@ turn Missions back on and restart Prowl. If Prowl blocks an archive or deletion,
 choose **Close Missions** in the app without turning Missions back on. This leaves the
 worktree in place.
 
-In the app, open the **Missions** page of the sidebar, choose **New Mission** (**+**) and describe
+In the app, open the **Missions** page of the sidebar, choose **New Mission** and describe
 the work. Prowl starts a *coordinator*: an agent that splits your text into Missions, chooses
 where each one works, and reports at the end. **Options** has its Agent Profile and the
 repositories in which its Missions can work. If the start fails, the row keeps your text for

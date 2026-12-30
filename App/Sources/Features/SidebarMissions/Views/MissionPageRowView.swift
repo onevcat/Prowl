@@ -93,14 +93,12 @@ struct MissionCoordinatorRowView: View {
       ) {
         MissionAgentIcon(profileID: row.profileID, runtime: row.runtime)
       } place: {
-        if missionCount == 1 {
-          Text("Coordinator · 1 Mission")
-        } else {
-          Text("Coordinator · \(missionCount) Missions")
-        }
+        Text(verbatim: place)
+          .lineLimit(1)
+          .truncationMode(.middle)
         Spacer(minLength: 0)
       }
-      if isOpen || failure != nil {
+      if isOpen || failure != nil || row.rank == .problem {
         MissionCoordinatorActions(row: row, isActing: isActing, failure: failure, onAct: onAct)
           .padding(.leading, MissionRowLayout.textLeading)
           .padding(.trailing, MissionRowLayout.trailing)
@@ -114,7 +112,21 @@ struct MissionCoordinatorRowView: View {
     }
   }
 
-  private var name: String {
+  /// Two coordinators can have the same Profile, so the request is the better name.
+  private var name: String { row.title ?? agent }
+
+  private var place: String {
+    let count =
+      switch missionCount {
+      case 0: String?.none
+      case 1: String(localized: "1 Mission")
+      default: String(localized: "\(missionCount) Missions")
+      }
+    return [String(localized: "Coordinator"), row.title == nil ? nil : agent, count]
+      .compactMap(\.self).joined(separator: " · ")
+  }
+
+  private var agent: String {
     globalSettings.agentProfiles.first { $0.id.uuidString == row.profileID }?.name
       ?? row.runtime.map { AgentProfileRuntime(rawValue: $0).map(AgentRuntimeAdapterRegistry.displayName(for:)) ?? $0 }
       ?? String(localized: "Coordinator")
