@@ -23,7 +23,7 @@ struct CoordinatorRowTests {
         ? AgentPane(worktreeID: "/w", tabID: TerminalTabID(rawValue: $0), surfaceID: $0) : nil
     }
     list.isViewed = { [viewed] in $0.surfaceID == viewed.pane }
-    list.canResume = { [weak team] in (try? team?.store.agent(id: $0))??.sessionID != nil }
+    list.canResume = { [weak team] in (try? team?.store.agent(id: $0))?.sessionID != nil }
     list.start()
   }
 
