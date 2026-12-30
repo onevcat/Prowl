@@ -35,8 +35,8 @@ struct ResultReminderTests {
     return team
   }
 
-  private func makeList(_ team: Team, _ time: Time, clock: TestClock<Duration> = TestClock()) -> NeedsYouList {
-    let list = NeedsYouList(store: team.fixture.store, clock: clock)
+  private func makeList(_ team: Team, _ time: Time) -> NeedsYouList {
+    let list = NeedsYouList(store: team.fixture.store, clock: TestClock())
     list.reminders.uptime = { time.uptime }
     list.start()
     return list
@@ -57,19 +57,20 @@ struct ResultReminderTests {
 
   @Test func aResultIsQuietAfterADayAndGivesNoSecondReminder() async throws {
     let team = try await makeTeamWithResult()
-    let (time, clock) = (Time(), TestClock<Duration>())
-    let list = makeList(team, time, clock: clock)
+    let clock = TestClock()
+    let start = clock.now
+    let list = NeedsYouList(store: team.fixture.store, clock: clock)
+    list.reminders.uptime = { start.duration(to: clock.now) / .seconds(1) }
+    list.start()
     // Nothing here refreshes this list: the change itself must reach it.
     let missions = MissionList(store: team.fixture.store, clock: TestClock())
     missions.start()
     var new: [String] = []
     list.changed = { new += $1.map(\.id) }
     let log = try team.fixture.log(team.mission)
-    time.uptime += day - 1
     await clock.advance(by: .seconds(day - 1))
     #expect(list.items.map(\.isQuiet) == [false])
     #expect(missions.rows?.map(\.rank) == [.needsYou])
-    time.uptime += 1
     await clock.advance(by: .seconds(1))
     for _ in 0..<50 { await Task.yield() }
     #expect(list.items.map(\.isQuiet) == [true])
@@ -84,18 +85,23 @@ struct ResultReminderTests {
   @Test func onlyTheTimeInTheAppCounts() async throws {
     let team = try await makeTeamWithResult()
     let time = Time()
-    let first = makeList(team, time)
-    time.uptime += 100
-    first.saveReminders()
+    // A list keeps the store open, so each one must go before the restart.
+    do {
+      let first = makeList(team, time)
+      time.uptime += 100
+      first.saveReminders()
+    }
     try team.fixture.restart()
     // 30 hours later in a new process. The uptime of the Mac says nothing about the time without Prowl.
     time.uptime += 30 * 3_600
-    let second = makeList(team, time)
-    #expect(second.items.map(\.isQuiet) == [false])
-    pass(day - 101, time, second)
-    #expect(second.items.map(\.isQuiet) == [false])
-    pass(1, time, second)
-    #expect(second.items.map(\.isQuiet) == [true])
+    do {
+      let second = makeList(team, time)
+      #expect(second.items.map(\.isQuiet) == [false])
+      pass(day - 101, time, second)
+      #expect(second.items.map(\.isQuiet) == [false])
+      pass(1, time, second)
+      #expect(second.items.map(\.isQuiet) == [true])
+    }
     try team.fixture.restart()
     #expect(makeList(team, time).items.map(\.isQuiet) == [true])
   }

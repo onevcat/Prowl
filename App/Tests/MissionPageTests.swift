@@ -66,9 +66,10 @@ struct MissionPageTests {
   /// The tab is as quiet as the bell, and the row still says what it waits for.
   @Test func anOldResultCallsNobody() throws {
     let old = try row("old", Self.result, isQuiet: true)
+    let result = try row("result", Self.result)
     #expect(MissionPage(missions: [old]).tabMark == nil)
-    #expect(MissionPage(missions: [old, try row("result", Self.result)]).tabMark == .needsPerson(1))
-    #expect(old.rank.label == "Needs you" && old.reason == (try row("result", Self.result)).reason)
+    #expect(MissionPage(missions: [old, result]).tabMark == .needsPerson(1))
+    #expect(old.rank.label == "Needs you" && old.reason == result.reason)
     #expect(old.rank.symbol != MissionRank.needsYou.symbol && old.rank.style != MissionRank.needsYou.style)
     #expect(MissionWorktreeMark.marks(for: [old])["/w"]?.rank == .oldResult)
   }

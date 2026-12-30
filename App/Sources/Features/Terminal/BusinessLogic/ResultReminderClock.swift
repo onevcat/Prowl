@@ -1,4 +1,5 @@
 import Foundation
+import ProwlCLIShared
 
 /// Measures how long Prowl reminds the person of each result (docs-ai 103.050). Time without Prowl, time in which the
 /// Mac sleeps, and a pause do not count: the person can miss the reminder then.

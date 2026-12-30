@@ -86,7 +86,8 @@ final class MissionList {
         var row = try row(
           for: mission, facts, waitingParent: needed.contains(mission.parent) ? nil : mission.parent, in: store)
         // A prompt in a pane calls the person, also when the reason of the row is the result.
-        row?.isQuiet = quiet.contains(mission.id) && facts.gateAttention == nil && row?.prompts.isEmpty == true
+        let hasPrompt = row?.prompts.isEmpty == false
+        row?.isQuiet = quiet.contains(mission.id) && facts.gateAttention == nil && !hasPrompt
         return row
       }
       let parents = try coordinators(of: missions.map(\.0), in: store)
