@@ -159,7 +159,7 @@ enum MissionWorktreeGuard: DependencyKey, Sendable {
 }
 
 extension RepositoriesFeature.State {
-  /// What the disk has now, because the list can be old. Without a worktree that Prowl cannot identify.
+  /// The folders on the disk now, with the branches of the list. Without a worktree that Prowl cannot identify.
   func trees(of cleanups: [MissionProtection.Cleanup]) -> [MissionWorktree] {
     cleanups.compactMap { cleanup in
       let tree = worktree(for: cleanup.worktreeID).flatMap { try? CoordinationStore.currentWorktree($0) }

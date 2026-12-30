@@ -66,6 +66,8 @@ a finished result as "tasks: 1", and the person had to ask for the archive or th
 - The dialog shows its list again when new work started, or when a pane has input or work again. Nothing closes then.
 - The person agreed to clean up one worktree. If it has another branch or another folder at the confirmation, or if its
   Missions closed in a terminal and another pane is in use now, Prowl closes nothing and asks for a new request.
+  Prowl reads the folder from the disk, but the branch from its list. It does not ask Git in this step. With an old
+  list, a delete removes the branch that the person agreed to.
 
 The sheet that cleans up merged worktrees keeps its two steps, because it has a row with an outcome for each worktree.
 
