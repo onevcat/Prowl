@@ -11,7 +11,9 @@ nonisolated enum MissionCard {
     let seat: String
   }
 
-  static func text(mission: MissionRecord, member: Member, protocolText: String?) -> String {
+  static func text(
+    mission: MissionRecord, member: Member, protocolText: String?, hasNetwork: Bool = true
+  ) -> String {
     let isLead = member.seat == MissionSeat.lead
     var lines = [
       "# Prowl Mission \(mission.id): \(mission.name)",
@@ -31,8 +33,21 @@ nonisolated enum MissionCard {
       "- A line that starts with [Prowl] names the next command. Run it.",
       "- Show this text again with: \(command)",
     ]
+    if !hasNetwork { lines.append(noNetwork(isLead: isLead)) }
     if let protocolText { lines += ["", "Instructions of this team:", protocolText] }
     return lines.joined(separator: "\n")
+  }
+
+  /// Codex does not ask for the network in such a session, so a step that needs it fails without a sign for others.
+  private static func noNetwork(isLead: Bool) -> String {
+    let report =
+      isLead
+      ? "ask your parent: prowl mission report --kind question --text - ."
+      : "tell the lead: prowl message <pane> --ask --task <id> --text - . When you cannot do the task without it, use "
+        + "prowl task fail with the reason."
+    return "- This session has no network. A step that needs it fails, for example an install of dependencies, "
+      + "`git push` or `gh`. Do the rest of the work, but do not skip that step in silence and do not give up. Name "
+      + "the step and the error, and \(report)"
   }
 
   private static let worker = [

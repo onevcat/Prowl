@@ -372,7 +372,37 @@ that the card and the lines of Prowl name:
 - **`prowl mission` includes `start` and `close`.** The rule only removes the question of the runtime. Prowl still
   checks the seat of the caller for each command, so a member cannot do more than before.
 - B18b gives the coordinator the same rule, with `prowl worktree list` and `prowl profiles list`.
-- Codex has no such rule for one launch. A different way for it follows in its own change.
+- Codex has no such rule for one launch. It gets a way to the socket of Prowl instead, see below.
+
+**Codex: only the socket of Prowl.** The sandbox of Codex blocks each socket while its network is off, so each `prowl`
+command needs the person. onevcat, 2026-12-30: 「可以放，问题不大。期望的还是尽量自主完成各种工作，不要人类介入」. Thus
+Prowl adds three `-c` values to the launch of a member, also to a resume: the network of the sandbox, the network proxy
+of Codex, and a list of permitted sockets with one path, the one of this Prowl. Only this socket is then open. TCP and
+all other sockets stay closed (measured with Codex 0.179.0).
+
+Prowl adds them only when all of this is true. In each other case it adds nothing:
+
+- The sandbox is `workspace-write` and its network is off. When nothing sets the mode, Codex uses this one as soon as
+  the person answered its question about the folder.
+- The settings have no permission profile and no network proxy, and the folder has no settings that wait for that answer.
+- Codex gave its settings (`config/read`, which Prowl reads for the notifier already), and the options of the Profile
+  agree. Prowl never guesses.
+- Codex is 0.179.0 or newer, and no preview of 0.179.0. An older version could open the network without the proxy.
+
+Know these effects:
+
+- **It is wider than the rule of Claude Code.** The socket takes each `prowl` command, also `send` and `key`. Prowl still
+  checks the caller of each command.
+- **Codex no longer asks for the network.** A command that needs it fails, and Codex does not offer to run it without the
+  sandbox. Steps that install dependencies, `git push` and `gh` are the usual ones. Without the values, Codex asked the
+  person for such a step, but also for each `prowl` command. onevclaw decided for the values on 2026-12-30: without them
+  a Mission does not run at all in these settings, and to open the network is the decision of the person.
+- **The card says it.** Only a session with these values reads: it has no network, and it must report a step that fails
+  for this reason to its lead or its parent, not skip it. A resumed session sees it with `prowl mission card`.
+- **The fix is a setting of the person:** permit the network in Codex (`network_access = true` in
+  `[sandbox_workspace_write]`). Prowl then adds nothing. The New Mission form says this when a selected Profile gets
+  the values: "Codex has no network access here. Installing dependencies, git push and gh will fail. To permit them,
+  allow network access in Codex." It is a hint, and the Mission can still start (B18b).
 
 ## Open items
 

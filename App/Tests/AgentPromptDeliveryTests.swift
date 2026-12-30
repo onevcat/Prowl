@@ -461,8 +461,10 @@ struct AgentPromptDeliveryTests {
         return true
       }, clock: clock)
     let task = Task { await delivery.deliver("hello") }
-    await clock.advance(by: .seconds(3))
+    // One long step can pass while the delivery is not asleep yet. Its next sleep then never ends.
+    let time = Task { while !Task.isCancelled { await clock.advance(by: .milliseconds(100)) } }
     #expect(await task.value == .notSubmitted)
+    time.cancel()
     #expect(!entered)
   }
 

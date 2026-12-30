@@ -43,6 +43,8 @@ final class MissionLauncher {
   private let tasks: AgentDispatchStore
   private let queue: HeldMessageQueue
   private let environment: Environment
+  /// The panes whose card says that they have no network. A resumed session gets no card, but it can ask for it.
+  private(set) var panesWithoutNetwork: Set<UUID> = []
 
   init(store: CoordinationStore, tasks: AgentDispatchStore, queue: HeldMessageQueue, environment: Environment) {
     self.store = store
@@ -69,9 +71,11 @@ final class MissionLauncher {
     var prepared: CLIProfileLaunchRequest?
     var target: TabResolvedTarget?
     do {
-      let card = MissionCard.text(
-        mission: request.mission, member: request.member,
-        protocolText: try request.mission.protocolBody.map(store.readBody))
+      let protocolText = try request.mission.protocolBody.map(store.readBody)
+      func card(hasNetwork: Bool = true) -> String {
+        MissionCard.text(
+          mission: request.mission, member: request.member, protocolText: protocolText, hasNetwork: hasNetwork)
+      }
       let isInSystemPrompt = AgentProfileLaunchPlanner.acceptsSystemPromptFile(request.profile)
       var resume: CLIProfileResume?
       var restartedID: String?
@@ -91,7 +95,7 @@ final class MissionLauncher {
       launch.restartedAgentID = restartedID
       if isInSystemPrompt {
         launch.systemPromptFile = try store.writeMissionCard(
-          card, missionID: request.mission.id, member: request.member.name)
+          card(), missionID: request.mission.id, member: request.member.name)
       }
       launch = try await environment.prepare(launch).get()
       prepared = launch
@@ -103,12 +107,14 @@ final class MissionLauncher {
       if let (mission, body) = try request.task?() { task = try tasks.issue(mission, body: body) }
       if hasFirstText {
         launch.firstText = firstText(
-          for: request, task: task, card: isInSystemPrompt ? nil : card, restarted: restartedID != nil)
+          for: request, task: task, card: isInSystemPrompt ? nil : card(hasNetwork: launch.hasNetwork),
+          restarted: restartedID != nil)
       }
       let opened = try environment.launch(launch).get()
       prepared = nil
       target = opened
       guard let pane = UUID(uuidString: opened.paneID) else { throw MissionRefusal.launchEnded }
+      panesWithoutNetwork.formUnion(launch.hasNetwork ? [] : [pane])
       if let task { try environment.bindTask(task.record.id, opened) }
       // The record of a resumed agent becomes live only when its session reports from the pane.
       try store.bind(request.place, to: pane, agentID: resume?.agentID ?? environment.agentID(pane))

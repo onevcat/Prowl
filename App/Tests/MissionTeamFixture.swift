@@ -31,6 +31,8 @@ final class MissionTeamFixture {
   private(set) var resumedCoordinators: [String] = []
   /// Holds each preparation until `finishPreparation`.
   var holdsPreparations = false
+  /// Each preparation answers as for a Codex whose sandbox lets only the socket of Prowl through.
+  var reachesOnlyProwl = false
   private var preparations: [CheckedContinuation<Bool, Never>] = []
   private(set) var launches: [CLIProfileLaunchRequest] = []
   /// A resume opens the pane and then waits there, until `isWaitingForAgent` is false.
@@ -466,12 +468,28 @@ final class MissionTeamFixture {
       })
   }
 
+  private static var onlyProwlLaunch: PreparedAgentProfileLaunch {
+    let plan = AgentProfileLaunchPlan(
+      profileID: UUID(), profileName: "Codex", runtime: .codex,
+      invocation: AgentInvocation(executable: "codex", arguments: ["-c", CodexSocketAllowance.socketsPlaceholder]),
+      argumentCarriers: [1: "CARRIER"], commandEnvironment: [], placement: .tab, splitDirection: .right,
+      surfaceEnvironment: [:], dedicatedHome: nil)
+    return PreparedAgentProfileLaunch(
+      context: FrozenAgentProfileLaunchContext(
+        request: AgentProfileLaunchRequest(plan: plan, placement: .tab(background: true)),
+        inheritedCWD: URL(filePath: "/tmp"), anchorSurfaceID: nil),
+      warnings: [])
+  }
+
   private func launchEnvironment() -> MissionLauncher.Environment {
     .init(
       prepare: { [unowned self] request in
         var succeeds = fault != .prepare
         if holdsPreparations { succeeds = await withCheckedContinuation { preparations.append($0) } }
-        return succeeds ? .success(request) : .failure(.createFailed("No home"))
+        guard succeeds else { return .failure(.createFailed("No home")) }
+        var prepared = request
+        if reachesOnlyProwl { prepared.preparedLaunch = Self.onlyProwlLaunch }
+        return .success(prepared)
       },
       launch: { [unowned self] request in
         guard fault != .launch else { return .failure(.createFailed("No tab")) }
