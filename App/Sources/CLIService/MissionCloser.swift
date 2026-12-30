@@ -185,7 +185,7 @@ struct MissionCloser {
     for entry in scopes.flatMap(\.panes) { closePane(entry.pane.id) }
     // A manual archive or delete owns its targets, even if its script fails immediately.
     let manual = Set(manualTargets.map { PathPolicy.trimmingTrailingSlashes($0) })
-    for merge in merges where !manual.contains(merge.tree.id) {
+    for merge in merges where !manual.contains(merge.evidence.tree.id) {
       tasks.coordination?.reconsiderMerge(merge)
     }
     return scopes.flatMap(\.openPanes).map(\.pane.id)

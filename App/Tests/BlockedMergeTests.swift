@@ -21,7 +21,9 @@ struct BlockedMergeTests {
     let identity = MissionWorktree(id: tree.id, path: tree.id, root: "/main", branch: tree.name, created: Date())
     let route = gitlab ? "-/merge_requests" : "pull"
     let merge = BlockedMerge(tree: identity, number: 72, url: "https://\(host)/org/app/\(route)/72", head: "abc")
-    let check = BlockedMergeCheck(merge: merge, tree: tree, repository: "/main", action: .archive, account: nil)
+    let check = BlockedMergeCheck(
+      release: ReleasedMerge(evidence: merge, sequence: 1), tree: tree, repository: "/main", action: .archive,
+      account: nil)
     var git = GitClientDependency.testValue
     let versions = LockIsolated(0)
     git.archiveRevision = { worktree in

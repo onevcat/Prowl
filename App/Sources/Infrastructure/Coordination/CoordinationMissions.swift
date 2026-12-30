@@ -407,6 +407,18 @@ extension CoordinationStore {
     return saved
   }
 
+  /// The worktree can be free again after a reopen and a second close, even by a different team.
+  func isLatestClose(_ release: ReleasedMerge) throws -> Bool {
+    let sequence = String(release.sequence)
+    let latest = try database.run(
+      """
+      SELECT e.sequence FROM events e JOIN missions m ON m.id = e.record_id
+      WHERE e.sequence >= ? AND e.kind = 'mission.closed' AND m.worktree_id = ? AND m.kind = 'team'
+      ORDER BY e.sequence DESC LIMIT 1
+      """, [sequence, release.evidence.tree.id])
+    return latest.first?.first == sequence
+  }
+
   private func updateBody(of missionID: String, _ change: (inout MissionBody) -> Void) throws {
     guard let row = try database.run("SELECT body FROM missions WHERE id = ?", [missionID]).first else {
       throw MissionRefusal.notFound

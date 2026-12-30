@@ -28,14 +28,20 @@ struct MissionStoreTests {
     let store = try CoordinationStore(baseDirectory: root)
     #expect(try store.missions(using: saved.id).count == (otherTeam ? 2 : 1))
     let closed = try store.closeMissions(["first"], actor: "person")
-    #expect(closed.blockedMerges == (otherTeam ? [] : [merge]))
+    #expect(closed.blockedMerges.map(\.evidence) == (otherTeam ? [] : [merge]))
     let rows = try store.database.run("SELECT id FROM missions WHERE json_extract(body, '$.blockedMerge') IS NOT NULL")
     #expect(rows.isEmpty)
     if !otherTeam {
+      let release = try #require(closed.blockedMerges.first)
+      #expect(try store.isLatestClose(release))
+      try launch(registration("elsewhere", makeWorktree("three")), in: store) { ("elsewhere-lead", UUID()) }
+      _ = try store.closeMissions(["elsewhere"], actor: "person")
+      #expect(try store.isLatestClose(release))
       let mission = try #require(try store.mission(id: "first"))
       _ = try store.reopenMission(mission, in: worktree, actor: "person")
       let second = try store.closeMissions(["first"], actor: "person")
       #expect(second.blockedMerges.isEmpty)
+      #expect(try !store.isLatestClose(release))
     }
   }
 

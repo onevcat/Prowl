@@ -758,7 +758,7 @@ final class AgentDispatchStore {
 
   /// Closes the Missions in the store and shows the end of their tasks.
   @discardableResult
-  func closeMissions(_ ids: [String], by closer: MissionParent, actor: String) throws -> [BlockedMerge] {
+  func closeMissions(_ ids: [String], by closer: MissionParent, actor: String) throws -> [ReleasedMerge] {
     var closure = MissionClosure()
     try persist { closure = try $0.closeMissions(ids, by: closer, actor: actor) }
     for snapshot in closure.cancelled { adopt(snapshot) }
@@ -767,7 +767,7 @@ final class AgentDispatchStore {
   }
 
   @discardableResult
-  func closeIdleMission(_ id: String, activity: UUID, cause: MissionAutomaticClose) throws -> [BlockedMerge] {
+  func closeIdleMission(_ id: String, activity: UUID, cause: MissionAutomaticClose) throws -> [ReleasedMerge] {
     guard let coordination else { throw AgentDispatchStoreError.storageFailed }
     let closure = try coordination.closeMissions([id], actor: "app", automatic: (activity, cause))
     if let merged = closure.merged { adopt(merged) }

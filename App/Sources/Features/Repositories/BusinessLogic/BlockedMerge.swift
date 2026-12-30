@@ -38,16 +38,23 @@ nonisolated struct BlockedMerge: Codable, Equatable, Sendable {
   }
 }
 
+/// Tied to one close event. Never persisted or replayed on startup.
+nonisolated struct ReleasedMerge: Equatable, Sendable {
+  let evidence: BlockedMerge
+  let sequence: Int
+}
+
 private nonisolated let blockedMergeLimiter = ConcurrencyLimiter(limit: 4)
 
 nonisolated struct BlockedMergeCheck: Equatable, Sendable {
-  let merge: BlockedMerge
+  let release: ReleasedMerge
   let tree: Worktree
   let repository: Repository.ID
   let action: MergedWorktreeAction
   let account: GithubAccountOverride?
 
   func inspect(git: GitClientDependency, client: GithubCLIClient) async -> Bool {
+    let merge = release.evidence
     guard let root = tree.repositoryLocalURL, let url = tree.localURL,
       let revision = await git.archiveRevision(tree), revision.branch == merge.tree.branch,
       revision.head == merge.head
@@ -78,8 +85,11 @@ extension RepositoriesFeature.State {
 }
 
 extension RepositoriesFeature {
-  private func eligibleMerge(_ merge: BlockedMerge, state: State) -> BlockedMergeCheck? {
-    guard state.githubIntegrationAvailability != .disabled, let action = state.mergedWorktreeAction,
+  private func eligibleMerge(_ release: ReleasedMerge, state: State) -> BlockedMergeCheck? {
+    let merge = release.evidence
+    guard case .checking(let closer) = missionGuard, let store = closer.tasks.coordination,
+      (try? store.isLatestClose(release)) == true,
+      state.githubIntegrationAvailability != .disabled, let action = state.mergedWorktreeAction,
       let tree = state.worktree(for: merge.tree.id) ?? state.worktree(for: merge.tree.path),
       tree.isGitCheckout, tree.localURL != nil, !state.isMainWorktree(tree), !state.isWorktreePinned(tree),
       !state.isWorktreeArchived(tree.id), !state.deletingWorktreeIDs.contains(tree.id),
@@ -93,11 +103,11 @@ extension RepositoriesFeature {
     @Shared(.repositorySettings(tree.repositoryLocation)) var settings
     guard settings.fetchesPullRequestState else { return nil }
     return BlockedMergeCheck(
-      merge: merge, tree: tree, repository: repository, action: action, account: settings.githubAccountOverride)
+      release: release, tree: tree, repository: repository, action: action, account: settings.githubAccountOverride)
   }
 
-  func reconsider(_ merge: BlockedMerge, state: inout State) -> Effect<Action> {
-    guard let check = eligibleMerge(merge, state: state) else { return .none }
+  func reconsider(_ release: ReleasedMerge, state: inout State) -> Effect<Action> {
+    guard let check = eligibleMerge(release, state: state) else { return .none }
     return .run { [gitClient, githubCLI] send in
       let safe = await blockedMergeLimiter.run {
         await check.inspect(git: gitClient, client: githubCLI)
@@ -107,7 +117,7 @@ extension RepositoriesFeature {
   }
 
   func finishBlockedMerge(_ check: BlockedMergeCheck, safe: Bool, state: inout State) -> Effect<Action> {
-    guard safe, let current = eligibleMerge(check.merge, state: state),
+    guard safe, let current = eligibleMerge(check.release, state: state),
       current.repository == check.repository, current.action == check.action, current.account == check.account
     else { return .none }
     let id = current.tree.id
@@ -115,7 +125,8 @@ extension RepositoriesFeature {
     switch check.action {
     case .archive:
       return beginWorktreeArchive(
-        id, repositoryID: current.repository, isBackground: false, verifiedHead: check.merge.head, state: &state)
+        id, repositoryID: current.repository, isBackground: false, verifiedHead: check.release.evidence.head,
+        state: &state)
     case .delete:
       @Shared(.settingsFile) var settingsFile
       let branch = settingsFile.global.deleteBranchOnAutomaticCleanup && state.prowlCreatedWorktreeIDs.contains(id)

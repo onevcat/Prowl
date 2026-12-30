@@ -57,6 +57,9 @@ close, the app can check the released tree once. This applies to ordinary and fo
 the merge decision and the idle timer. A manual archive or delete owns its targets even if
 its script immediately fails. Starting the app and replaying a close never start this check.
 
+Check the close event before starting the lookup and again before acting. A later close on the
+same worktree invalidates the earlier check, even if a different team occupied it in between.
+
 Use the person's current cleanup setting. Require the same repository, directory creation time,
 branch and HEAD. Ask GitHub or GitLab for the original request by number. Check its URL, target,
 source, branch, head and merged state. A source on a different host or missing from the current

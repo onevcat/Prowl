@@ -438,6 +438,42 @@ struct WorktreeArchiveIntegrationTests {
     }
   }
 
+  @Test(.dependencies, arguments: [false, true], [false, true])
+  func aPreviousCloseCannotDeleteAfterAManualClose(newTeam: Bool, lateAnswer: Bool) async throws {
+    let (fixture, topic) = try await blockedByMission(.delete)
+    let store = fixture.store
+    var released: [ReleasedMerge] = []
+    fixture.coordination.reconsiderMerge = { released.append($0) }
+    store.send(.worktreeLifecycle(.requestCloseWorktreeMissions([topic.id])))
+    let first = try #require(store.state.missionProtection)
+    await store.send(.worktreeLifecycle(.closeWorktreeMissions(first))).finish()
+    let merge = try #require(released.first)
+    let check = BlockedMergeCheck(
+      release: merge, tree: topic, repository: fixture.repository.id, action: .delete, account: nil)
+    if newTeam {
+      let mission = try fixture.coordination.registerMission(
+        .init(
+          id: "second", name: "Second", worktree: topic, parent: .person, seats: [.init(name: "lead", profileID: "p")]))
+      try fixture.coordination.bind(#require(mission.lead), to: UUID(), agentID: "second-lead")
+    } else {
+      let mission = try #require(try fixture.coordination.mission(id: "first"))
+      _ = try fixture.coordination.reopenMission(mission, in: topic, actor: "person")
+    }
+    store.send(.worktreeLifecycle(.archiveWorktreeConfirmed(topic.id, fixture.repository.id)))
+    let manual = try #require(store.state.missionProtection)
+    #expect(!manual.isRequested)
+    await store.send(.worktreeLifecycle(.closeWorktreeMissions(manual))).finish()
+    #expect(try fixture.coordination.openMissions().isEmpty)
+    #expect(released.count == 1)
+    if lateAnswer {
+      await store.send(.blockedMergeChecked(check, true)).finish()
+    } else {
+      await store.send(.reconsiderMerge(merge)).finish()
+    }
+    #expect(fileManager.fileExists(atPath: topic.location.path))
+    #expect(!store.state.isWorktreeArchived(topic.id))
+  }
+
   enum Veto: CaseIterable {
     case manual, disabled, changedSetting, draft, switched, reopened, busy
   }
@@ -446,7 +482,7 @@ struct WorktreeArchiveIntegrationTests {
   func aBlockedMergeCannotOverrideLaterWork(_ veto: Veto) async throws {
     let (fixture, topic) = try await blockedByMission(.delete)
     let store = fixture.store
-    var released: [BlockedMerge] = []
+    var released: [ReleasedMerge] = []
     fixture.coordination.reconsiderMerge = { released.append($0) }
     if veto == .manual {
       store.send(.worktreeLifecycle(.archiveWorktreeConfirmed(topic.id, fixture.repository.id)))
@@ -459,7 +495,7 @@ struct WorktreeArchiveIntegrationTests {
     #expect(released.count == (veto == .manual ? 0 : 1))
     if let merge = released.first {
       let check = BlockedMergeCheck(
-        merge: merge, tree: topic, repository: fixture.repository.id, action: .delete, account: nil)
+        release: merge, tree: topic, repository: fixture.repository.id, action: .delete, account: nil)
       switch veto {
       case .manual: Issue.record("Manual cleanup must not release a merge")
       case .disabled: store.send(.githubIntegration(.setMergedWorktreeAction(nil)))
