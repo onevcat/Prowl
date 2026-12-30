@@ -30,6 +30,9 @@ Canvas lets you **type a command once and send it to many agents at once**:
 3. Great for "run the tests", "commit", "`/clear`", "continue", etc. across a
    whole fleet of agents in one keystroke.
 
+`prowl send` and `prowl key` affect only the pane the command targets, even
+when broadcasting is on. This includes the Enter that `prowl send` adds.
+
 Selection controls:
 - `⌘`-click a card body → toggle it in/out of the selection.
 - `⌘`-click a terminal link → open it. Recognized links take priority over card
