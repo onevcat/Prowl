@@ -92,8 +92,9 @@ final class CoordinatorLauncher {
         direction: nil, background: inBackground, dispatchID: nil)
       launch.startsMember = true
       launch.allowedCommands = Self.allowedCommands
+      let permitted = request.profiles.map(environment.profiles().names(of:))
       if isInSystemPrompt {
-        let card = CoordinatorCard.text(repositories: request.repositories)
+        let card = CoordinatorCard.text(repositories: request.repositories, profiles: permitted)
         launch.systemPromptFile = try store.writeMissionCard(
           card + "\n" + CoordinatorCard.showAgain, missionID: coordinator.id, member: CoordinationStore.coordinatorName)
       }
@@ -101,7 +102,7 @@ final class CoordinatorLauncher {
       prepared = launch
       if !isInSystemPrompt {
         let card = CoordinatorCard.text(
-          .beforeRequest, repositories: request.repositories, hasNetwork: launch.hasNetwork)
+          .beforeRequest, repositories: request.repositories, profiles: permitted, hasNetwork: launch.hasNetwork)
         launch.firstText = [card, CoordinatorCard.showAgain, "", "---", request.text].joined(separator: "\n")
       }
       try store.pauses.checkLaunch()

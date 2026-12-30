@@ -46,6 +46,8 @@ struct NewMissionFeature {
     var chosenProfileID: UUID?
     let repositories: [NewMissionRepository]
     var excluded: Set<String> = []
+    /// The Profiles that the Missions can use. Nil: each enabled one, also one that the person adds later.
+    var permittedProfiles: Set<UUID>?
     /// Nil when Prowl shows no worktree in which a Mission can work, and for a retry.
     let currentWorktree: NewMissionWorktree?
     var usesCurrentWorktree = false
@@ -80,7 +82,8 @@ struct NewMissionFeature {
       if let limit = request.repositories {
         excluded = Set(repositories.map(\.id)).subtracting(limit.map(PathPolicy.trimmingTrailingSlashes))
       }
-      showsOptions = hasNoRepository
+      permittedProfiles = request.profiles.map { Set($0.compactMap(UUID.init(uuidString:))) }
+      showsOptions = hasNoRepository || hasNoProfile
     }
 
     /// Where the lead works. Nil while a coordinator decides.
@@ -102,17 +105,27 @@ struct NewMissionFeature {
     /// With a limit and no repository, the coordinator could work nowhere.
     var hasNoRepository: Bool { excluded.count == repositories.count && (hadLimit || !repositories.isEmpty) }
 
-    /// The Missions of a coordinator can use each of them, not only the chosen Profile.
+    /// The Profiles that the person can permit for the Missions of a coordinator.
+    var missionProfiles: [AgentProfile] { settings.agentProfiles.filter(\.isEnabled) }
+
+    func isPermitted(_ profile: AgentProfile) -> Bool { permittedProfiles?.contains(profile.id) ?? true }
+
+    /// Without a Profile, the coordinator could start no Mission.
+    var hasNoProfile: Bool { permittedProfiles != nil && !missionProfiles.contains(where: isPermitted) }
+
+    /// The Missions of a coordinator can use each permitted one, not only the chosen Profile.
     var codexProfiles: [AgentProfile] {
-      let profiles = leadWorktree == nil ? settings.agentProfiles : profile.map { [$0] } ?? []
-      return profiles.filter { $0.isEnabled && $0.runtime == .codex }
+      let profiles = leadWorktree == nil ? missionProfiles.filter(isPermitted) : profile.map { [$0] } ?? []
+      return profiles.filter { $0.runtime == .codex }
     }
 
     var request: NewMissionRequest? {
-      guard hasText, leadWorktree == nil, !hasNoRepository, let profile else { return nil }
+      guard hasText, leadWorktree == nil, !hasNoRepository, !hasNoProfile, let profile else { return nil }
       let selected = repositories.map(\.id).filter { !excluded.contains($0) }
       return .init(
-        text: text, profileID: profile.id.uuidString, repositories: excluded.isEmpty && !hadLimit ? nil : selected)
+        text: text, profileID: profile.id.uuidString, repositories: excluded.isEmpty && !hadLimit ? nil : selected,
+        // Also one that is not enabled now, because the person permitted it.
+        profiles: permittedProfiles?.map(\.uuidString).sorted())
     }
 
     var lead: NewMissionLead? {
@@ -135,6 +148,7 @@ struct NewMissionFeature {
     case networkChecked(isMissing: Bool)
     case checked(asksTrust: Bool, worktreeUser: String?, endOfPause: MissionPauseCommand?)
     case repositoryToggled(String)
+    case missionProfileToggled(UUID)
     case resumeAllTapped
     case resumeAllFailed
     case startTapped
@@ -192,6 +206,14 @@ struct NewMissionFeature {
 
       case .repositoryToggled(let id):
         if state.excluded.remove(id) == nil { state.excluded.insert(id) }
+        return .none
+
+      case .missionProfileToggled(let id):
+        let enabled = Set(state.missionProfiles.map(\.id))
+        var permitted = state.permittedProfiles ?? enabled
+        if permitted.remove(id) == nil { permitted.insert(id) }
+        // All of them are the same as no limit.
+        state.permittedProfiles = permitted.isSuperset(of: enabled) ? nil : permitted
         return .none
 
       case .resumeAllTapped:

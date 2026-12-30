@@ -110,15 +110,16 @@ struct NewMissionView: View {
           store.leadWorktree == nil ? "The Agent Profile of the coordinator" : "The Agent Profile of the lead"
         )
         .accessibilityIdentifier("new-mission-profile")
-        if store.leadWorktree != nil {
-          EmptyView()
-        } else if !store.repositories.isEmpty {
-          repositories
-        } else if store.hasNoRepository {
-          Text("The repositories for this request are not in Prowl. Add one first.")
-            .font(.callout)
-            .foregroundStyle(.red)
-            .fixedSize(horizontal: false, vertical: true)
+        if store.leadWorktree == nil {
+          if !store.repositories.isEmpty {
+            repositories
+          } else if store.hasNoRepository {
+            Text("The repositories for this request are not in Prowl. Add one first.")
+              .font(.callout)
+              .foregroundStyle(.red)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+          missionProfiles
         }
       }
       .padding(.top, 8)
@@ -146,25 +147,55 @@ struct NewMissionView: View {
   }
 
   private var repositories: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      Text("The Missions can work in")
-      ScrollView {
-        VStack(alignment: .leading, spacing: 4) {
-          ForEach(store.repositories) { repository in
-            Toggle(isOn: isSelected(repository.id)) {
-              Text(verbatim: repository.name)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            }
-            .help(Text(verbatim: repository.id))
-          }
+    checklist("The Missions can work in", count: store.repositories.count, isEmpty: store.hasNoRepository) {
+      ForEach(store.repositories) { repository in
+        Toggle(isOn: isSelected(repository.id)) {
+          Text(verbatim: repository.name)
+            .lineLimit(1)
+            .truncationMode(.middle)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(8)
+        .help(Text(verbatim: repository.id))
       }
-      .frame(height: min(CGFloat(store.repositories.count) * 21 + 16, 150))
+    }
+  }
+
+  private var missionProfiles: some View {
+    checklist("The Missions can use", count: store.missionProfiles.count, isEmpty: store.hasNoProfile) {
+      ForEach(store.missionProfiles) { profile in
+        Toggle(
+          isOn: Binding {
+            store.state.isPermitted(profile)
+          } set: { _ in
+            store.send(.missionProfileToggled(profile.id))
+          }
+        ) {
+          HStack(spacing: 6) {
+            Text(verbatim: profile.name)
+              .truncationMode(.middle)
+            Text(verbatim: [profile.model, profile.reasoningEffort].compactMap(\.self).joined(separator: " · "))
+              .foregroundStyle(.secondary)
+          }
+          .lineLimit(1)
+        }
+        .help("Let the coordinator use this Agent Profile for a member")
+      }
+    }
+    .accessibilityIdentifier("new-mission-profiles")
+  }
+
+  private func checklist(
+    _ title: LocalizedStringKey, count: Int, isEmpty: Bool, @ViewBuilder rows: () -> some View
+  ) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text(title)
+      ScrollView {
+        VStack(alignment: .leading, spacing: 4, content: rows)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(8)
+      }
+      .frame(height: min(CGFloat(count) * 21 + 16, 150))
       .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.separator) }
-      if store.hasNoRepository {
+      if isEmpty {
         Text("Select at least one.")
           .font(.callout)
           .foregroundStyle(.red)
@@ -190,7 +221,14 @@ struct NewMissionView: View {
       store.hasNoRepository
       ? String(localized: "No repository")
       : count == all ? String(localized: "All repositories") : String(localized: "\(count) of \(all) repositories")
-    return [store.profile?.name, places].compactMap(\.self).joined(separator: " · ")
+    return [store.profile?.name, places, profilesSummary].compactMap(\.self).joined(separator: " · ")
+  }
+
+  /// Only with a limit, because the line is short.
+  private var profilesSummary: String? {
+    guard store.permittedProfiles != nil else { return nil }
+    let permitted = store.missionProfiles.filter(store.state.isPermitted).count
+    return String(localized: "\(permitted) of \(store.missionProfiles.count) profiles")
   }
 
   private var missingProfile: some View {

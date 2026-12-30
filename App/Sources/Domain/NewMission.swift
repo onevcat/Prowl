@@ -8,11 +8,20 @@ nonisolated struct NewMissionRequest: Equatable, Sendable {
   let profileID: String
   /// The roots of the repositories in which its Missions can work. Nil: each repository.
   var repositories: [String]?
+  /// The IDs of the Profiles that its Missions can use. Nil: each enabled Profile.
+  var profiles: [String]?
 
   /// The name of the coordinator in the list.
   var title: String? {
     text.split(whereSeparator: \.isNewline).lazy.map { $0.trimmingCharacters(in: .whitespaces) }
       .first { !$0.isEmpty }
+  }
+}
+
+nonisolated extension [AgentProfile] {
+  /// The names of the Profiles with these IDs that an agent can use now.
+  func names(of ids: [String]) -> [String] {
+    filter { $0.isEnabled && ids.contains($0.id.uuidString) }.map(\.name)
   }
 }
 

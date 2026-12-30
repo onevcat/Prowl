@@ -80,6 +80,7 @@ final class MissionTeamCommands {
     }
     // Before a new worktree is made. The registration checks all of it again.
     try store.checkStart(parent: parent)
+    try checkProfiles(profiles, parent: parent)
 
     var warnings: [MissionWarning] = []
     var created: String?
@@ -116,6 +117,15 @@ final class MissionTeamCommands {
     } catch {
       throw keeping(created, Self.failure(error))
     }
+  }
+
+  /// The person can limit the Profiles of a coordinator. The limit counts at each level below it.
+  private func checkProfiles(_ seats: [(seat: String, profile: AgentProfile)], parent: MissionParent) throws {
+    guard let permitted = try store.permittedProfiles(parent: parent),
+      let refused = seats.first(where: { !permitted.contains($0.profile.id.uuidString) })
+    else { return }
+    throw MissionRefusal.profileNotPermitted(
+      refused.profile.name, seat: refused.seat, permitted: environment.profiles().names(of: permitted))
   }
 
   private func startLead(
@@ -520,10 +530,10 @@ final class MissionTeamCommands {
   func card(context: CLICommandContext) throws -> MissionCardPayload {
     let pane = try environment.caller(context).1
     if let pane, case .coordinator(let id) = try store.missionPane(at: pane.surfaceID) {
-      let repositories = try store.inboxOwner(at: pane.surfaceID).flatMap(store.coordinator(agentID:))?.request
-        .repositories
+      let request = try store.inboxOwner(at: pane.surfaceID).flatMap(store.coordinator(agentID:))?.request
       let text = CoordinatorCard.text(
-        repositories: repositories, hasNetwork: !environment.reachesOnlyProwl(pane.surfaceID))
+        repositories: request?.repositories, profiles: request?.profiles.map(environment.profiles().names(of:)),
+        hasNetwork: !environment.reachesOnlyProwl(pane.surfaceID))
       return .init(mission: id, member: CoordinationStore.coordinatorName, text: text)
     }
     guard let pane, let member = try member(at: pane) else {

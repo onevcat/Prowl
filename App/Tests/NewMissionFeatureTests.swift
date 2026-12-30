@@ -210,6 +210,40 @@ struct NewMissionFeatureTests {
     #expect(store.state.newMission?.showsOptions == true)
   }
 
+  @Test func eachProfileIsPermittedUntilThePersonRemovesOne() async {
+    setProfiles([Self.claude, Self.codex])
+    let store = TestStore(initialState: NewMissionFeature.State(repositories: [], text: "Fix it")) {
+      NewMissionFeature()
+    }
+    store.exhaustivity = .off
+    #expect(store.state.request?.profiles == nil && store.state.codexProfiles == [Self.codex])
+    await store.send(.missionProfileToggled(Self.codex.id))
+    #expect(store.state.request?.profiles == [Self.claude.id.uuidString] && store.state.codexProfiles.isEmpty)
+    // A Profile that the person adds now needs a check mark.
+    let new = AgentProfile(name: "New", runtime: .claude)
+    setProfiles([Self.claude, Self.codex, new])
+    #expect(!store.state.isPermitted(new))
+    await store.send(.missionProfileToggled(new.id))
+    // All of them are the same as no limit.
+    await store.send(.missionProfileToggled(Self.codex.id))
+    #expect(store.state.permittedProfiles == nil)
+    for profile in [Self.claude, Self.codex, new] { await store.send(.missionProfileToggled(profile.id)) }
+    #expect(store.state.hasNoProfile && !store.state.canStart)
+  }
+
+  @Test func aRetryKeepsTheLimitOfTheProfiles() {
+    setProfiles([Self.claude, Self.codex])
+    let request = NewMissionRequest(
+      text: "Fix it", profileID: Self.codex.id.uuidString, profiles: [Self.claude.id.uuidString])
+    let form = NewMissionFeature.State(repositories: [], retrying: "c", request)
+    #expect(form.isPermitted(Self.claude) && !form.isPermitted(Self.codex) && form.profile == Self.codex)
+    #expect(form.request == request && !form.showsOptions)
+    // The permitted one is gone. This must not permit each other one.
+    setProfiles([Self.codex])
+    let empty = NewMissionFeature.State(repositories: [], retrying: "c", request)
+    #expect(empty.hasNoProfile && empty.showsOptions && empty.request == nil)
+  }
+
   // MARK: - One Mission in the current worktree
 
   private static let worktree = NewMissionWorktree(id: "/a/w/", name: "fix", path: "/a/w", root: "/a")

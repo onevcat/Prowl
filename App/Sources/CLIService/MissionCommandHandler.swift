@@ -246,6 +246,12 @@ final class MissionCommandHandler: CommandHandler {
         "The person does not permit Missions in \(root) for this request. Permitted: "
           + permitted.joined(separator: ", ")
           + ". Use one of them, or tell the person which repository you need and for what.")
+    case .profileNotPermitted(let profile, let seat, let permitted):
+      CommandFailure(
+        CLIErrorCode.missionNotPermitted,
+        "The person does not permit the Profile “\(profile)” of the seat \(seat) for this request. Permitted: "
+          + (permitted.isEmpty ? "none that is enabled now" : permitted.joined(separator: ", "))
+          + ". Use one of them, or tell the person which Profile you need and for what.")
     case .worktreeChanged:
       CommandFailure(
         CLIErrorCode.missionStateConflict, "The path of the Mission now has a different worktree than at its start.")

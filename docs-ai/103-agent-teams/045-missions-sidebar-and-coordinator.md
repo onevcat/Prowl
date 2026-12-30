@@ -195,6 +195,16 @@ socket values of [below](#commands-without-a-question), by the check of the laun
   visible above the notice for this reason. A retry does not offer this place, because its row is that
   of a coordinator.
 - The repositories are a real limit: `mission start` refuses a different one, also for a child Mission.
+- **The Missions can use:** all enabled Profiles, all selected. This is no limit, and a Profile that the person adds later
+  is permitted too. When the person removes a check mark, the coordinator can use only the selected ones. With none, Start
+  is disabled. onevcat, 2026-12-30: 「这里的 UI，默认都勾上吧」, because an empty list that permits everything is the
+  opposite of what a person expects.
+- This is a real limit too. `mission start` refuses a different Profile before it makes a worktree, for each seat and
+  also for a child Mission, and names the seat and the permitted Profiles. The request of the coordinator keeps the limit,
+  so a restart and Edit and Retry have it. A Profile that is new since then stays without a check mark. The Profile of the
+  coordinator itself does not need to be one of them.
+- The card of the coordinator does not forbid a model or a size of team. It says: choose the model and the effort by the
+  size of the work, and say in the report why a team has more than its lead.
 
 While all Missions are paused, Start is disabled and the sheet offers **Resume All**, because a start is refused then
 ([038](038-mission-pause.md)). The app keeps the text when the sheet closes without a start.

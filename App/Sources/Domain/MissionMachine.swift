@@ -63,6 +63,8 @@ nonisolated enum MissionRefusal: Error, Equatable {
   case coordinatorFolder
   /// The person permitted only `permitted` for this coordinator.
   case repositoryNotPermitted(String, permitted: [String])
+  /// As above. All are names, but `seat` is the seat with the refused Profile.
+  case profileNotPermitted(String, seat: String, permitted: [String])
   /// The path has a different worktree than at the start of the Mission.
   case worktreeChanged
   /// Something else holds the worktree, for example an archive.

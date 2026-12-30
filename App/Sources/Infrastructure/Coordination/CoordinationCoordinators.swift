@@ -11,6 +11,7 @@ extension CoordinationStore {
     var title: String?
     let profileID: String
     var repositories: [String]?
+    var profiles: [String]?
     var failure: NewMissionCoordinator.Failure?
     /// Set to false when its work ended.
     var isSeen: Bool?
@@ -177,7 +178,7 @@ extension CoordinationStore {
 
   /// The person can limit the repositories of a coordinator. The limit counts at each level below it.
   func checkRepository(_ root: String, parent: MissionParent) throws {
-    guard case .agent(let agentID) = parent, let permitted = try permittedRepositories(ofParent: agentID) else {
+    guard case .agent(let agentID) = parent, let permitted = try coordinatorBody(above: agentID)?.repositories else {
       return
     }
     let root = PathPolicy.trimmingTrailingSlashes(root)
@@ -186,8 +187,14 @@ extension CoordinationStore {
     }
   }
 
-  /// Nil: each repository.
-  private func permittedRepositories(ofParent agentID: String) throws -> [String]? {
+  /// The IDs of the Profiles that the Missions of this parent can use. Nil: each enabled Profile.
+  func permittedProfiles(parent: MissionParent) throws -> [String]? {
+    guard case .agent(let agentID) = parent else { return nil }
+    return try coordinatorBody(above: agentID)?.profiles
+  }
+
+  /// The coordinator at the top of the Missions of this agent, or the agent itself.
+  private func coordinatorBody(above agentID: String) throws -> Body? {
     let rows = try database.run(
       """
       WITH RECURSIVE up(id) AS (
@@ -195,7 +202,7 @@ extension CoordinationStore {
         UNION SELECT m.parent_mission FROM missions m JOIN up ON m.id = up.id WHERE m.parent_mission != '')
       SELECT m.body FROM missions m JOIN up ON m.id = up.id WHERE m.kind = 'coordinator' AND m.body != ''
       """, [agentID])
-    return try rows.first.flatMap { try decode($0[0]).repositories }
+    return try rows.first.map { try decode($0[0]) }
   }
 
   private func requestBody(of id: String) throws -> String {
@@ -217,7 +224,8 @@ extension CoordinationStore {
       return NewMissionCoordinator(
         id: row[0], state: state, agentID: row[2].isEmpty ? nil : row[2],
         request: .init(
-          text: try readBody(body.request), profileID: body.profileID, repositories: body.repositories),
+          text: try readBody(body.request), profileID: body.profileID, repositories: body.repositories,
+          profiles: body.profiles),
         failure: body.failure)
     }
   }
@@ -280,7 +288,7 @@ extension CoordinationStore {
     let body = try encode(
       Body(
         request: name, title: request.title, profileID: request.profileID, repositories: request.repositories,
-        failure: nil))
+        profiles: request.profiles, failure: nil))
     try stageBody(request.text, name: name) { try database.transaction { try commit(body) } }
   }
 
