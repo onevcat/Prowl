@@ -640,11 +640,11 @@ one has one owner and one reader:
 - **The description is not an instruction.** Prowl does not give it to the agent that runs with the
   profile, at the launch or in its card. The agent can still read it with `prowl profiles list`, as
   each one who chooses does. A person who writes "never change files" there has not set a limit.
-- **To confirm by onevcat:** he expects that profiles become roles with a responsibility
-  (2026-12-30). In this plan the responsibility in a team stays with the seat, and the profile gets
-  only the description. A role that also instructs its agent is a later decision. It then needs a
-  field of its own, a rule for a home that has an `AGENTS.md` already, and a way for a profile
-  without a Dedicated Home. The description keeps its meaning and its format in each case.
+- **Confirmed by onevcat (2026-12-30, question card `f4aa7afb`):** the responsibility in a team
+  stays with the seat, and the profile gets only the description. A role that also instructs its
+  agent is a later decision. It then needs a field of its own, a rule for a home that has an
+  `AGENTS.md` already, and a way for a profile without a Dedicated Home. The description keeps its
+  meaning and its format in each case.
 
 ### Memory
 
@@ -869,7 +869,7 @@ Mission runs normally; a drill-down does not leave the view.
 | A note belongs to the brief that was open when it was written | Each record copies all notes of the Mission | A Mission with ten briefs copied its first note ten times, and the size limit cut the newest notes. |
 | The records of an ad hoc Mission go away with its archive | Move them to a store with no team | A store with no owner needs a retention rule and a delete path of its own. `team save` before the archive keeps them, and the reminder names the date. |
 | The reviewed version is measured at the verdict, not at the end of the gate | The clean commit at the end of the gate | Review Loop writes a summary after its last review. A commit in that time gave a clean tree that no reviewer read. |
-| A profile has a description for the one who chooses; the charter of a seat says what the member does | A role on the profile that is also the instruction of its agent; the `AGENTS.md` of its home as the description | To be confirmed by onevcat. A profile sits in many teams, so its text cannot say what it does in one of them. The `AGENTS.md` is for the agent, exists only with a Dedicated Home, and can be long. |
+| A profile has a description for the one who chooses; the charter of a seat says what the member does | A role on the profile that is also the instruction of its agent; the `AGENTS.md` of its home as the description | onevcat, 2026-12-30. A profile sits in many teams, so its text cannot say what it does in one of them. The `AGENTS.md` is for the agent, exists only with a Dedicated Home, and can be long. |
 | One text field | A short role and a text | The name of the profile is already the short part, such as "Reviewer". Two fields make the person decide where a sentence goes. |
 | SQLite for coordination state | JSON files; one JSONL log for each Mission | Claims, deliveries, and receipts change together, and the state must survive a restart. |
 | Push from the host, pull by the agent | Polling; a patrol agent | See the research in [proposal.html](proposal.html), section 17. |
