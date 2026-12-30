@@ -8,6 +8,16 @@ nonisolated struct MissionCloseTimer: Codable, Equatable {
   let activity: UUID
   let started: Date
   var offered: TimeInterval = 0
+  var retry: Retry?
+
+  struct Retry: Codable, Equatable {
+    let date: Date
+    let reason: MissionIdleHold
+  }
+
+  func isDue(at date: Date) -> Bool {
+    offered >= Self.day && date >= noticeAt.addingTimeInterval(Self.day) && (retry?.date ?? date) <= date
+  }
 
   var noticeAt: Date { started.addingTimeInterval(2 * Self.day) }
 }
@@ -26,7 +36,7 @@ nonisolated enum MissionKeepOpenResult: Equatable, Sendable {
   case retry
 }
 
-/// There is no action here that can close a Mission. A due timer still needs all the checks of a close.
+/// A due timer still needs all the checks of a close.
 @MainActor
 final class MissionCloseTimers {
   struct Reading {
@@ -115,7 +125,7 @@ final class MissionCloseTimers {
       timer.offered = MissionCloseTimer.day - remaining
     }
     let untilDate = timer.noticeAt.addingTimeInterval(MissionCloseTimer.day).timeIntervalSince(time.date)
-    let delay = max(remaining, untilDate)
+    let delay = max(remaining, untilDate, timer.retry?.date.timeIntervalSince(time.date) ?? 0)
     if delay == 0 {
       due.insert(id)
     } else if remaining == 0 {
@@ -125,9 +135,10 @@ final class MissionCloseTimers {
       wake(after: min(remaining, nextSave))
     }
     let planned = time.date.addingTimeInterval(delay)
-    if abs(offer.closeAt.timeIntervalSince(planned)) > 1 { offer.closeAt = planned }
+    // A saved retry date is exact, even if the app restarts one second before the check.
+    if timer.retry != nil || abs(offer.closeAt.timeIntervalSince(planned)) > 1 { offer.closeAt = planned }
     offers[id] = offer
-    return MissionCloseNotice(closeAt: offer.closeAt, timerID: timer.id)
+    return MissionCloseNotice(closeAt: offer.closeAt, blockedReason: timer.retry?.reason.text, timerID: timer.id)
   }
 
   func save(in store: CoordinationStore) throws {

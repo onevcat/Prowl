@@ -8,6 +8,7 @@ struct GitClient {
   }
 
   private let executor: GitCommandExecutor
+  private var localRefsOnly = false
 
   /// The client for repositories on this Mac. Code outside the dependency layer
   /// uses this instance instead of building its own.
@@ -1131,6 +1132,50 @@ struct GitClient {
     )
   }
 
+  /// A timer must not fetch, even for a partial clone or a submodule with stale refs.
+  nonisolated func idleCloseHold(in tree: MissionWorktree) async throws -> MissionIdleHold? {
+    var local = self
+    local.localRefsOnly = true
+    let before = try await local.idleRevision(in: tree)
+    let risks = await local.removalRisks(at: URL(filePath: tree.path), mergedPullRequestHead: nil)
+    for risk in risks {
+      switch risk.kind {
+      case .uncommittedFiles: return .changes
+      case .unpushedCommits:
+        if risk.submodulePath == nil {
+          let refs = try await local.runGit(
+            operation: .removalRisks,
+            arguments: ["-C", tree.path, "for-each-ref", "--count=1", "--format=%(refname)", "refs/remotes/"])
+          if refs.isEmpty { return .noRemote }
+        }
+        return .unpushed
+      case .unverifiable, .checkFailed: return .checkout
+      }
+    }
+    guard try await local.idleRevision(in: tree) == before else { return .checkout }
+    return nil
+  }
+
+  /// The worktree can be linked. Its top level must be the saved path and its Git directory must
+  /// belong to the saved repository. Compare the live branch, not the name at Mission creation.
+  nonisolated private func idleRevision(in tree: MissionWorktree) async throws -> String {
+    let output = try await runGit(
+      operation: .removalRisks,
+      arguments: [
+        "-C", tree.path, "rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir",
+        "HEAD", "--symbolic-full-name", "HEAD",
+      ])
+    let lines = output.split(separator: "\n").map(String.init)
+    func absolute(_ path: String) -> String { PathPolicy.trimmingTrailingSlashes(Self.canonicalWorktreePath(path)) }
+    let root = absolute(tree.root)
+    guard lines.count == 4, absolute(lines[0]) == absolute(tree.path),
+      absolute(lines[1]) == root + "/.git" || absolute(lines[1]) == root,
+      [40, 64].contains(lines[2].count), lines[2].allSatisfy(\.isHexDigit),
+      lines[3].hasPrefix("refs/heads/") || lines[3] == "HEAD"
+    else { throw MissionIdleHold.checkout }
+    return output
+  }
+
   /// Lists the work that `git worktree remove --force` would lose: commits that no remote-tracking
   /// ref contains, uncommitted files, and the same in every initialized submodule. Commits that
   /// `mergedPullRequestHead` contains count as upstream, because a squash merge leaves them off
@@ -1199,7 +1244,7 @@ struct GitClient {
       ]
     )
     var unpushedCount = try await unpushedCommitCount(at: path, upstream: upstream)
-    if submodulePath != nil, unpushedCount > 0, (try? await fetchAllRemotes(for: url)) != nil {
+    if !localRefsOnly, submodulePath != nil, unpushedCount > 0, (try? await fetchAllRemotes(for: url)) != nil {
       unpushedCount = try await unpushedCommitCount(at: path, upstream: upstream)
     }
     let uncommittedCount = status.split(whereSeparator: \.isNewline).count
@@ -1595,7 +1640,7 @@ struct GitClient {
     let git = try await resolveGit(false)
     let command = ([git.url.path(percentEncoded: false)] + arguments).joined(separator: " ")
     do {
-      return try await git.run(arguments, shell: shell).stdout
+      return try await git.run(arguments, localRefsOnly: localRefsOnly, shell: shell).stdout
     } catch let error as RemoteRepositoryHostError {
       // A remote host that cannot be reached is not a git failure (docs-ai 084 B3b).
       throw error

@@ -8,6 +8,79 @@ import Testing
 struct GitRemovalRisksIntegrationTests {
   private let client = GitClient(shell: .live, resolveGit: { _ in GitExecutable.xcodeGit ?? .testExecutable })
 
+  @Test func anIdleMissionAcceptsAnyRemoteBranchThatContainsHead() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let path = fixture.main.path(percentEncoded: false)
+    let tree = MissionWorktree(id: path, path: path, root: path, branch: "main", created: .now)
+    #expect(try await client.idleCloseHold(in: tree) == nil)
+    try fixture.git(["branch", "--unset-upstream"], in: fixture.main)
+    #expect(try await client.idleCloseHold(in: tree) == nil)
+    try fixture.git(["branch", "-u", "origin/main"], in: fixture.main)
+    try fixture.git(["config", "status.showUntrackedFiles", "no"], in: fixture.main)
+    try "draft".write(to: fixture.main.appending(path: "draft"), atomically: true, encoding: .utf8)
+    #expect(try await client.idleCloseHold(in: tree) == .changes)
+    try fixture.commit(in: fixture.main, file: "local")
+    #expect(try await client.idleCloseHold(in: tree) == .unpushed)
+    try fixture.git(["push", "-q", "origin", "HEAD:other"], in: fixture.main)
+    #expect(try await client.idleCloseHold(in: tree) == nil)
+    try fixture.git(["remote", "remove", "origin"], in: fixture.main)
+    #expect(try await client.idleCloseHold(in: tree) == .noRemote)
+  }
+
+  @Test func anOlderGitCanCheckLocalRefsButCannotRetrieveMissingObjects() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    // Simulate Git before 2.45: the option is unknown and the variable has no effect.
+    let wrapper = fixture.root.appending(path: "legacy-git")
+    let script = """
+      #!/bin/sh
+      if [ "$1" = --no-lazy-fetch ]; then echo 'unknown option: --no-lazy-fetch' >&2; exit 129; fi
+      unset GIT_NO_LAZY_FETCH
+      exec git "$@"
+      """
+    try script.write(to: wrapper, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path(percentEncoded: false))
+    let git = GitExecutable(url: wrapper, searchPath: (GitExecutable.xcodeGit ?? .testExecutable).searchPath)
+    let legacy = GitClient(shell: .live, resolveGit: { _ in git })
+    func tree(_ url: URL) -> MissionWorktree {
+      let path = url.path(percentEncoded: false)
+      return MissionWorktree(id: path, path: path, root: path, branch: "main", created: .now)
+    }
+    #expect(try await legacy.idleCloseHold(in: tree(fixture.main)) == nil)
+
+    let partial = fixture.root.appending(path: "partial")
+    try fixture.git(["config", "uploadpack.allowFilter", "true"], in: fixture.main)
+    try fixture.git(
+      [
+        "-c", "protocol.file.allow=always", "clone", "-q", "--no-checkout", "--filter=tree:0",
+        fixture.main.absoluteString,
+        "partial",
+      ], in: fixture.root)
+    let objects = ["rev-list", "--objects", "--missing=print", "HEAD"]
+    let before = try fixture.git(objects, in: partial)
+    try #require(before.contains("?"))
+    #expect(try await legacy.idleCloseHold(in: tree(partial)) == .checkout)
+    #expect(try fixture.git(objects, in: partial) == before)
+  }
+
+  @Test func idleChecksDoNotFetchMissingSubmoduleRefs() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let path = fixture.worktree.path(percentEncoded: false)
+    let tree = MissionWorktree(
+      id: path, path: path, root: fixture.main.path(percentEncoded: false), branch: "work", created: .now)
+    try fixture.git(["switch", "-qc", "work", "--track", "origin/main"], in: fixture.worktree)
+    #expect(try await client.idleCloseHold(in: tree) == nil)
+    try fixture.git(["update-ref", "-d", "refs/remotes/origin/main"], in: fixture.worktreeSubmodule)
+    #expect(try await client.idleCloseHold(in: tree) == .unpushed)
+    let refs = try fixture.git(
+      ["for-each-ref", "--format=%(refname)", "refs/remotes/origin/main"], in: fixture.worktreeSubmodule)
+    #expect(!refs.contains("origin/main"))
+    let cleanup = await client.removalRisks(at: fixture.worktree, mergedPullRequestHead: nil)
+    #expect(cleanup.isEmpty)
+  }
+
   @Test func pushedCleanWorktreeHasNoRisk() async throws {
     let fixture = try Fixture()
     defer { fixture.remove() }
