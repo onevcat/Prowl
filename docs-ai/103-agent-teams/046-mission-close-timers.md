@@ -25,7 +25,10 @@ of the existing sidebar changes.
   with the saved duration, not the deadline of the last process. A change to the system date cannot supply time
   on the uptime clock.
 - **Keep Open 3 Days** calls `keepOpen(_:notice:)` with the row ID and the notice. Check the current timer ID,
-  facts and activity version. A valid click starts a new interval with a new ID, even if there was no other work.
+  facts and activity version in the store, not the in-memory uptime sample. A failed read can clear that sample
+  while the row stays on screen. Only `.postponed` confirms a new interval with a new ID. For `.stale`, use the
+  latest row. For `.retry`, tell the person that the postponement was not saved and ask them to try again.
+  The original deadline can still apply.
 
 `due` is a set of IDs for another check, **not** authorization to close. This slice has no close, archive or
 cleanup action. A later close must get a fresh activity snapshot and apply the shared safety checks again after

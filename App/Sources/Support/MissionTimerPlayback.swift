@@ -44,7 +44,7 @@
         read(at: 172_800)
         guard let notice = list.rows?.first?.closeNotice else { return }
         seconds += 60
-        list.keepOpen(id, notice: notice)
+        guard list.keepOpen(id, notice: notice) == .postponed else { return }
         read(at: 259_200)
         read(at: 345_660)
         read(at: 432_059)

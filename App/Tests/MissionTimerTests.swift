@@ -124,7 +124,7 @@ struct MissionTimerTests {
     list.refresh()
     let old = try #require(list.rows?.first?.closeNotice)
     time.advance(123)
-    list.keepOpen(id, notice: old)
+    #expect(list.keepOpen(id, notice: old) == .postponed)
     #expect(list.rows?.first?.closeNotice == nil)
     time.advance(2 * day - 1)
     list.refresh()
@@ -133,16 +133,75 @@ struct MissionTimerTests {
     list.refresh()
     let next = try #require(list.rows?.first?.closeNotice)
     #expect(next.closeAt == time.date.addingTimeInterval(day))
-    list.keepOpen(id, notice: old)
+    #expect(list.keepOpen(id, notice: old) == .stale)
     #expect(list.rows?.first?.closeNotice == next)
     try fixture.store.recordMissionActivity(in: id, person: true)
     time.advance(1)
-    list.keepOpen(id, notice: next)
+    #expect(list.keepOpen(id, notice: next) == .stale)
     list.refresh()
     #expect(list.rows?.first?.closeNotice == nil)
     time.advance(day)
     list.refresh()
     #expect(list.rows?.first?.closeNotice == nil && list.timers.due.isEmpty)
+  }
+
+  @Test func aVisibleNoticeStillWorksAfterAReadFailure() async throws {
+    let fixture = try MissionTeamFixture()
+    let id = try await accept(in: fixture)
+    let time = Time()
+    let list = list(fixture, time)
+    time.advance(2 * day)
+    list.refresh()
+    let notice = try #require(list.rows?.first?.closeNotice)
+    time.advance(day - 1)
+    list.refresh()
+    // The last good row stays on screen. The store recovers before the next scheduled read.
+    let database = fixture.store.database
+    try database.run("SAVEPOINT unreadable")
+    try database.run("UPDATE missions SET body = 'unreadable' WHERE id = ?", [id])
+    list.refresh()
+    #expect(list.keepOpen(id, notice: notice) == .retry)
+    try database.run("ROLLBACK TO unreadable")
+    try database.run("RELEASE unreadable")
+    #expect(list.rows?.first?.closeNotice == notice)
+    #expect(list.keepOpen(id, notice: notice) == .postponed)
+    time.advance(1)
+    list.refresh()
+    #expect(list.timers.due.isEmpty && list.rows?.first?.closeNotice == nil)
+    time.advance(2 * day - 1)
+    list.refresh()
+    #expect(list.rows?.first?.closeNotice?.closeAt == time.date.addingTimeInterval(day))
+  }
+
+  @Test(arguments: [false, true])
+  func aPostponementCanBeRetriedAfterATemporaryFailure(pendingInput: Bool) async throws {
+    let fixture = try MissionTeamFixture()
+    let id = try await accept(in: fixture)
+    let time = Time()
+    let list = list(fixture, time)
+    time.advance(2 * day)
+    list.refresh()
+    let notice = try #require(list.rows?.first?.closeNotice)
+    time.advance(day - 1)
+    list.refresh()
+    let store = fixture.store
+    if pendingInput {
+      store.pendingActivity.insert("other-pane")
+    } else {
+      try store.database.run(
+        "CREATE TEMP TRIGGER refuse BEFORE UPDATE ON missions BEGIN SELECT RAISE(ABORT, 'test'); END")
+    }
+    #expect(list.keepOpen(id, notice: notice) == .retry)
+    #expect(list.rows?.first?.closeNotice == notice)
+    if pendingInput {
+      store.pendingActivity.remove("other-pane")
+    } else {
+      try store.database.run("DROP TRIGGER refuse")
+    }
+    #expect(list.keepOpen(id, notice: notice) == .postponed)
+    time.advance(1)
+    list.refresh()
+    #expect(list.timers.due.isEmpty && list.rows?.first?.closeNotice == nil)
   }
 
   @Test(arguments: [false, true])

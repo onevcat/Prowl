@@ -118,14 +118,16 @@ final class MissionList {
     }
   }
 
-  func keepOpen(_ id: String, notice: MissionCloseNotice) {
-    guard isStarted, let store else { return }
+  func keepOpen(_ id: String, notice: MissionCloseNotice) -> MissionKeepOpenResult {
+    guard isStarted, let store else { return .stale }
     do {
-      try timers.keepOpen(id, notice: notice, in: store)
+      let result = try timers.keepOpen(id, notice: notice, in: store)
+      if result != .retry { refresh() }
+      return result
     } catch {
       missionListLogger.warning("Could not postpone the close of a Mission.", error: error)
+      return .retry
     }
-    refresh()
   }
 
   /// A pane or an agent of an open Mission.

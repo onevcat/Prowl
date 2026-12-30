@@ -18,6 +18,14 @@ nonisolated struct MissionCloseNotice: Equatable, Sendable {
   let timerID: UUID
 }
 
+nonisolated enum MissionKeepOpenResult: Equatable, Sendable {
+  case postponed
+  /// The original plan no longer applies. Use the latest row.
+  case stale
+  /// Nothing was saved. Tell the person to try again.
+  case retry
+}
+
 /// There is no action here that can close a Mission. A due timer still needs all the checks of a close.
 @MainActor
 final class MissionCloseTimers {
@@ -133,15 +141,18 @@ final class MissionCloseTimers {
     }
   }
 
-  func keepOpen(_ id: String, notice: MissionCloseNotice, in store: CoordinationStore) throws {
-    guard offers[id]?.timerID == notice.timerID,
-      let mission = try store.mission(id: id), mission.state == .completed,
-      let activity = try store.missionActivityVersion(of: id),
-      try store.missionFacts(of: mission, needsYou: store.needsYouWithoutText(in: id)).isIdleAfterAccept
-    else { return }
+  func keepOpen(_ id: String, notice: MissionCloseNotice, in store: CoordinationStore) throws -> MissionKeepOpenResult {
+    // A failed refresh clears the uptime sample but leaves the last good row on screen.
+    guard offersNotices, let mission = try store.mission(id: id), mission.state == .completed else { return .stale }
+    guard let activity = try store.missionActivityVersion(of: id) else { return .retry }
+    let facts = try store.missionFacts(of: mission, needsYou: store.needsYouWithoutText(in: id))
+    guard facts.isIdleAfterAccept else { return .stale }
+    var result = MissionKeepOpenResult.stale
     try store.updateCloseTimer(of: id) { timer, _ in
       guard timer?.id == notice.timerID, timer?.activity == activity else { return }
       timer = MissionCloseTimer(activity: activity, started: now().date)
+      result = .postponed
     }
+    return result
   }
 }
