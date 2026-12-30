@@ -1,46 +1,89 @@
 import ComposableArchitecture
 import Foundation
 
-/// The rows of Missions under the worktrees of the sidebar (docs-ai 103.036).
+/// The two pages of the sidebar.
+nonisolated enum SidebarPage: String, CaseIterable, Sendable {
+  case repositories
+  case missions
+}
+
+/// The row that the page must show. A second click on the same mark scrolls again.
+nonisolated struct MissionReveal: Equatable, Sendable {
+  let count: Int
+  let missionID: MissionRow.ID
+}
+
+/// The Missions page of the sidebar, and the marks of the worktrees (docs-ai 103.045).
 @Reducer
 struct SidebarMissionsFeature {
   @ObservableState
   struct State: Equatable {
-    /// Nil while the switch of Missions is off. Then the sidebar has no sign of them.
-    var rows: [MissionRow]?
-    var coordinators: [MissionCoordinator] = []
+    private(set) var rows: [MissionRow]
+    private(set) var coordinators: [MissionCoordinator]
+    /// False while the switch of Missions is off. Then the sidebar has no sign of them. It is apart from the rows,
+    /// because the list of repositories reads it and must not draw itself again for each change of a Mission.
+    private(set) var isOn: Bool
     /// The setting of the person.
-    var showsRows = true
+    var showsMissions: Bool
+    /// The rows in the order of the screen.
+    private(set) var page: MissionPage
+    private(set) var marks: [Worktree.ID: MissionWorktreeMark]
+    /// The pointer moves above the list, so no row changes its place.
+    var isOrderHeld = false
+
+    @Shared(.appStorage("sidebarPage")) var selectedPage: SidebarPage = .repositories
     var expandedIDs: Set<MissionRow.ID> = []
+    /// The coordinators whose Missions are hidden.
+    var closedCoordinatorIDs: Set<MissionCoordinator.ID> = []
+    var reveal: MissionReveal?
+    /// The row to which a mark led, for a moment.
+    var highlightedID: MissionRow.ID?
     /// The Missions whose lead starts because of a click.
     var recovering: Set<MissionRow.ID> = []
     /// Why the last click did not bring the lead back.
     var failures: [MissionRow.ID: String] = [:]
     @Presents var adoption: MissionAdoptionFeature.State?
 
-    var isVisible: Bool { rows != nil && showsRows }
-
-    var page: MissionPage { .init(missions: rows ?? [], coordinators: coordinators) }
-
-    func rows(in worktreeID: Worktree.ID) -> [MissionRow] {
-      guard showsRows, let rows, !rows.isEmpty else { return [] }
-      let id = PathPolicy.trimmingTrailingSlashes(worktreeID)
-      return rows.filter { $0.worktreeID == id }
+    init(rows: [MissionRow]? = nil, coordinators: [MissionCoordinator] = [], showsMissions: Bool = true) {
+      (self.rows, self.coordinators, self.showsMissions) = (rows ?? [], coordinators, showsMissions)
+      isOn = rows != nil
+      page = .init(missions: rows ?? [], coordinators: coordinators)
+      marks = MissionWorktreeMark.marks(for: rows ?? [])
     }
 
-    /// The most urgent state that needs the person, for the mark of the worktree.
-    func alert(in worktreeID: Worktree.ID) -> MissionSummary.Attention? {
-      let found = rows(in: worktreeID).compactMap(\.summary.attention)
-      return [.needsYou, .problem].first(where: found.contains)
+    var isVisible: Bool { isOn && showsMissions }
+
+    func mark(in worktreeID: Worktree.ID) -> MissionWorktreeMark? {
+      isVisible ? marks[PathPolicy.trimmingTrailingSlashes(worktreeID)] : nil
     }
 
-    /// The panes that belong to a Mission, also to one of a different worktree.
-    var missionPanes: Set<UUID> { Set((rows ?? []).flatMap(\.agents).compactMap { $0.pane?.surfaceID }) }
+    mutating func select(_ page: SidebarPage) {
+      guard isVisible, selectedPage != page else { return }
+      $selectedPage.withLock { $0 = page }
+    }
+
+    mutating func update(_ rows: [MissionRow], coordinators: [MissionCoordinator]) {
+      (self.rows, self.coordinators) = (rows, coordinators)
+      if !isOn { isOn = true }
+      let marks = MissionWorktreeMark.marks(for: rows)
+      if marks != self.marks { self.marks = marks }
+      sort()
+    }
+
+    mutating func sort() {
+      let new = MissionPage(missions: rows, coordinators: coordinators)
+      page = isOrderHeld ? new.keepingOrder(of: page) : new
+    }
   }
 
   enum Action: Equatable {
     case rowsChanged([MissionRow], coordinators: [MissionCoordinator] = [])
+    case pageSelected(SidebarPage)
     case rowTapped(MissionRow.ID)
+    case chevronTapped(MissionRow.ID)
+    case markTapped(Worktree.ID)
+    case highlightEnded
+    case orderHeld(Bool)
     case agentTapped(AgentPane)
     case recoveryTapped(MissionRow.ID, MissionRecovery)
     case recoveryFinished(MissionRow.ID, failure: String?)
@@ -55,31 +98,68 @@ struct SidebarMissionsFeature {
     case openPane(AgentPane)
   }
 
+  private nonisolated enum CancelID { case highlight }
+
   @Dependency(TerminalClient.self) private var terminalClient
+  @Dependency(\.continuousClock) private var clock
 
   var body: some Reducer<State, Action> {
     Reduce { state, action in
       switch action {
       case .rowsChanged(let rows, let coordinators):
-        state.rows = rows
-        state.coordinators = coordinators
+        state.update(rows, coordinators: coordinators)
         state.expandedIDs.formIntersection(rows.map(\.id))
+        state.closedCoordinatorIDs.formIntersection(coordinators.map(\.id))
         // The next loss of the lead has nothing to do with this failure.
         state.failures = state.failures.filter { id, _ in rows.contains { $0.id == id && !$0.recoveries.isEmpty } }
         return .none
 
+      case .pageSelected(let page):
+        state.select(page)
+        return .none
+
       case .rowTapped(let id):
-        guard let row = state.rows?.first(where: { $0.id == id }) else { return .none }
+        return open(id, state: &state)
+
+      case .chevronTapped(let id):
+        if state.coordinators.contains(where: { $0.id == id }) {
+          if state.closedCoordinatorIDs.remove(id) == nil { state.closedCoordinatorIDs.insert(id) }
+          return .none
+        }
+        guard let row = state.rows.first(where: { $0.id == id }) else { return .none }
         guard state.expandedIDs.remove(id) == nil else { return .none }
         state.expandedIDs.insert(id)
-        guard row.summary.isSeen == false else { return .none }
-        return .run { _ in await terminalClient.markMissionSeen(id) }
+        return markSeen(row)
+
+      case .markTapped(let worktreeID):
+        guard let id = state.mark(in: worktreeID)?.missionID else { return .none }
+        state.select(.missions)
+        if let group = state.page.groups.first(where: { $0.children.contains { $0.id == id } }) {
+          state.closedCoordinatorIDs.remove(group.id)
+        }
+        state.reveal = .init(count: (state.reveal?.count ?? 0) + 1, missionID: id)
+        state.highlightedID = id
+        return .run { send in
+          try await clock.sleep(for: .milliseconds(1_500))
+          await send(.highlightEnded)
+        }
+        .cancellable(id: CancelID.highlight, cancelInFlight: true)
+
+      case .highlightEnded:
+        state.highlightedID = nil
+        return .none
+
+      case .orderHeld(let isHeld):
+        guard state.isOrderHeld != isHeld else { return .none }
+        state.isOrderHeld = isHeld
+        if !isHeld { state.sort() }
+        return .none
 
       case .agentTapped(let pane):
         return .send(.delegate(.openPane(pane)))
 
       case .recoveryTapped(let id, let recovery):
-        guard state.rows?.first(where: { $0.id == id })?.recoveries.contains(recovery) == true,
+        guard state.rows.first(where: { $0.id == id })?.recoveries.contains(recovery) == true,
           state.recovering.insert(id).inserted
         else { return .none }
         state.failures[id] = nil
@@ -89,12 +169,12 @@ struct SidebarMissionsFeature {
 
       case .recoveryFinished(let id, let failure):
         state.recovering.remove(id)
-        guard state.rows?.contains(where: { $0.id == id }) == true else { return .none }
+        guard state.rows.contains(where: { $0.id == id }) else { return .none }
         state.failures[id] = failure
         return .none
 
       case .newParentTapped(let id):
-        guard state.rows?.first(where: { $0.id == id })?.isParentGone == true else { return .none }
+        guard state.rows.first(where: { $0.id == id })?.isParentGone == true else { return .none }
         return .run { send in
           guard let offer = await terminalClient.missionAdoption(id) else { return }
           await send(.adoptionOffered(offer))
@@ -109,5 +189,25 @@ struct SidebarMissionsFeature {
       }
     }
     .ifLet(\.$adoption, action: \.adoption) { MissionAdoptionFeature() }
+  }
+
+  /// Shows the pane of the row. With no agent in it, the row itself has what the person can do.
+  private func open(_ id: MissionRow.ID, state: inout State) -> Effect<Action> {
+    if let coordinator = state.coordinators.first(where: { $0.id == id }) {
+      if let pane = coordinator.pane { return .send(.delegate(.openPane(pane))) }
+      state.closedCoordinatorIDs.remove(id)
+      return .none
+    }
+    guard let row = state.rows.first(where: { $0.id == id }) else { return .none }
+    if row.recoveries.isEmpty, let pane = row.leadPane {
+      return .merge(markSeen(row), .send(.delegate(.openPane(pane))))
+    }
+    state.expandedIDs.insert(id)
+    return markSeen(row)
+  }
+
+  private func markSeen(_ row: MissionRow) -> Effect<Action> {
+    guard row.summary.isSeen == false else { return .none }
+    return .run { _ in await terminalClient.markMissionSeen(row.id) }
   }
 }

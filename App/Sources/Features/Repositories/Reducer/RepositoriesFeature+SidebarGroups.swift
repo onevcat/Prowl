@@ -33,7 +33,8 @@ extension RepositoriesFeature {
         }
       case .newEmptyGroup:
         let groupID = uuid()
-        // The new group is at the end of the list, which can be out of view.
+        // The new group is at the end of the list, which can be out of view or on the hidden page.
+        state.missions.select(.repositories)
         state.nextPendingSidebarRevealID += 1
         state.pendingSidebarReveal = .init(id: state.nextPendingSidebarRevealID, target: .group(groupID))
         return editSidebarLayout(state: &state) { $0.createEmptyGroup(id: groupID, title: title) }
