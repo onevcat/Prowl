@@ -876,7 +876,8 @@ struct ProwlApp: App {
         },
         folder: { try await coordinatorFolder(appStore: appStore) },
         launch: makeMissionLaunch(appStore: appStore, terminalManager: terminalManager),
-        closePane: { terminalManager.closeReplacedPane($0) }))
+        closePane: { terminalManager.closeReplacedPane($0) },
+        isResuming: { terminalManager.agentRecords.isResuming($0) }))
   }
 
   private static func coordinatorFolder(appStore: StoreOf<AppFeature>) async throws -> TabResolvedTarget {
@@ -1394,7 +1395,7 @@ struct ProwlApp: App {
         let current = agentConditionSnapshot(target)
         return current.isLive && current.agent != nil && current.agent?.remote == nil
       },
-      facts: { target in
+      facts: { target, canExtend in
         guard
           let tree = resolveCLITerminalWorktree(
             id: target.worktree.id, repositories: Array(appStore.state.repositories.repositories)),
@@ -1404,7 +1405,7 @@ struct ProwlApp: App {
           return .init()
         }
         let original = try? CoordinationStore.currentWorktree(tree)
-        var reading = await factReader.reading(url)
+        var reading = await factReader.reading(url, canExtend: canExtend)
         if let current = try? CoordinationStore.currentWorktree(tree), original?.isSame(as: current) == true {
           reading.worktree = current
         }

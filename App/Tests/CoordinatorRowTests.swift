@@ -23,6 +23,7 @@ struct CoordinatorRowTests {
         ? AgentPane(worktreeID: "/w", tabID: TerminalTabID(rawValue: $0), surfaceID: $0) : nil
     }
     list.isViewed = { [viewed] in $0.surfaceID == viewed.pane }
+    list.isResuming = { [weak team] in team?.isResuming($0) == true }
     list.canResume = { [weak team] in (try? team?.store.agent(id: $0))?.sessionID != nil }
     list.start()
   }
@@ -156,5 +157,65 @@ struct CoordinatorRowTests {
     try launcher.remove(id)
     #expect(row == nil && !team.openPanes.contains(pane))
     #expect(throws: NewMissionRefusal.notFound) { try launcher.remove(id) }
+  }
+
+  /// The agent continues in a new pane, and the old one is a shell of the person or is closed.
+  @Test(arguments: [false, true])
+  func removeClosesThePaneOfTheResumedAgent(oldPaneIsClosed: Bool) async throws {
+    let (id, old) = try await start()
+    try team.startSession(in: old)
+    let agentID = try #require(team.agentID(old))
+    team.endAgent(in: old)
+    let current = try team.resumeOutside(agentID)
+    if oldPaneIsClosed { team.close(old) }
+    #expect(row?.pane?.surfaceID == current)
+    try launcher.remove(id)
+    #expect(team.openPanes == (oldPaneIsClosed ? [] : [old]))
+  }
+
+  /// The record has the old pane until Prowl knows that the agent continues in the new one.
+  @Test func removeWaitsForTheEndOfAResume() async throws {
+    let (id, old) = try await start()
+    try team.startSession(in: old)
+    let agentID = try #require(team.agentID(old))
+    team.endAgent(in: old)
+    let current = try team.resumeOutside(agentID, waits: true)
+    #expect(row?.actions == [])
+    #expect(throws: NewMissionRefusal.isResuming) { try launcher.remove(id) }
+    #expect(row != nil && team.openPanes == [old, current])
+    try team.confirmResume(agentID)
+    #expect(row?.actions == [.remove])
+    try launcher.remove(id)
+    #expect(team.openPanes == [old] && row == nil)
+  }
+
+  @Test func aRowRemovedWhileItsLaunchGetsReadyStartsNoAgent() async throws {
+    team.holdsPreparations = true
+    let request = NewMissionRequest(text: "Fix the bug", profileID: team.profile.id.uuidString)
+    let launcher = try launcher
+    let start = Task { try await launcher.start(request) }
+    for _ in 0..<1_000 where !team.isPreparing { await Task.yield() }
+    try #require(team.isPreparing)
+    try launcher.remove(#require(row).id)
+    team.finishPreparation(succeeds: true)
+    #expect(try await start.value.agentID == nil)
+    #expect(team.launches.isEmpty && team.openPanes.isEmpty && row == nil)
+  }
+
+  @Test func theRowGoesAwayWhenItsPaneClosesAfterItsAgent() async throws {
+    let (_, old) = try await start()
+    try team.startSession(in: old)
+    let agentID = try #require(team.agentID(old))
+    team.endAgent(in: old)
+    #expect(row?.status == .goneWithoutMission)
+    let current = try team.resumeOutside(agentID)
+    team.endAgent(in: current)
+    team.close(old)
+    #expect(row?.status == .goneWithoutMission)
+    team.close(current)
+    #expect(row == nil)
+    // A resume from the list of ended agents brings it back.
+    _ = try team.resumeOutside(agentID)
+    #expect(row?.pane != nil)
   }
 }

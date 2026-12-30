@@ -26,6 +26,7 @@ final class MissionTeamFixture {
   let clock = TestClock()
   var currentFacts = TaskFacts()
   var samplesGit = true
+  var duringSample: (TaskFactReader.CanExtend?) async -> Void = { _ in }
   var fault: Fault?
   var trustQuestion: FolderTrustQuestion?
   var undetected: Set<UUID> = []
@@ -155,6 +156,7 @@ final class MissionTeamFixture {
     if reason == .paneClosed {
       dispatches.surfaceClosed(surfaceID: pane)
       queue.targetClosed(pane.uuidString)
+      store.closeCoordinatorPane(pane, pendingWrites: dispatches.pendingWrites)
     } else {
       queue.targetAgentGone(pane.uuidString)
     }
@@ -347,12 +349,21 @@ final class MissionTeamFixture {
       resolveClose: { _ in [] })
   }
 
+  private func sample(_ canExtend: TaskFactReader.CanExtend?) async -> TaskFactReader.Reading {
+    await duringSample(canExtend)
+    guard samplesGit else { return .init() }
+    return .init(
+      facts: currentFacts, branch: worktrees[0].name, worktree: try? CoordinationStore.currentWorktree(worktrees[0])
+    )
+  }
+
   private func makeCoordinators() -> CoordinatorLauncher {
     CoordinatorLauncher(
       store: store, pendingWrites: dispatches.pendingWrites,
       environment: .init(
         profiles: { [unowned self] in [profile] }, folder: { [unowned self] in target(worktrees[0]) },
-        launch: launchEnvironment(), closePane: { [unowned self] in close($0) }))
+        launch: launchEnvironment(), closePane: { [unowned self] in close($0) },
+        isResuming: { [unowned self] in isResuming($0) }))
   }
 
   private func connectStore() {
@@ -389,12 +400,7 @@ final class MissionTeamFixture {
         return binding
       },
       available: { [unowned self] in agentID($0.surfaceID) != nil },
-      facts: { [unowned self] _ in
-        guard samplesGit else { return .init() }
-        return .init(
-          facts: currentFacts, branch: worktrees[0].name, worktree: try? CoordinationStore.currentWorktree(worktrees[0])
-        )
-      },
+      facts: { [unowned self] _, canExtend in await sample(canExtend) },
       flags: flags, missionCaller: { try? missionGuard.caller($0) },
       personText: { [unowned self] in personText[$0] })
     self.taskHandler = taskHandler
@@ -603,6 +609,15 @@ final class MissionTeamFixture {
       try restart(id, in: pane)
     }
     return pane
+  }
+
+  func isResuming(_ id: String) -> Bool { waiting[id] != nil }
+
+  /// The agent of `resumeOutside(waits: true)` reported its session.
+  func confirmResume(_ id: String) throws {
+    let pane = try #require(waiting[id])
+    waiting[id] = nil
+    try restart(id, in: pane)
   }
 
   /// As in the app: the interrupted tasks move, and one line has them with the unread items.

@@ -64,6 +64,8 @@ extension TerminalClient {
     switch error {
     case NewMissionRefusal.hasOpenMissions:
       String(localized: "A Mission of this coordinator is open. Close it first.")
+    case NewMissionRefusal.isResuming:
+      String(localized: "This coordinator is resuming. Try again in a moment.")
     case NewMissionRefusal.profileMissing:
       String(localized: "This Agent Profile no longer exists. Choose a different one.")
     case NewMissionRefusal.runtimeNotSupported:

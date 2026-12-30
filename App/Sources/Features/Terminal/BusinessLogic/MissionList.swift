@@ -33,6 +33,8 @@ final class MissionList {
   var pane: (UUID) -> AgentPane? = { _ in nil }
   /// Prowl knows the session of the agent, and its runtime can continue one.
   var canResume: (_ agentID: String) -> Bool = { _ in false }
+  /// The agent opened a new pane, and Prowl does not know yet that it continues there.
+  var isResuming: (_ agentID: String) -> Bool = { _ in false }
   /// The person looks at this pane now.
   var isViewed: (AgentPane) -> Bool = { _ in false }
   /// The time until the next agent had its time to start. Nothing reports that no agent came.
@@ -202,12 +204,13 @@ final class MissionList {
       let agent = try coordinator.agentID.flatMap(store.agent(id:))
       let surfaceID = coordinator.agentID.flatMap(store.inboxPane)
       let isGone = agent?.state != .live
+      let isResuming = coordinator.agentID.map(self.isResuming) == true
       var actions: [MissionCoordinatorAction] = []
       if coordinator.state == .interrupted { actions.append(.retry) }
-      if coordinator.state == .running, isGone, let id = coordinator.agentID, canResume(id) {
+      if coordinator.state == .running, isGone, !isResuming, let id = coordinator.agentID, canResume(id) {
         actions.append(.resume(agentID: id))
       }
-      if coordinator.isFromNewMission, !coordinator.hasOpenMission { actions.append(.remove) }
+      if coordinator.isFromNewMission, !coordinator.hasOpenMission, !isResuming { actions.append(.remove) }
       let events = missions.filter { $0.parentMissionID == coordinator.id }.map(\.id) + [coordinator.id]
       return MissionCoordinator(
         id: coordinator.id, title: coordinator.title, profileID: agent?.profileID ?? coordinator.profileID,

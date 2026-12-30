@@ -12,6 +12,7 @@ final class CoordinatorLauncher {
     /// As for a member of a Mission.
     var launch: MissionLauncher.Environment
     var closePane: @MainActor (UUID) -> Void
+    var isResuming: @MainActor (_ agentID: String) -> Bool
   }
 
   /// The commands that the card names. `send` and `key` are not here: they type into other panes.
@@ -20,8 +21,6 @@ final class CoordinatorLauncher {
   private let store: CoordinationStore
   private let pendingWrites: CoordinationPendingWrites
   private let environment: Environment
-  /// The pane of the last start of each coordinator, by the ID of its row. No pane survives a quit.
-  private var panes: [String: UUID] = [:]
 
   var profiles: @MainActor () -> [AgentProfile] { environment.profiles }
 
@@ -47,8 +46,9 @@ final class CoordinatorLauncher {
   func save(_ request: NewMissionRequest, retrying id: String? = nil) throws -> NewMissionCoordinator {
     _ = try check(request)
     guard let id else { return try store.registerCoordinator(request) }
+    let pane = try pane(of: store.coordinator(id: id))
     let coordinator = try store.retryCoordinator(id, with: request)
-    if let pane = panes.removeValue(forKey: id) { environment.closePane(pane) }
+    if let pane { environment.closePane(pane) }
     return coordinator
   }
 
@@ -57,9 +57,16 @@ final class CoordinatorLauncher {
 
   /// Closes the pane and the row. Only for an act of the person.
   func remove(_ id: String) throws {
-    let agentID = try store.coordinator(id: id).agentID
+    let coordinator = try store.coordinator(id: id)
+    guard coordinator.agentID.map(environment.isResuming) != true else { throw NewMissionRefusal.isResuming }
+    let pane = try pane(of: coordinator)
     try store.removeCoordinator(id)
-    if let pane = panes.removeValue(forKey: id) ?? agentID.flatMap(store.inboxPane) { environment.closePane(pane) }
+    if let pane { environment.closePane(pane) }
+  }
+
+  /// A resume moves the agent to a new pane, and the old pane is then a shell of the person.
+  private func pane(of coordinator: NewMissionCoordinator) throws -> UUID? {
+    try coordinator.agentID.flatMap(store.agent(id:)).flatMap { UUID(uuidString: $0.lastPane) }
   }
 
   private func check(_ request: NewMissionRequest) throws -> AgentProfile {
@@ -98,14 +105,15 @@ final class CoordinatorLauncher {
         launch.firstText = [card, CoordinatorCard.showAgain, "", "---", request.text].joined(separator: "\n")
       }
       try store.pauses.checkLaunch()
+      // The person can remove the row while the launch gets ready.
+      guard try store.coordinator(id: coordinator.id).state == .starting else { throw NewMissionRefusal.notFound }
       let target = try environment.launch.launch(launch).get()
       prepared = nil
       opened = target
-      guard let pane = UUID(uuidString: target.paneID), let agentID = environment.launch.agentID(pane) else {
+      guard let agentID = UUID(uuidString: target.paneID).flatMap(environment.launch.agentID) else {
         throw MissionRefusal.launchEnded
       }
       try store.bindCoordinator(coordinator.id, agentID: agentID)
-      panes[coordinator.id] = pane
       return coordinator.with(state: .starting, agentID: agentID)
     } catch {
       if let prepared { environment.launch.cancelPreparation(prepared) }
