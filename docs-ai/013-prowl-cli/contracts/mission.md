@@ -215,6 +215,20 @@ returns the first receipt with `replayed: true`.
 with `prowl task accept` or `prowl task return`. `task done`, `task fail` and `task move` refuse a brief with
 `TASK_IS_BRIEF`.
 
+<a id="the-decision-of-the-person"></a>
+**The decision of the person.** `person_decides` is true when the person gave the brief and the result has no decision.
+It is absent otherwise. The person can decide in the app or with a message in the pane of the lead. After such a
+message the lead runs `prowl task accept` or `prowl task return` with `--from-person`. It returns the result before it
+sends a new one: until then a different result gives `DISPATCH_ALREADY_COMPLETED`, and the error has the command.
+Prowl refuses the flag with `MISSION_NOT_PERMITTED` when:
+
+- the caller is not the lead that holds the brief, in its own pane;
+- an agent gave the brief;
+- the present turn has no text that the person typed, or that text is older than the result.
+
+A person who runs the command in a shell decides as usual, and the flag changes nothing there. Without the flag the lead
+gets `DISPATCH_SOURCE_MISMATCH`. The events of the decision have the actor `person via pane:<pane ID>`.
+
 **Open work.** Prowl refuses the report with `MISSION_OPEN_WORK` while the Mission has open work.
 `error.details.open_work` lists it:
 

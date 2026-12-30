@@ -19,8 +19,8 @@ Current versions:
 prowl agents dispatch <pane> --prompt - [--serves <id>] [--on-draft refuse|replace|discard] [--json]
 prowl task gate <id> --assignment <n> --submission <s> --attempt <a> (--retry | --cancel) [--json]
 prowl task read <id> [--json]
-prowl task accept <id> --assignment <n> --submission <s> [--attempt <a>] [--reason <text>] [--json]
-prowl task return <id> --assignment <n> --submission <s> --reason - [--attempt <a>] [--json]
+prowl task accept <id> --assignment <n> --submission <s> [--attempt <a>] [--reason <text>] [--from-person] [--json]
+prowl task return <id> --assignment <n> --submission <s> --reason - [--attempt <a>] [--from-person] [--json]
 prowl task move <id> --to <pane, seat or member> --assignment <n> [--submission <s>] [--attempt <a>] [--json]
 prowl task cancel <id> --assignment <n> [--submission <s>] [--attempt <a>] [--json]
 prowl task done <id> --assignment <n> --summary <text> [--json]
@@ -112,6 +112,8 @@ addressed work, `TASK_ID_REQUIRED` lists open IDs and assignments in
 `error.details.tasks`. With no work, the list is empty (`DISPATCH_NOT_FOUND`).
 A workflow step alone retains `WORKFLOW_DELIVERY_REQUIRED`. The launch environment
 never selects a receipt.
+
+`--from-person` is only for the lead of a Mission. See [mission report](mission.md#the-decision-of-the-person).
 
 ## Submit gate attempts
 

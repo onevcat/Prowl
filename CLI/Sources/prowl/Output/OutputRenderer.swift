@@ -776,6 +776,7 @@ enum OutputRenderer {
       lines += mission.needsYou.map { need in
         "  waits for the person: \(need.kind.rawValue.replacingOccurrences(of: "_", with: " ")) \(need.id)"
           + (need.member.map { " from \($0)" } ?? "") + ", since \(need.time)"
+          + (need.kind == .result ? ". The person decides in the app, or tells the lead in its pane" : "")
       }
       lines += [
         "  worktree: \(mission.worktree.path) (started on \(mission.worktree.branch))",
@@ -849,11 +850,29 @@ enum OutputRenderer {
   }
 
   static func missionReportText(_ payload: MissionReportPayload) -> String {
-    let text =
+    let isForPerson = payload.personDecides == true
+    var lines = [
       "\(payload.replayed ? "Already sent" : "Sent") the result as submission \(payload.submission) of the brief "
-      + "\(payload.task) (assignment \(payload.assignment)). Your parent decides. End your turn."
-    guard let open = payload.openWork else { return text }
-    return readableText("\(text)\nIt lists this open work: \(open.map(\.text).joined(separator: "; ")).")
+        + "\(payload.task) (assignment \(payload.assignment)). "
+        + (isForPerson
+          ? "The person decides. Tell them that the result is ready and that they can answer here. Then end your turn."
+          : "Your parent decides. End your turn.")
+    ]
+    if isForPerson {
+      let version = "\(payload.task) --assignment \(payload.assignment) --submission \(payload.submission)"
+      if payload.outcome == .succeeded {
+        lines.append("When they clearly accept it: prowl task accept \(version) --from-person")
+      }
+      lines += [
+        "When they want changes, first pipe their words to: prowl task return \(version) --reason - --from-person",
+        "Then do the work and send a new result.",
+        "When their answer is not clear, ask them. Do not guess.",
+      ]
+    }
+    if let open = payload.openWork {
+      lines.append("It lists this open work: \(open.map(\.text).joined(separator: "; ")).")
+    }
+    return readableText(lines.joined(separator: "\n"))
   }
 
   static func missionCloseText(_ payload: MissionClosePayload) -> String {

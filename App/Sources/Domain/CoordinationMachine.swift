@@ -129,6 +129,9 @@ nonisolated enum TaskParty: Equatable {
     }
   }
 
+  /// The actor of a decision that the person typed in the pane of the lead, and that the lead passed on.
+  static func person(through pane: UUID) -> String { "\(personName) via pane:\(pane.uuidString)" }
+
   /// The giver decides. The person can do each action of a parent, also for a Mission of an agent.
   func decides(on task: AgentDispatchBinding.Assignment) -> Bool {
     task.giver == stored || (self == .person && task.isBrief == true)

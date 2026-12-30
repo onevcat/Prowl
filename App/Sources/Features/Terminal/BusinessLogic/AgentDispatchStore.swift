@@ -628,9 +628,10 @@ final class AgentDispatchStore {
   }
 
   /// `subject` is what the person answers in the app. No command can give it. `holderPane` finds the pane where the
-  /// holder of a returned task is now.
+  /// holder of a returned task is now. `actor` is the name in the events, when it says more than the party.
   func reviewTask(
-    _ input: TaskInput, party: TaskParty, sender: String? = nil, inApp subject: NeedsYouDecision.Subject? = nil,
+    _ input: TaskInput, party: TaskParty, sender: String? = nil, actor: String? = nil,
+    inApp subject: NeedsYouDecision.Subject? = nil,
     measured: TaskFacts? = nil,
     moveTarget: (String) throws -> AgentDispatchBinding = { _ in throw TaskReviewFailure.invalidTarget },
     holderPane: (AgentDispatchBinding) -> AgentDispatchBinding = { $0 },
@@ -687,7 +688,7 @@ final class AgentDispatchStore {
     }
     let answer = isAsked ? ReturnAnswer(change, by: agentID, sender: sender ?? party.stored, reason: input.reason) : nil
     let result = try applyTaskChange(
-      change, from: current, actor: party.stored, agentID: agentID, prompt: prompt, answer: answer)
+      change, from: current, actor: actor ?? party.stored, agentID: agentID, prompt: prompt, answer: answer)
     return .init(
       snapshot: result.snapshot, replayed: false, prompt: prompt,
       reason: change.snapshot.record.state == .pending ? change.body?.text ?? previousReason : previousReason)

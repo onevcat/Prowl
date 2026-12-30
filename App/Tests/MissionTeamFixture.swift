@@ -49,6 +49,8 @@ final class MissionTeamFixture {
   /// Runs while a new session waits for the end of the last one.
   var duringSettle: () -> Void = {}
   var working: Set<UUID> = []
+  /// The time of the text of the person in the present turn of a pane.
+  var personText: [UUID: Date] = [:]
   /// The time of each launch.
   var now = Date.now
   var background: Set<UUID> = []
@@ -216,11 +218,11 @@ final class MissionTeamFixture {
 
   func decide(
     _ action: TaskInput.Action, _ task: String, assignment: Int, submission: Int, attempt: Int? = nil,
-    from pane: UUID
+    fromPerson: Bool? = nil, from pane: UUID
   ) async throws {
     let input = TaskInput(
       action: action, id: task, assignment: assignment, submission: submission,
-      reason: action == .return ? "Add a test" : nil, attempt: attempt)
+      reason: action == .return ? "Add a test" : nil, attempt: attempt, fromPerson: fromPerson)
     _ = try await run(input, from: pane).get(TaskReadPayload.self)
     await queue.flushAll()
   }
@@ -363,7 +365,8 @@ final class MissionTeamFixture {
       },
       available: { [unowned self] in agentID($0.surfaceID) != nil },
       facts: { [unowned self] _ in currentFacts },
-      flags: flags, isPerson: { (try? missionGuard.caller($0)) == .person })
+      flags: flags, missionCaller: { try? missionGuard.caller($0) },
+      personText: { [unowned self] in personText[$0] })
     self.taskHandler = taskHandler
     let resolvePane: @MainActor (String) -> Result<TabResolvedTarget, TargetResolverError> = { [unowned self] pane in
       openPanes.contains { $0.uuidString == pane }

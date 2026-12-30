@@ -60,6 +60,12 @@ final class AgentsCommandParsingTests: XCTestCase {
     XCTAssertNil(try TaskCommand.Cancel.parse(assignment).submission)
     XCTAssertEqual(try TaskCommand.Accept.parse(args).submission, 2)
     XCTAssertThrowsError(try TaskCommand.Accept.parse(assignment))
+    XCTAssertFalse(try TaskCommand.Accept.parse(args).fromPerson)
+    XCTAssertTrue(try TaskCommand.Accept.parse(args + ["--from-person"]).fromPerson)
+    let changes = try TaskCommand.Return.parse(args + ["--reason", "-", "--from-person"])
+    XCTAssertEqual(try changes.makeInput(terminal: false) { Data("Add a test".utf8) }.fromPerson, true)
+    XCTAssertThrowsError(try TaskCommand.Cancel.parse(assignment + ["--from-person"]))
+    XCTAssertNotNil(TaskInput(action: .cancel, id: "j123", assignment: 1, fromPerson: true).validationErrorMessage)
     let command = try TaskCommand.Return.parse(args + ["--reason", "-"])
     XCTAssertThrowsError(try command.makeInput(terminal: true))
     XCTAssertThrowsError(try command.makeInput(terminal: false) { nil }) { error in

@@ -85,6 +85,7 @@ struct TaskCommand: ParsableCommand {
     @OptionGroup var version: Version
     @Option(help: "Current submission number from task read.") var submission: Int
     @Option(help: "Why you accept without a verified clean verdict. Use '-' to read a reason from stdin.") var reason: String?
+    @Flag(help: "The person accepted the result in this pane. Only for the lead of a Mission.") var fromPerson = false
 
     func run() throws {
       let options = version.options
@@ -92,7 +93,7 @@ struct TaskCommand: ParsableCommand {
         let text = reason == "-" ? try TaskCommand.pipedReason() : reason
         let input = TaskInput(
           action: .accept, id: version.id, assignment: version.assignment, submission: submission,
-          reason: text, attempt: version.attempt)
+          reason: text, attempt: version.attempt, fromPerson: fromPerson ? true : nil)
         if let message = input.validationErrorMessage {
           throw ExitError(code: CLIErrorCode.invalidArgument, message: message)
         }
@@ -129,6 +130,7 @@ struct TaskCommand: ParsableCommand {
     @OptionGroup var version: Version
     @Option(help: "Current submission number from task read.") var submission: Int
     @Option(help: "Use '-' for a UTF-8 reason on stdin.") var reason: String
+    @Flag(help: "The person asked for the changes in this pane. Only for the lead of a Mission.") var fromPerson = false
 
     func run() throws {
       let options = version.options
@@ -146,7 +148,9 @@ struct TaskCommand: ParsableCommand {
         throw ExitError(code: CLIErrorCode.invalidArgument, message: "Use --reason - with piped UTF-8 input.")
       }
       let text = try TaskCommand.pipedReason(terminal: terminal, read: read)
-      let input = TaskInput(action: .return, id: version.id, assignment: version.assignment, submission: submission, reason: text, attempt: version.attempt)
+      let input = TaskInput(
+        action: .return, id: version.id, assignment: version.assignment, submission: submission, reason: text,
+        attempt: version.attempt, fromPerson: fromPerson ? true : nil)
       if let message = input.validationErrorMessage {
         throw ExitError(code: CLIErrorCode.invalidArgument, message: message)
       }
