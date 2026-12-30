@@ -109,10 +109,13 @@ extension RepositoriesFeature {
       let roots = repositories.map(\.location)
       let previousSelection = state.selectedWorktreeID
       let previousSelectedWorktree = state.worktree(for: previousSelection)
-      let incomingRepositories = IdentifiedArray(uniqueElements: repositories)
+      // The snapshot does not have it: a missing folder makes the whole snapshot invalid.
+      let shownRepositories =
+        repositories.filter { !$0.isCoordinatorFolder } + [coordinatorFolder.repository].compactMap(\.self)
+      let incomingRepositories = IdentifiedArray(uniqueElements: shownRepositories)
       let repositoriesChanged = incomingRepositories != state.repositories
       _ = applyRepositories(
-        repositories,
+        shownRepositories,
         roots: roots,
         origin: .snapshot,
         state: &state,
@@ -341,7 +344,7 @@ extension RepositoriesFeature {
         )
       }
       if failures.isEmpty, !wasRestoringSnapshot {
-        let repositories = Array(state.repositories)
+        let repositories = state.listedRepositories
         allEffects.append(
           .run { _ in
             await repositoryPersistence.saveRepositorySnapshot(repositories)

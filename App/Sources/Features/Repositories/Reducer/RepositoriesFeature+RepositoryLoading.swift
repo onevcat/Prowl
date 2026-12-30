@@ -37,9 +37,13 @@ extension RepositoriesFeature {
 
   /// The entries that load and show. While remote folders are off (`PROWL_REMOTE_FOLDERS`),
   /// a stored remote folder stays stored but does not load, show or connect (docs-ai 084
-  /// D7); the prunes keep its pins and orders (`keepsHiddenRemoteID`).
+  /// D7); the prunes keep its pins and orders (`keepsHiddenRemoteID`). The folder of the
+  /// coordinators loads by itself, also when a person added it.
   func shownEntries(_ entries: [PersistedRepositoryEntry]) -> [PersistedRepositoryEntry] {
-    remoteFoldersEnabled ? entries : entries.filter { !RepositoryLocation.hasRemoteForm($0.path) }
+    entries.filter {
+      (remoteFoldersEnabled || !RepositoryLocation.hasRemoteForm($0.path))
+        && !Repository.isCoordinatorFolder($0.path)
+    }
   }
 
   /// Whether a prune keeps `id` although it is not loaded: the ID of a remote folder, or
@@ -259,6 +263,8 @@ extension RepositoriesFeature {
         )
       }
     }
+    // It has no root, so each list that follows the roots leaves it out.
+    if let folder = coordinatorFolder.repository { loaded.append(folder) }
     return (loaded, failures)
   }
 

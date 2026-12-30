@@ -867,6 +867,7 @@ struct RepositoriesFeature {
   var repositoryHost: RepositoryHost { RepositoryHost(local: gitClient, remote: remoteRepositoryHosts) }
   @Dependency(RemoteRepositoryHostClient.self) var remoteRepositoryHosts
   @Dependency(RemoteFoldersEnabledKey.self) var remoteFoldersEnabled
+  @Dependency(\.coordinatorFolder) var coordinatorFolder
   @Dependency(PullRequestRefreshCoordinatorClient.self) var pullRequestRefreshCoordinator
   @Dependency(GithubIntegrationClient.self) var githubIntegration
   @Dependency(OpenURLClient.self) var openURLClient

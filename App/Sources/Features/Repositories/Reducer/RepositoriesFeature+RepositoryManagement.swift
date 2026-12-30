@@ -155,7 +155,7 @@ extension RepositoriesFeature {
         )
       }
       if failures.isEmpty, !wasRestoringSnapshot {
-        let repositories = Array(state.repositories)
+        let repositories = state.listedRepositories
         allEffects.append(
           .run { _ in
             await repositoryPersistence.saveRepositorySnapshot(repositories)
@@ -172,8 +172,8 @@ extension RepositoriesFeature {
         allEffects.append(effect)
       }
       if wasAlreadyLoaded, !wasRestoringSnapshot {
-        let newRepos = state.repositories.filter { !previousRepoIDs.contains($0.id) }
-        allEffects.append(contentsOf: iconDetectionEffects(for: Array(newRepos)))
+        let newRepos = state.listedRepositories.filter { !previousRepoIDs.contains($0.id) }
+        allEffects.append(contentsOf: iconDetectionEffects(for: newRepos))
       }
       allEffects.append(syncRemoteRefreshSchedules(state: &state))
       allEffects.append(effectAfterLoad(state: &state))

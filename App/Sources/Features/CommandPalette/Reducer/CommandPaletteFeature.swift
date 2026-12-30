@@ -235,8 +235,8 @@ struct CommandPaletteFeature {
     workflowItems: [WorkflowStartCatalogItem] = []
   ) -> [CommandPaletteItem] {
     let showsNewWorktreeAction =
-      repositories.repositories.isEmpty
-      || repositories.repositories.contains { $0.capabilities.supportsWorktrees }
+      repositories.listedRepositories.isEmpty
+      || repositories.listedRepositories.contains { $0.capabilities.supportsWorktrees }
     var items = globalCommandItems(
       showsNewWorktreeAction: showsNewWorktreeAction,
       isShowingArchivedWorktrees: repositories.isShowingArchivedWorktrees

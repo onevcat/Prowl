@@ -284,6 +284,10 @@ write the same file.
   it by accident.
 - **The pane stays in each list of panes and agents**: Active Agents, Canvas, `prowl list`, and `prowl agents list`. The
   coordinator row of the Missions page opens it.
+- The folder stays a plain folder when it has a `.git`. A person who adds it by hand does not get a second project.
+- **An isolated Debug app uses the folder in its own data directory** (`PROWL_DEBUG_DATA_DIRECTORY`), never the real one.
+- The folder is made by the first New Mission. Prowl shows its panes at each start while it exists, also when the
+  Missions are off.
 - No Mission can use this folder as its worktree.
 - Rejected: a worktree of the person (the instructions of that repository change what the coordinator does, and an
   archive of the worktree ends it), and a pane with no worktree (a large change to the terminal state).
