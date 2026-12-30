@@ -433,9 +433,9 @@ struct SidebarMissionsFeatureTests {
     store.exhaustivity = .off
     var missions: SidebarMissionsFeature.State { store.state.repositories.missions }
     func ranks() -> [String: MissionRank] {
-      Dictionary(uniqueKeysWithValues: missions.page.groups.compactMap { group in
-        if case .mission(let row) = group.root { (row.id, row.rank) } else { nil }
-      })
+      missions.page.groups.reduce(into: [:]) { ranks, group in
+        if case .mission(let row) = group.root { ranks[row.id] = row.rank }
+      }
     }
     await store.send(.needsYou(.itemsChanged(items)))
     await store.send(.needsYou(.writingStarted(version: version)))
