@@ -886,7 +886,29 @@ the pull request merged" waits for #94. Neither holds a slice: B16 and B17 show 
 - **Verify.** Nothing reads the history before the section opens. More than 20 closed teams, a team that closed two times,
   a worktree that is gone, a refusal, a partial reopen, and a second reopen at the same time. Scenario `close-reopen`.
 
-<!-- onevtail: B18a (folder) and B18b (record, start, card). -->
+#### B18a — The folder of the coordinators
+
+- **Scope.** `~/.prowl/coordinator/` as a built-in plain project, by the rules of
+  [045](045-missions-sidebar-and-coordinator.md#the-folder): hidden in each list of projects, present in each list of
+  panes and agents, refused as the worktree of a Mission. A folder that is missing is made again at the next use. The
+  person sees no change.
+- **Verify.** Unit tests for each list: the projects, their order and hotkeys, the Command Palette, the Shelf, and
+  `worktree list` do not have it. A pane in it is in Active Agents, `prowl list` and `agents list`. After a restart the
+  tab is there again, and `repository-entries.json` is the same as before.
+
+#### B18b — The coordinator: record, start, card
+
+- **Scope.** The early record and its states, the launch from the app with the request, the card in the system prompt or
+  the first text, the limit of repositories, Retry, Resume and Remove, `prowl mission card` for a coordinator with
+  `--coordinator`, and the skill `prowl-coordinator`. The summary of a coordinator for its row: state, reason, and end
+  of the row. No form: the scenarios start it through the app command.
+- **Verify.** *First, before the code:* a real run with Codex as the coordinator, because its sandbox can stop `prowl`,
+  and a real resume of a coordinator after a restart. A result that changes the design goes back to 045. Unit tests: one
+  coordinator row when the agent starts a Mission in its first turn; no Mission without a session; a failed launch and a
+  quit at each step keep the request; each line of the table of states; a failed first Mission does not remove the row;
+  the limit of repositories holds for a Mission two levels down. A scenario with stub agents: request, two Missions in
+  two repositories, accept, report, restart, resume. A live run at the lowest level with the final card: the two
+  repositories are correct, no main checkout changed, the report is in the language of the request.
 
 #### B19 — New Mission: the sheet and the states after the start
 
@@ -895,8 +917,9 @@ the pull request merged" waits for #94. Neither holds a slice: B16 and B17 show 
   operations of the CLI as the person and has no second way to start a Mission.
 - **Verify.** Reducer tests for an empty text, a worktree in use, all Missions paused, no selected repository, a refusal
   before the launch, and a retry. With the stub agents: a coordinator that starts two Missions, one that asks, one that
-  ends at once, a worktree that cannot be made, and a trust prompt in the coordinator and in a lead. By hand: one text for two
-  real repositories with Claude Code and with Codex.
+  ends at once, a worktree that cannot be made, and a trust prompt in the coordinator and in a lead. Each failure keeps the
+  text. The focus goes to the pane of the coordinator only when the person did not select something different meanwhile. By
+  hand: one text for two real repositories with Claude Code and with Codex.
 
 ## Release 3 — Teams that learn
 

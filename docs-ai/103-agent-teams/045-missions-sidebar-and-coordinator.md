@@ -156,29 +156,168 @@ The sheet closes, the Missions page shows the new row, and its pane opens on the
 | --- | --- | --- |
 | Start | "Starting the coordinator…" | Open the pane |
 | The coordinator reads | "Reads your request and the repositories." | Type in the pane |
-| Missions start | "Coordinates 2 Missions." Each new Mission is a row below: "Creating worktree…", "Starting lead…", then its summary | Open each pane |
-| It asks | Needs you: the first line of the question | Answer in Needs You or in the pane |
+| Missions start | "Coordinates 2 Missions." Each new Mission is a row below: "Starting lead…", then its summary | Open each pane |
+| It asks before it starts a Mission | Needs you: "Ended its turn and started no Mission." | Click the row and answer in the pane |
 | A trust prompt, in the coordinator or in a lead | Needs you: "Claude Code may ask you to trust this folder. Answer in the pane of the lead." | Click the row to open that pane |
 | The coordinator does not start | Problem: "The coordinator didn't start: its command ended at once." | **Edit and Retry** (the sheet with the same text), **Remove** |
-| The coordinator is gone and has a session, as after a restart | Problem, with the reason | **Resume** |
-| The lead of a new Mission does not start | Problem in the row of that Mission | The buttons of 037 |
-| A start of the coordinator is refused, for example because the worktree cannot be made | No new row: the coordinator gets the error and decides | Read it in the pane |
+| The coordinator is gone and has a session, as after a restart, and its work is not completed | Problem, with the reason | **Resume** |
+| The lead of a new Mission ends after its pane opened | Problem in the row of that Mission | The buttons of 037 |
+| `mission start` of the coordinator fails, for example because the worktree cannot be made or the lead has no pane | No row stays: the coordinator gets the error and decides | Read it in the pane |
 
 A refusal before the launch stays in the sheet with its reason. For one Mission in the current worktree this includes a
 worktree in use and the limit of live panes. A coordinator does not count for that limit.
 
-**Remove** is not possible while a Mission of the coordinator is open. The mock shows a row for a worktree that cannot
-be made; the app has none, because the start is refused as a whole.
+The mock shows rows for a worktree that Prowl makes and for one that cannot be made. The app has none: Prowl registers a
+Mission after its worktree is there, and removes it when its lead gets no pane.
 
 ## The coordinator
 
-<!-- onevtail writes this part: the early record, the folder, the card, the trust question. -->
+New Mission starts one agent from a Profile and gives it the request of the person. The agent is a *coordinator*: it is
+in no Mission, it splits the request into Missions, and it is their parent ([000](000-plan.md#mission-lifecycle)). The
+CLI and the store have the parts already. This section adds the early record, a place for the pane, and the card.
+
+Three runs with real models (2026-12-30, Claude Haiku, two small repositories, the same request, one run each) are the
+base of the decisions:
+
+| The coordinator had | Result |
+| --- | --- |
+| The `prowl-cli` skill, and a request that names Missions | Two Missions, checked and accepted. It searched the disk for the repositories, polled, and the work had no commits. |
+| The same skill, and a request that does not name Prowl | No Mission. It changed the main checkout of both repositories itself. |
+| The first draft of the card | The correct two repositories from `prowl worktree list`, the second Mission after the first was accepted, no polling, commits on the branches, about 90 seconds. |
+
+Not measured: a different runtime as the coordinator, a restart, a large repository, and a request that is not clear.
+
+### The early record
+
+Until now a coordinator got its row in `missions` when it started its first Mission, and the start needed its native
+session. The Missions page shows the coordinator from the submit of the form. Thus New Mission saves the row first.
+
+1. **Submit.** One transaction saves a row of the kind `coordinator` with the state `starting`: the request, the
+   Profile, and the options. It has no agent yet. A start that Prowl refuses at once (all Missions are paused, the
+   Profile is gone) saves nothing, and the form stays open.
+2. **Launch.** When the pane opens, the row gets the pane and the agent ID, which Prowl makes at the launch. Prowl does
+   this before the agent can run a command, so `mission start` finds this row and does not make a second coordinator.
+3. **Session.** When Prowl knows the native session, the state is `running`.
+
+- **The rule for a parent does not change.** A coordinator with no native session cannot start a Mission
+  (`MISSION_PARENT_NOT_DURABLE`). Today the check of the session is only for an agent that has no row, so the check must
+  move: a row alone does not prove a session.
+- An agent that starts a Mission from a pane that New Mission did not open becomes a coordinator as before. Its row has
+  no request.
+- **A failed start keeps the row** with its cause, and has the state `interrupted`. The session decides what the person
+  can do: with no session **Edit and Retry** or **Remove**, with a session **Resume**. Retry uses the same row with a
+  new agent.
+- **A quit during the start** is a failed start with the cause "Prowl quit before the coordinator started". Today the
+  recovery at the start of the app deletes each row that is `starting` and each member with no agent. It must keep
+  these.
+- When the start of its first Mission fails, Prowl removes a coordinator that has no other Mission. A coordinator from
+  New Mission stays, because the person started it.
+- **Resume** after a restart is `agents resume`, also when the coordinator has no Mission. `mission resume` starts it
+  first when one of its Missions is resumed, as before ([037](037-resume-tree.md)).
+
+The columns of `missions` are sufficient. The database keeps its version.
+
+### The state of the row
+
+The first line that applies gives the state. It is the state of the coordinator itself; the order of the group also uses
+its Missions.
+
+| State | When |
+| --- | --- |
+| Needs you | Its pane shows a prompt: folder trust or a permission |
+| Problem | It did not start, or it is gone before it started a Mission or while one is not completed |
+| Running | It starts, or its turn runs |
+| Waiting | Its turn ended, and it has a Mission that is not completed or an item to read |
+| Needs you | Its turn ended, and it never started a Mission: it asks for something, or it did not split the request |
+| Completed | All its Missions are completed or closed. New until the person sees its pane, because its last text is the report |
+
+- **A question is text in the pane, not an item of Needs You.** A coordinator has no command to ask the person, and
+  Prowl does not read the text. Thus the row says "Ended its turn and started no Mission", a click opens the pane, and
+  the person answers there. A question while its Missions run shows only as waiting. The card thus tells it to ask
+  before it starts.
+- A coordinator that is gone and has only completed Missions is no problem. Its row stays completed and has **Resume**.
+
+### The end of the row
+
+- **A coordinator from New Mission stays until the person removes it**, also when all its Missions are closed: this row
+  is the only way to its pane. **Remove** closes the pane and the row, and is for the person only. When the person
+  closes the pane and no Mission of the coordinator is open, the row goes away too.
+- **Prowl refuses Remove while a Mission of the coordinator is open.** A completed Mission is open until it closes.
+- **A different coordinator has a row only while one of its Missions is open.** Its pane belongs to a worktree of the
+  person.
+
+### The folder
+
+All coordinators run in one folder that Prowl makes: `~/.prowl/coordinator/`. Each has its own tab. The folder is a
+project of the kind `plain`, because the state of a terminal needs a worktree.
+
+**One folder for all, not one for each.** Claude Code stores the answer to its trust question by folder, and an answer
+for one folder does not cover the folder next to it ([007](007-a9-folder-trust.md)). A new folder for each coordinator
+would ask at each New Mission. The conversations stay apart: Prowl resumes each agent by its exact native session ID, as
+it does for the members of a Mission, which also share one folder. The briefs go to stdin, so two coordinators do not
+write the same file.
+
+- **Prowl hides the folder in each list of projects**: the Repos page, its order and its hotkeys, the Command Palette,
+  the Shelf, and `prowl worktree list`. It is not in `repository-entries.json`, so the person cannot remove or archive
+  it by accident.
+- **The pane stays in each list of panes and agents**: Active Agents, Canvas, `prowl list`, and `prowl agents list`. The
+  coordinator row of the Missions page opens it.
+- No Mission can use this folder as its worktree.
+- Rejected: a worktree of the person (the instructions of that repository change what the coordinator does, and an
+  archive of the worktree ends it), and a pane with no worktree (a large change to the terminal state).
+
+### The card
+
+Prowl gives the card to the coordinator at its launch, as it does for a member: in the system prompt when the runtime
+permits it, and before the request when it does not. It is not a skill, because a skill must be installed and the model
+must think of it; the second run shows the result.
+
+```text
+You are the coordinator of the person's Prowl app. You do not change code yourself. Split the request below into Missions, and let their teams do the work.
+1. Repositories: run `prowl worktree list` first and choose from it where the work starts. Do not search the disk. Never change a main checkout directly. If you cannot tell which repository is meant, ask the person before you start.
+2. Profiles: run `prowl profiles list`.
+3. For each separate piece of work run `prowl mission start --adhoc --seat lead=<profile> --seat <name>=<profile> --new-worktree <repository> --branch <name> --name "<short name>" --brief -` with the brief on stdin. Give a team more than the lead when the work has parts, or needs a review by a different model. The brief says the goal, the limits, what to check, and to commit the work on the branch.
+4. Then tell the person in a few lines what you started, and end your turn. Never poll or wait in a loop. Prowl types a line into your pane when a Mission has a result or a question.
+5. Check each result yourself, then accept it or return it with a reason. When a later Mission needs an earlier one, start it after you accepted the earlier one.
+6. When all is accepted, report to the person: what changed, in which worktree and branch, and what is left to decide. Do not close Missions, push or merge without the person.
+7. Write to the person in the language of their request.
+```
+
+- When the card is in the system prompt, "the request below" becomes "the request of the person".
+- The third run used a file for `--brief`, and did not have rule 7 or the rule about a main checkout. A real run must
+  check these three changes.
+- When the person limits the repositories in the options, the card names them. `mission start` also refuses a different
+  repository, for each Mission below this coordinator (`MISSION_NOT_PERMITTED`).
+- `prowl mission card` prints the card again in the pane of a coordinator. `prowl mission card --coordinator` prints it
+  for each caller.
+- A small skill, `prowl-coordinator`, is for an agent that the person started by hand. It has no rules of its own: it
+  says to run `prowl mission card --coordinator`. Such an agent still needs a Profile to be a parent (see [Open
+  items](#open-items)).
+
+### Folder trust
+
+Claude Code asks in each folder that it does not trust, and nobody but the person answers. There are two places:
+
+- **The coordinator.** The question comes once for each config home of the runtime, because the folder is always the
+  same. The form shows the hint only when `FolderTrustCheck` expects the question. That check needs the case of a folder
+  outside a Git repository: Codex never asks there.
+- **The lead of a new Mission**, in a repository that the runtime does not know yet. The coordinator cannot answer it.
+  The row of that Mission is "Needs you", and a click goes to the pane.
+
+Prowl does not write to the trust list of a runtime and does not type the answer.
 
 ## Open items
 
-- The lead adds a seat after the start.
-- An agent that the person started by hand starts a Mission: is the person the parent?
-- The coordinator is gone: its Missions go to the person, or to an agent that the person chooses.
+- **A lead adds seats after its start.** The change is small: a Profile option for `mission assign`, and no new version
+  of the database. The risk is that an agent selects an expensive or an unrestricted Profile. It thus needs a list of
+  the permitted Profiles in the Mission. Until then the coordinator chooses the seats at the start.
+- **An agent that the person started by hand starts a Mission, with the person as the parent.** The change is only in
+  `mission start` and its texts. A pane that a different agent made must stay refused, or the depth limit has no effect.
+  An agent of a Profile that did not report its session yet must also stay refused, and can try again.
+- **The coordinator is lost.** Its Missions can get a different parent agent today. To give them to the person is not
+  decided.
+- **The coordinator asks the person with a command**, as a lead does with `mission report --kind question`. The question
+  would then be an item of Needs You, also while its Missions run.
 
 ## Verification
 
