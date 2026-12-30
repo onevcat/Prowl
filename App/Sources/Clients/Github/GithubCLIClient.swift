@@ -211,6 +211,9 @@ struct GithubCLIClient: Sendable {
   var authStatus: @Sendable () async throws -> GithubAuthStatus?
   var rateLimitBlocks: @Sendable () async -> AsyncStream<[GithubRateLimitBlock]>
   var retryRateLimitedRequests: @Sendable () async -> Void
+  var reportQuery: @Sendable (String, String, GithubAccountOverride?) async throws -> String = { _, _, _ in
+    throw GithubCLIError.unavailable
+  }
   /// Asks `glab` for the GitLab hosts it is signed in to, and remembers them in `GitlabHosts`.
   var gitlabStatus: @Sendable () async -> GitlabCLIStatus = { .notInstalled }
   /// Does the same only while no host is known, and returns whether that found one.
@@ -242,7 +245,16 @@ extension GithubCLIClient: DependencyKey {
       authStatusSnapshot: authStatusSnapshotFetcher(shell: shell, resolver: resolver, gate: gate),
       authStatus: authStatusFetcher(shell: shell, resolver: resolver, gate: gate),
       rateLimitBlocks: { await gate.blocks() },
-      retryRateLimitedRequests: { await gate.retryNow() }
+      retryRateLimitedRequests: { await gate.retryNow() },
+      reportQuery: { host, query, account in
+        try await withExpectedGithubAccount(
+          shell: shell, resolver: resolver, gate: gate, host: host, accountOverride: account
+        ) {
+          try await runGh(
+            shell: shell, resolver: resolver, gate: gate,
+            arguments: ["api", "graphql", "--hostname", host, "-f", "query=\(query)"], repoRoot: nil)
+        }
+      }
     )
   }
 

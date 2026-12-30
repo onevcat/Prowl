@@ -19,7 +19,7 @@ final class MissionTeamFixture {
   /// As in the app, so a command passes the boundaries of Missions first.
   private var router: CLICommandRouter?
   private var missionGuard: MissionCommandGuard?
-  private var worktrees: [Worktree] = []
+  private(set) var worktrees: [Worktree] = []
   let profile: AgentProfile
 
   let person = UUID()
@@ -383,7 +383,11 @@ final class MissionTeamFixture {
         return binding
       },
       available: { [unowned self] in agentID($0.surfaceID) != nil },
-      facts: { [unowned self] _ in currentFacts },
+      facts: { [unowned self] _ in
+        .init(
+          facts: currentFacts, branch: worktrees[0].name, worktree: try? CoordinationStore.currentWorktree(worktrees[0])
+        )
+      },
       flags: flags, missionCaller: { try? missionGuard.caller($0) },
       personText: { [unowned self] in personText[$0] })
     self.taskHandler = taskHandler

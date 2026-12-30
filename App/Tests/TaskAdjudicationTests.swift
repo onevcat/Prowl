@@ -177,7 +177,7 @@ struct TaskAdjudicationTests {
         store.surfaceClosed(surfaceID: worker.surfaceID)
         storage.locateInbox(agentID: "worker", at: nil)
         await Task.yield()
-        return TaskFacts()
+        return .init()
       })
     let response = await handler.handle(
       envelope: .init(output: .json, command: .task(.init(action: .done, id: id, assignment: 1, summary: "answer"))),
@@ -874,7 +874,7 @@ struct TaskAdjudicationTests {
       resolveCaller: { _ in .init(worktreeID: "wt", surfaceID: worker.surfaceID) }, queue: queue,
       facts: { _ in
         _ = try? store.reviewTask(.init(action: .cancel, id: id, assignment: 1), caller: giver)
-        return TaskFacts()
+        return .init()
       })
     try queue.enqueue(.init(id: id, sender: "lead", target: pane, text: "pointer", isTask: true))
     let response = await handler.handle(
@@ -951,8 +951,8 @@ struct TaskAdjudicationTests {
     reader.report = { outcome, _ in reports.withValue { $0.append(outcome) } }
     reader.timeout = .zero
     reader.measure = { _ in
-      for await result in responses { return result }
-      return TaskFacts(head: "too late", changedFiles: 0)
+      for await result in responses { return .init(facts: result) }
+      return .init(facts: TaskFacts(head: "too late", changedFiles: 0))
     }
     let facts = await reader.read(FileManager.default.temporaryDirectory)
     #expect(facts == TaskFacts())
@@ -967,7 +967,7 @@ struct TaskAdjudicationTests {
     for (sample, expected) in cases {
       let reports = LockIsolated<[TaskFactReader.Outcome]>([])
       var reader = TaskFactReader()
-      reader.measure = { _ in sample }
+      reader.measure = { _ in .init(facts: sample) }
       reader.report = { outcome, elapsed in
         #expect(elapsed >= .zero)
         reports.withValue { $0.append(outcome) }
@@ -999,8 +999,9 @@ struct TaskFactTests {
       },
       runLoginImpl: { _, _, _, _ in ShellOutput(stdout: "", stderr: "", exitCode: 0) })
     let client = GitClient(shell: shell, resolveGit: { _ in .testExecutable })
-    let facts = await TaskFactReader.sample(at: FileManager.default.temporaryDirectory, using: client)
-    #expect(facts == TaskFacts(head: committed, changedFiles: 0))
+    let reading = await TaskFactReader.sample(at: FileManager.default.temporaryDirectory, using: client)
+    #expect(reading.facts == TaskFacts(head: committed, changedFiles: 0))
+    #expect(reading.branch == "main")
     #expect(calls.value == 1)
   }
 
@@ -1014,9 +1015,9 @@ struct TaskFactTests {
         },
         runLoginImpl: { _, _, _, _ in ShellOutput(stdout: "", stderr: "", exitCode: 0) })
       let client = GitClient(shell: shell, resolveGit: { _ in .testExecutable })
-      let facts = await TaskFactReader.sample(at: FileManager.default.temporaryDirectory, using: client)
-      #expect(facts.head == nil)
-      if output == nil { #expect(facts.changedFiles == nil) }
+      let reading = await TaskFactReader.sample(at: FileManager.default.temporaryDirectory, using: client)
+      #expect(reading.facts.head == nil)
+      if output == nil { #expect(reading.facts.changedFiles == nil) }
     }
   }
 
