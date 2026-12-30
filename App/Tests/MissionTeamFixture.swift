@@ -26,6 +26,7 @@ final class MissionTeamFixture {
   let clock = TestClock()
   var currentFacts = TaskFacts()
   var samplesGit = true
+  var duringSample: (TaskFactReader.CanExtend?) -> Void = { _ in }
   var fault: Fault?
   var trustQuestion: FolderTrustQuestion?
   var undetected: Set<UUID> = []
@@ -337,6 +338,14 @@ final class MissionTeamFixture {
       resolveClose: { _ in [] })
   }
 
+  private func sample(_ canExtend: TaskFactReader.CanExtend?) -> TaskFactReader.Reading {
+    duringSample(canExtend)
+    guard samplesGit else { return .init() }
+    return .init(
+      facts: currentFacts, branch: worktrees[0].name, worktree: try? CoordinationStore.currentWorktree(worktrees[0])
+    )
+  }
+
   private func connect() {
     queue.isResuming = { [unowned self] in waiting[$0] != nil }
     store.memberActivity = { [unowned self] in
@@ -367,12 +376,7 @@ final class MissionTeamFixture {
         return binding
       },
       available: { [unowned self] in agentID($0.surfaceID) != nil },
-      facts: { [unowned self] _ in
-        guard samplesGit else { return .init() }
-        return .init(
-          facts: currentFacts, branch: worktrees[0].name, worktree: try? CoordinationStore.currentWorktree(worktrees[0])
-        )
-      },
+      facts: { [unowned self] _, canExtend in sample(canExtend) },
       flags: flags, missionCaller: { try? missionGuard.caller($0) },
       personText: { [unowned self] in personText[$0] })
     self.taskHandler = taskHandler

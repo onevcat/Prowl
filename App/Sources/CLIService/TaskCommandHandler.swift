@@ -32,7 +32,8 @@ final class TaskCommandHandler: CommandHandler {
   private let queue: HeldMessageQueue
   private let moveTarget: @MainActor (String) throws -> AgentDispatchBinding
   private let available: @MainActor (AgentDispatchBinding) -> Bool
-  private let facts: @MainActor (TabTarget) async -> TaskFactReader.Reading
+  typealias ReadFacts = @MainActor (TabTarget, TaskFactReader.CanExtend?) async -> TaskFactReader.Reading
+  private let facts: ReadFacts
   /// Nil when Prowl cannot read who runs the command.
   private let missionCaller: @MainActor (CLICommandContext) -> MissionCaller?
   /// The time of the text of the person that started the present turn of a pane, or that came in it.
@@ -46,7 +47,7 @@ final class TaskCommandHandler: CommandHandler {
       throw TaskReviewFailure.invalidTarget
     },
     available: @escaping @MainActor (AgentDispatchBinding) -> Bool = { _ in false },
-    facts: @escaping @MainActor (TabTarget) async -> TaskFactReader.Reading = { _ in .init() },
+    facts: @escaping ReadFacts = { _, _ in .init() },
     flags: FeatureFlags = .init(environment: [:]),
     missionCaller: @escaping @MainActor (CLICommandContext) -> MissionCaller? = { _ in nil },
     personText: @escaping @MainActor (UUID) -> Date? = { _ in nil }
@@ -360,7 +361,7 @@ final class TaskCommandHandler: CommandHandler {
       let target = try store.readableTask(id: input.id, party: caller).binding?.target,
       store.canMeasureFacts(for: input.id)
     {
-      measured = await facts(target).facts
+      measured = await facts(target, nil).facts
     } else {
       measured = nil
     }
@@ -455,7 +456,11 @@ final class TaskCommandHandler: CommandHandler {
       isReport ? binding.task?.mission.flatMap { try? store.coordination?.missionHumanInputVersion(of: $0) } : nil
     if item.record.state == .pending {
       if store.canMeasureFacts(for: input.id) {
-        measured = await facts(binding.target)
+        var canExtend: TaskFactReader.CanExtend?
+        if isReport, input.action == .done, binding.task?.giver == TaskParty.person.stored {
+          canExtend = { [store, id = input.id] in store.canMeasureFacts(for: id) }
+        }
+        measured = await facts(binding.target, canExtend)
       } else {
         TaskFactReader.log(.closing, elapsed: .zero)
       }

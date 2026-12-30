@@ -173,7 +173,8 @@ struct TaskAdjudicationTests {
     let handler = TaskCommandHandler(
       store: store, resolveCaller: { _ in .init(worktreeID: "wt", surfaceID: worker.surfaceID) },
       senderLabel: { _ in "Worker (p7)" },
-      facts: { _ in
+      facts: { _, canExtend in
+        #expect(canExtend == nil)
         store.surfaceClosed(surfaceID: worker.surfaceID)
         storage.locateInbox(agentID: "worker", at: nil)
         await Task.yield()
@@ -872,7 +873,8 @@ struct TaskAdjudicationTests {
     let handler = TaskCommandHandler(
       store: store,
       resolveCaller: { _ in .init(worktreeID: "wt", surfaceID: worker.surfaceID) }, queue: queue,
-      facts: { _ in
+      facts: { _, canExtend in
+        #expect(canExtend == nil)
         _ = try? store.reviewTask(.init(action: .cancel, id: id, assignment: 1), caller: giver)
         return .init()
       })
@@ -980,6 +982,74 @@ struct TaskAdjudicationTests {
 }
 
 struct TaskFactTests {
+  @MainActor
+  @Test func extendedSamplesStillTimeOutAndShareTheFourSlots() async {
+    let clock = TestClock()
+    let (responses, completion) = AsyncStream<TaskFacts>.makeStream()
+    defer { completion.finish() }
+    let (starts, started) = AsyncStream<Void>.makeStream()
+    var start = starts.makeAsyncIterator()
+    defer { started.finish() }
+    let reports = LockIsolated<[TaskFactReader.Outcome]>([])
+    var reader = TaskFactReader()
+    reader.report = { outcome, _ in reports.withValue { $0.append(outcome) } }
+    reader.measure = { _ in
+      started.yield()
+      for await result in responses { return .init(facts: result) }
+      return .init()
+    }
+    let url = FileManager.default.temporaryDirectory
+    for _ in 0..<4 {
+      let sample = Task { await reader.reading(url, canExtend: { true }, clock: clock) }
+      _ = await start.next()
+      await clock.advance(by: .milliseconds(439))
+      #expect(reports.value.isEmpty)
+      await clock.advance(by: .milliseconds(1))
+      #expect(await sample.value.facts == TaskFacts())
+      #expect(reports.value == [.timeout])
+      reports.setValue([])
+    }
+    let result = await reader.read(url)
+    #expect(result == TaskFacts())
+    #expect(reports.value == [.capacity])
+  }
+
+  @MainActor
+  @Test(arguments: [false, true])
+  func aReportCanFinishTheSameProbeAfterTheFirstDeadline(closing: Bool) async {
+    let clock = TestClock()
+    let calls = LockIsolated(0)
+    let (starts, started) = AsyncStream<Void>.makeStream()
+    defer { started.finish() }
+    let finish = clock.now.advanced(by: .milliseconds(330))
+    var reader = TaskFactReader()
+    reader.measure = { _ in
+      calls.withValue { $0 += 1 }
+      started.yield()
+      try? await clock.sleep(until: finish)
+      return .init(facts: .init(head: "abc", changedFiles: 0))
+    }
+    var checks = 0
+    let sample = Task {
+      await reader.reading(
+        FileManager.default.temporaryDirectory,
+        canExtend: {
+          checks += 1
+          return !closing
+        }, clock: clock)
+    }
+    var start = starts.makeAsyncIterator()
+    _ = await start.next()
+    await clock.advance(by: .milliseconds(219))
+    #expect(checks == 0)
+    await clock.advance(by: .milliseconds(1))
+    #expect(checks == 1)
+    await clock.advance(by: .milliseconds(220))
+    let result = await sample.value
+    #expect(result.facts.head == (closing ? nil : "abc"))
+    #expect(calls.value == 1)
+  }
+
   @Test func aCommitBetweenGitCommandsCannotMakeThePreviousVersionLookClean() async {
     let previous = String(repeating: "a", count: 40)
     let committed = String(repeating: "b", count: 40)

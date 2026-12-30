@@ -25,6 +25,7 @@ nonisolated struct TaskFactReader: Sendable {
 
   var report: @Sendable (Outcome, Duration) -> Void = TaskFactReader.log
   private let active = LockIsolated(0)
+  typealias CanExtend = @MainActor @Sendable () -> Bool
   var timeout: Duration = .milliseconds(220)
   struct Reading: Sendable {
     var facts = TaskFacts()
@@ -45,8 +46,10 @@ nonisolated struct TaskFactReader: Sendable {
     await reading(url).facts
   }
 
-  func reading(_ url: URL) async -> Reading {
-    let start = ContinuousClock.now
+  func reading(
+    _ url: URL, canExtend: CanExtend? = nil, clock: some Clock<Duration> = ContinuousClock()
+  ) async -> Reading {
+    let start = clock.now
     guard
       active.withValue({ count in
         guard count < 4 else { return false }
@@ -54,7 +57,7 @@ nonisolated struct TaskFactReader: Sendable {
         return true
       })
     else {
-      report(.capacity, start.duration(to: .now))
+      report(.capacity, start.duration(to: clock.now))
       return .init()
     }
     // Only report the winning result. A Git command can outlive the deadline.
@@ -69,7 +72,14 @@ nonisolated struct TaskFactReader: Sendable {
         }
       }
       let timer = Task {
-        do { try await Task.sleep(for: timeout) } catch { return }
+        do {
+          let deadline = start.advanced(by: timeout)
+          try await clock.sleep(until: deadline, tolerance: nil)
+          // A close gives a pending answer 300 ms. Check again before waiting on the same probe.
+          if let canExtend, await canExtend() {
+            try await clock.sleep(until: deadline.advanced(by: timeout), tolerance: nil)
+          }
+        } catch { return }
         finish(nil)
       }
       Task.detached {
@@ -79,7 +89,7 @@ nonisolated struct TaskFactReader: Sendable {
         finish(facts)
       }
     }
-    report(sample.map { Outcome.sampled($0.facts) } ?? .timeout, start.duration(to: .now))
+    report(sample.map { Outcome.sampled($0.facts) } ?? .timeout, start.duration(to: clock.now))
     return sample ?? .init()
   }
 }
