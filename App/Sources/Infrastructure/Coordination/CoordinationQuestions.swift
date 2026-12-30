@@ -246,7 +246,10 @@ extension CoordinationStore {
     return unanswered
   }
 
-  func replyToQuestion(id: String, by agent: String, sender: String, text: String) throws -> QuestionReceipt {
+  /// `isKnown`: the asker passes the answer on itself, so it gets no line about it.
+  func replyToQuestion(
+    id: String, by agent: String, sender: String, text: String, isKnown: Bool = false
+  ) throws -> QuestionReceipt {
     let original = try question(id: id)
     let receipt = try original.reply(by: agent)
     if let previous = original.replyID {
@@ -263,7 +266,7 @@ extension CoordinationStore {
     let late = receipt.sentAsMessage == true
     var item = InboxItem(
       id: UUID().uuidString, kind: late ? .message : .reply, sender: sender,
-      senderAgentID: agent == Self.personID ? nil : agent, wake: true)
+      senderAgentID: agent == Self.personID ? nil : agent, wake: !isKnown)
     item.question = receipt
     var withdrawals: [TaskNotice] = []
     try writeBody(text) { name in
@@ -273,6 +276,9 @@ extension CoordinationStore {
       try requireChange()
       try event(late ? "question.late" : "question.answered", id: id, actor: Self.actor)
       try insertInbox(item, for: original.asker, name: name, actor: Self.actor)
+      if isKnown, let read = CoordinationMachine.advance(item, to: .read) {
+        try saveInboxState(read, actor: Self.actor)
+      }
       if !late {
         let missions = try [original.asker, agent].compactMap { try missionMember(agentID: $0)?.missionID }
         for mission in Set(missions) { try recordProgress(in: mission) }
@@ -282,7 +288,7 @@ extension CoordinationStore {
       }
     }
     withdrawals.forEach(offerQuestion)
-    offerQuestion(TaskNotice(recipient: original.asker, item: item, body: text))
+    if !isKnown { offerQuestion(TaskNotice(recipient: original.asker, item: item, body: text)) }
     return receipt
   }
 

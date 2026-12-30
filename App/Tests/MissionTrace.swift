@@ -51,7 +51,8 @@ private final class MissionTracePlayer {
   /// These steps add no event to the log of the team.
   static let silentSteps: Set = [
     "type", "end", "ask", "reply", "forward", "message", "read", "refused", "refuse-accept", "stale", "abandon",
-    "self-accept", "think", "limit", "allow", "refuse", "shell", "other", "workflow", "fill", "refuse-close", "archive",
+    "self-accept", "self-answer", "think", "limit", "allow", "refuse", "shell", "other", "workflow", "fill",
+    "refuse-close", "archive",
     "tell", "stays", "paused-child", "permission", "prompt-again", "stranger",
   ]
 
@@ -316,7 +317,7 @@ private final class MissionTracePlayer {
 
   private func playSilent(_ step: [String]) async throws {
     switch step[0] {
-    case "ask", "reply", "forward", "limit": try await playQuestion(step)
+    case "ask", "self-answer", "reply", "forward", "limit": try await playQuestion(step)
     case "end":
       working.remove(try pane(step[1]))
       try team.store.turnEnded(for: agent(step[1]))
@@ -473,7 +474,18 @@ private final class MissionTracePlayer {
     switch step[0] {
     case "ask":
       #expect(await team.run(.message(.init(kind: .question, text: "Which one?")), from: lead).ok)
-      ids[step[1]] = try receive(.question, by: "parent").id
+      ids[step[1]] =
+        parent == team.person
+        ? try #require(try team.store.needsYou().first).id : try receive(.question, by: "parent").id
+    case "self-answer":
+      let input = MissionReplyInput(id: try #require(ids[step[1]]), text: "Blue", fromPerson: true)
+      #expect(await team.run(.reply(input), from: lead).error?.code == CLIErrorCode.missionNotPermitted)
+      #expect(try team.store.needsYou().map(\.id) == [input.id])
+    case "reply" where step.last == "lead":
+      team.personText[lead] = .now
+      let input = MissionReplyInput(id: try #require(ids[step[1]]), text: "Blue", fromPerson: true)
+      #expect(await team.run(.reply(input), from: lead).ok)
+      #expect(try team.store.needsYou().isEmpty && team.store.unreadInbox(for: agent("lead")).isEmpty)
     case "reply":
       let id = try #require(ids[step[1]])
       #expect(await team.run(.reply(.init(id: id, text: "Blue")), from: parent).ok)

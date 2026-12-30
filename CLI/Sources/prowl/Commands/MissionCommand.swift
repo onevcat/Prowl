@@ -302,10 +302,15 @@ struct MissionCommand: ParsableCommand {
   struct Reply: ParsableCommand {
     static let configuration = CommandConfiguration(
       abstract: "Answer a question of the lead of a Mission that you started.",
-      discussion: "To pass the question up, use prowl message --forward <question-id>.")
+      discussion: """
+        To pass the question up, use prowl message --forward <question-id>.
+        The person answers a question to them in the app, or in the pane of the lead that asked. The lead then pipes \
+        the words of the person to this command with --from-person.
+        """)
 
     @Argument(help: "Question ID.") var id: String
     @Option(help: "A file with the answer, or '-' for stdin.") var text: String
+    @Flag(help: "The person answered your question in this pane. Only for the lead that asked.") var fromPerson = false
     @OptionGroup var options: GlobalOptions
 
     func run() throws {
@@ -313,7 +318,8 @@ struct MissionCommand: ParsableCommand {
     }
 
     func makeInput(read: MissionText.Read = { try MissionText.read($0, option: $1) }) throws -> MissionReplyInput {
-      let input = MissionReplyInput(id: id, text: try read(text, "--text"))
+      let input = MissionReplyInput(
+        id: id, text: try read(text, "--text"), fromPerson: fromPerson ? true : nil)
       try MissionText.check(input.validationErrorMessage)
       return input
     }

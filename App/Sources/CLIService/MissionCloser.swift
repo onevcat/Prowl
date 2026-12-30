@@ -115,10 +115,10 @@ struct MissionCloser {
       guard mission.state != .starting, !isStarting else { throw MissionRefusal.wrongState(.starting) }
       return try self.openWork(of: mission, in: scope(of: mission))
     }
-    // The lead often works for some seconds after its report.
+    // The lead often works for some seconds after its report, and the person often typed the decision in its pane.
     try await MissionOpenWork.wait(clock: clock) {
       let work = try openWork()
-      return !work.isEmpty && work.allSatisfy { $0.kind == .pane && $0.reasons == [.agentActive] }
+      return !work.isEmpty && work.allSatisfy { $0.kind == .pane && Self.endsSoon($0.reasons ?? []) }
     }
     let work = try openWork()
     guard work.isEmpty else {
@@ -143,6 +143,10 @@ struct MissionCloser {
     scopes.flatMap(\.runs).forEach(cancelRun)
     for entry in scopes.flatMap(\.panes) { closePane(entry.pane.id) }
     return scopes.flatMap(\.openPanes).map(\.pane.id)
+  }
+
+  private static func endsSoon(_ reasons: [WorktreeProtectedPane.Reason]) -> Bool {
+    !reasons.isEmpty && Set(reasons).isSubset(of: [.agentActive, .recentInput])
   }
 
   private static func advice(for work: [MissionOpenWorkItem], to closer: MissionParent) -> String {
