@@ -152,7 +152,14 @@ def private_bundle(source, root, background=True):
         (root / "logs/domain").write_text(domain)
         yield app
     finally:
-        remove_private_bundle(domain, preferences, app, cache)
+        # A second failure during cleanup must not let --all start another copy after activation.
+        interrupted = isinstance(sys.exc_info()[1], CameToFront)
+        try:
+            remove_private_bundle(domain, preferences, app, cache)
+        except Exception as error:
+            if interrupted:
+                raise CameToFront(root / "logs/app.log") from error
+            raise
 
 
 def compile_stub(path):

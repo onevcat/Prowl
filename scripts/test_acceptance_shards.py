@@ -129,6 +129,28 @@ class TestManifest(unittest.TestCase):
                      redirect_stdout(io.StringIO()), self.assertRaises(expected):
                     run.run_scenario(None, Path(tmp), None, {}, "two-workers", None, False)
 
+    def test_a_failed_bundle_removal_cannot_hide_an_activation(self):
+        for front in (True, False):
+            with self.subTest(front=front), tempfile.TemporaryDirectory() as tmp:
+                instance = Mock(interrupted_a_person=front, logs=Path(tmp))
+                instance.stop.side_effect = TimeoutError("quit failed")
+                with patch.object(run, "compile_stub"), patch.object(run, "Replay"), \
+                     patch.object(run, "Instance", return_value=instance), \
+                     patch.object(run, "Path", wraps=Path) as path, \
+                     patch.object(run.subprocess, "check_output", return_value=tmp), \
+                     patch.object(run.subprocess, "run"), \
+                     patch.object(run, "remove_private_bundle", side_effect=OSError("cleanup failed")) as remove, \
+                     redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    path.side_effect = lambda value: Path(tmp) / value
+                    path.home.return_value = Path(tmp)
+                    with self.assertRaises(run.CameToFront if front else AssertionError) as caught:
+                        run.run_pack(Path("Debug.app"), ["two-workers"], every=True)
+                    expected = 1 if front else len(run.plan(["two-workers"], every=True)["two-workers"])
+                    self.assertEqual(instance.stop.call_count, expected)
+                    self.assertEqual(remove.call_count, expected)
+                    if front:
+                        self.assertIsInstance(caught.exception.__cause__, OSError)
+
     def test_a_failed_quit_cannot_start_another_run_after_a_signal(self):
         child = """
 from contextlib import contextmanager
