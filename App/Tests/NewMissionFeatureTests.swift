@@ -240,6 +240,63 @@ struct NewMissionFeatureTests {
     #expect(form.canStart)
   }
 
+  @Test func withoutAProfileForACoordinatorTheWorktreeCanStillBeChosen() async throws {
+    let runtime = try #require(AgentProfileRuntime.allCases.first { !AgentRuntimeAdapterRegistry.canResume($0) })
+    let other = AgentProfile(name: "Other", runtime: runtime)
+    setProfiles([other])
+    let form = NewMissionFeature.State(repositories: [], currentWorktree: Self.worktree, text: "Fix it")
+    #expect(form.profiles.isEmpty && !form.canStart)
+    let store = TestStore(initialState: form) { NewMissionFeature() }
+    store.exhaustivity = .off
+    await store.send(.binding(.set(\.usesCurrentWorktree, true))).finish()
+    // The menu is now in the options, so they are open.
+    #expect(store.state.profile == other && store.state.canStart && store.state.showsOptions)
+  }
+
+  @Test func theChoiceOfTheWorktreeDropsTheAnswersForTheOtherPlace() async {
+    setProfiles([Self.codex])
+    var form = NewMissionFeature.State(repositories: [], currentWorktree: Self.worktree, text: "Fix it")
+    (form.asksTrust, form.lacksNetwork) = (true, true)
+    let store = TestStore(initialState: form) {
+      NewMissionFeature()
+    } withDependencies: {
+      // The answers for the new place do not come.
+      $0[TerminalClient.self].asksNewMissionTrust = { _, _ in await Self.wait() }
+      $0[TerminalClient.self].lacksNetwork = { _, _ in await Self.wait() }
+    }
+    store.exhaustivity = .off
+    let first = await store.send(.binding(.set(\.usesCurrentWorktree, true))) {
+      ($0.asksTrust, $0.lacksNetwork, $0.showsOptions) = (false, false, true)
+    }
+    await first.cancel()
+  }
+
+  private nonisolated static func wait() async -> Bool {
+    try? await Task.sleep(for: .seconds(60))
+    return true
+  }
+
+  @Test func aQuickStartOfALeadKeepsTheFormForASecondPress() async {
+    setProfiles([Self.claude])
+    let (clock, starts) = (TestClock(), LockIsolated(0))
+    let store = makeStore(.init(repositories: [], currentWorktree: Self.worktree, text: "Fix it")) {
+      $0.startMission = { _ in
+        starts.withValue { $0 += 1 }
+        return .started(Self.pane)
+      }
+    }
+    store.dependencies.continuousClock = clock
+    await store.send(.newMission(.presented(.binding(.set(\.usesCurrentWorktree, true)))))
+    await store.send(.newMission(.presented(.startTapped)))
+    await store.receive(\.newMission.presented.delegate.startLead)
+    await clock.advance(by: .milliseconds(299))
+    await store.send(.newMission(.presented(.startTapped)))
+    #expect(store.state.newMission?.isStarting == true)
+    await clock.advance(by: .milliseconds(1))
+    await store.receive(\.newMissionStarted)
+    #expect(store.state.newMission == nil && starts.value == 1)
+  }
+
   @Test func theChoiceOfTheWorktreeChecksThatPlace() async {
     setProfiles([Self.codex])
     // Not in its sheet, because the effect of a sheet does not finish.

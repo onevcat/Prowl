@@ -22,7 +22,13 @@ struct NewMissionView: View {
           .fixedSize(horizontal: false, vertical: true)
           .accessibilityIdentifier("new-mission-in-use")
       }
-      if store.profiles.isEmpty { missingProfile } else { options }
+      if store.profiles.isEmpty {
+        // A Profile that cannot be the coordinator can still be a lead.
+        place
+        missingProfile
+      } else {
+        options
+      }
       notes
       if store.endOfPause != nil { pause }
       if let failure = store.failure {
@@ -78,18 +84,22 @@ struct NewMissionView: View {
     }
   }
 
+  @ViewBuilder private var place: some View {
+    if let worktree = store.currentWorktree {
+      Picker("Where", selection: $store.usesCurrentWorktree) {
+        Text("Let the Coordinator Decide").tag(false)
+        Text("Only “\(worktree.shortName)”").tag(true)
+      }
+      .fixedSize()
+      .help("Let a coordinator choose the worktrees, or start one Mission in the worktree that you look at")
+      .accessibilityIdentifier("new-mission-place")
+    }
+  }
+
   private var options: some View {
     DisclosureGroup(isExpanded: $store.showsOptions) {
       VStack(alignment: .leading, spacing: 12) {
-        if let worktree = store.currentWorktree {
-          Picker("Where", selection: $store.usesCurrentWorktree) {
-            Text("Let the Coordinator Decide").tag(false)
-            Text("Only “\(worktree.shortName)”").tag(true)
-          }
-          .fixedSize()
-          .help("Let a coordinator choose the worktrees, or start one Mission in the worktree that you look at")
-          .accessibilityIdentifier("new-mission-place")
-        }
+        place
         Picker(store.leadWorktree == nil ? "Coordinator" : "Lead", selection: profileSelection) {
           ForEach(store.profiles) { profile in
             Text(verbatim: profile.name).tag(Optional(profile.id))
@@ -185,11 +195,13 @@ struct NewMissionView: View {
 
   private var missingProfile: some View {
     notice(
-      Text(
-        """
-        No Agent Profile can be the coordinator. Enable or add one for an agent whose sessions Prowl can continue, \
-        such as Claude Code or Codex.
-        """)
+      store.leadWorktree == nil
+        ? Text(
+          """
+          No Agent Profile can be the coordinator. Enable or add one for an agent whose sessions Prowl can continue, \
+          such as Claude Code or Codex.
+          """)
+        : Text("No Agent Profile is enabled. Enable or add one.")
     ) {
       Button("Open Settings") { store.send(.settingsTapped) }
         .help("Open Agent Profiles in Settings")

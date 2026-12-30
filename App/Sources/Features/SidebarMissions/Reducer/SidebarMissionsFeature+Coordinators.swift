@@ -43,13 +43,13 @@ extension SidebarMissionsFeature {
 
     case .newMission(.presented(.delegate(.start(let request, let retryID)))):
       state.newMissionStart += 1
-      return .run { [start = state.newMissionStart] send in
+      return .run { [start = state.newMissionStart, clock] send in
+        async let shown: Void? = Self.showForm(clock)
         switch await terminalClient.startCoordinator(request, retryID) {
         case .refused(let message, let needsProfile):
           await send(.newMission(.presented(.refused(message, needsProfile: needsProfile))))
         case .saved(let launch):
-          // The second Command-Return of a quick double press must reach the form, not the terminal behind it.
-          try? await clock.sleep(for: .milliseconds(300))
+          _ = await shown
           await send(.newMissionSaved(request, retrying: retryID, start: start))
           guard let pane = await launch() else { return }
           await send(.delegate(.newMissionOpened(pane, start: start)))
@@ -67,17 +67,24 @@ extension SidebarMissionsFeature {
     }
   }
 
+  /// From Start. The second Command-Return of a quick double press must reach the form, not the terminal behind it.
+  private nonisolated static func showForm(_ clock: any Clock<Duration>) async -> Void? {
+    try? await clock.sleep(for: .milliseconds(300))
+  }
+
   /// One Mission in the current worktree, without a coordinator.
   func reduceNewLead(_ state: inout State, _ action: Action) -> Effect<Action> {
     switch action {
     case .newMission(.presented(.delegate(.startLead(let lead)))):
       // The pane of an earlier coordinator does not open over this one.
       state.newMissionStart += 1
-      return .run { send in
+      return .run { [clock] send in
+        async let shown: Void? = Self.showForm(clock)
         switch await terminalClient.startMission(lead) {
         case .refused(let message, let needsProfile):
           await send(.newMission(.presented(.refused(message, needsProfile: needsProfile))))
         case .started(let pane):
+          _ = await shown
           await send(.newMissionStarted(lead, pane))
         }
       }

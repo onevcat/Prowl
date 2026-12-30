@@ -161,7 +161,10 @@ struct NewMissionFeature {
     Reduce { state, action in
       switch action {
       case .binding(\.usesCurrentWorktree):
-        state.failure = nil
+        // The answers for the other place are not true here.
+        (state.failure, state.asksTrust, state.worktreeUser, state.lacksNetwork) = (nil, false, nil, false)
+        // Without a Profile for a coordinator, the choice was outside of the options.
+        state.showsOptions = true
         return .merge(check(state), checkNetwork(state))
 
       case .binding, .delegate:
