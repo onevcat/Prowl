@@ -136,6 +136,24 @@ struct NewMissionFeatureTests {
     #expect(store.state.newMission?.failure != nil)
   }
 
+  @Test func aWorktreeThatIsUsedAtTheStartIsSaidOnce() async {
+    setProfiles([Self.claude])
+    let isUsed = LockIsolated(false)
+    let store = makeStore(.init(repositories: [], currentWorktree: Self.worktree, text: "Fix it")) {
+      $0.missionUsing = { _ in isUsed.value ? "Old" : nil }
+      $0.startMission = { _ in .refused("The Mission m1 uses this worktree. Use --new-worktree.") }
+    }
+    await store.send(.newMission(.presented(.binding(.set(\.usesCurrentWorktree, true)))))
+    await store.receive(\.newMission.presented.checked)
+    // A Mission takes the worktree while the form is open.
+    isUsed.setValue(true)
+    await store.send(.newMission(.presented(.startTapped)))
+    await store.receive(\.newMission.presented.refused)
+    await store.receive(\.newMission.presented.checked)
+    #expect(store.state.newMission?.worktreeUser == "Old" && store.state.newMission?.failure == nil)
+    #expect(store.state.newMission?.canStart == false)
+  }
+
   // MARK: - The start
 
   @Test func aSavedStartClosesTheFormBeforeThePaneOpens() async {
