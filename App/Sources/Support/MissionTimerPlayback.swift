@@ -50,8 +50,14 @@
         read(at: 432_059)
         read(at: 432_060)
         await list.idleClose?.checks[id]?.value
-        list.refresh()
-        guard let kept = list.rows?.first?.closeNotice, kept.blockedReason == MissionIdleHold.noRemote.text else {
+        // Observe the production commit callback. A manual refresh here would hide a missing wake.
+        for _ in 0..<50 {
+          if list.rows?.first?.closeNotice?.blockedReason != nil { break }
+          guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { return }
+        }
+        guard let kept = list.rows?.first?.closeNotice, kept.blockedReason == MissionIdleHold.noRemote.text,
+          list.timers.wakeIn == MissionCloseTimer.day, !list.timers.due.contains(id)
+        else {
           return
         }
         do {

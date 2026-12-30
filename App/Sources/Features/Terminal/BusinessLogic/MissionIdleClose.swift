@@ -61,8 +61,11 @@ final class MissionIdleClose {
           case MissionMergeReason.work, MissionMergeReason.busy: reason = .work
           default: reason = .unavailable
           }
-          try store.updateCloseTimer(of: id) { timer, _ in
-            timer?.retry = .init(date: timers.now().date.addingTimeInterval(MissionCloseTimer.day), reason: reason)
+          // The due timer has no scheduled wake. Notify the list to show the reason and arm the next check.
+          try store.database.transaction {
+            try store.updateCloseTimer(of: id) { timer, _ in
+              timer?.retry = .init(date: timers.now().date.addingTimeInterval(MissionCloseTimer.day), reason: reason)
+            }
           }
         }
       } catch {
