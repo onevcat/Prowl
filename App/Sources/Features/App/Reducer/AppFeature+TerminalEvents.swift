@@ -188,8 +188,8 @@ extension AppFeature {
             attentionEffect(item.notification, state: state) { terminalClient.pane(of: item) }
           })
 
-    case .missionsChanged(let rows):
-      return .send(.repositories(.missions(.rowsChanged(rows))))
+    case .missionsChanged(let rows, let coordinators):
+      return .send(.repositories(.missions(.rowsChanged(rows, coordinators: coordinators))))
 
     case .missionNotice(let notice):
       return attentionEffect(notice.notification, state: state) { notice.agentID.flatMap(terminalClient.agentPane) }

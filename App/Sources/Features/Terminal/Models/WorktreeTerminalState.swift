@@ -378,6 +378,7 @@ final class WorktreeTerminalState {
   /// Who gave each pane its present work (docs-ai 103.039).
   var turnAuthors: [UUID: PaneTurnAuthor] = [:]
   var missionPrompts: [UUID: MissionPromptReminder] = [:]
+  var onPersonInput: ((UUID) -> Void)?
   /// Nil for a pane that has no part in an open Mission.
   var missionPaneRole: (UUID) -> MissionPaneRole? = { _ in nil }
   var commandFinishedWaiters: [UUID: AsyncStream<(exitCode: Int?, durationMs: Int)>.Continuation] = [:]
@@ -610,9 +611,9 @@ final class WorktreeTerminalState {
   }
 
   @discardableResult
-  func sendKeyToken(_ token: String, in surfaceID: UUID) -> Bool {
+  func sendKeyToken(_ token: String, in surfaceID: UUID, origin: TerminalInputOrigin = .interactive) -> Bool {
     guard let surface = surfaceView(for: surfaceID) else { return false }
-    let sent = surface.sendCLIKeyToken(token)
+    let sent = surface.withInputOrigin(origin) { surface.sendCLIKeyToken(token) }
     if sent {
       wakeAgentDetection(forSurfaceID: surface.id)
     }

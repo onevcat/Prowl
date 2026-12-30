@@ -1,0 +1,209 @@
+import Foundation
+import ProwlCLIShared
+import Testing
+
+@testable import Prowl
+
+/// The order, the groups and the mark of the tab of the Missions page (docs-ai 103.045).
+@MainActor
+struct MissionPageTests {
+  nonisolated private static let needsYou = MissionFacts(items: [.question("q", from: .lead)])
+  nonisolated private static let problem = MissionFacts(unseenRoles: ["reviewer"])
+  nonisolated private static let waiting = MissionFacts()
+  nonisolated private static let running = MissionFacts(members: [.init(party: .lead, activity: .init(isWorking: true))]
+  )
+  nonisolated private static let new = MissionFacts(state: .completed)
+  nonisolated private static let done = MissionFacts(state: .completed, isSeen: true)
+
+  nonisolated private static func pause(_ individual: MissionStatusPause.Individual?, all: Bool = false)
+    -> MissionStatusPause
+  {
+    .init(all: all, individual: individual, waitingReports: 0, reason: "Paused.")
+  }
+
+  /// `event` is the number of the last event, so a higher one is later.
+  private func row(
+    _ id: String, _ facts: MissionFacts, event: Int = 0, parent: String? = nil, isLeadWorking: Bool = false,
+    isNewStart: Bool = false
+  ) throws -> MissionRow {
+    MissionRow(
+      id: id, name: "Mission \(id)", worktreeID: "/w", summary: try #require(MissionSummary(facts)), leadPane: nil,
+      agents: [], parentID: parent, lastEvent: .init(sequence: event, time: Date(timeIntervalSince1970: 0)),
+      isLeadWorking: isLeadWorking, isNewStart: isNewStart)
+  }
+
+  private func coordinator(
+    _ id: String, _ state: MissionSummaryState, event: Int = 0, isNewStart: Bool = false
+  ) -> MissionCoordinator {
+    .init(
+      id: id, profileID: nil, runtime: nil, state: state,
+      lastEvent: .init(sequence: event, time: Date(timeIntervalSince1970: 0)), isNewStart: isNewStart)
+  }
+
+  /// The rows from the top, with those of the groups.
+  private func order(_ page: MissionPage) -> [String] {
+    page.groups.flatMap { [$0.id] + $0.children.map(\.id) }
+  }
+
+  // MARK: - Order
+
+  @Test func thePartsHaveTheirOrderAlsoWhenTheirEventsAreOlder() throws {
+    let page = MissionPage(missions: [
+      try row("done", Self.done, event: 8),
+      try row("paused", .init(pause: Self.pause(.person)), event: 7),
+      try row("waiting", Self.waiting, event: 5),
+      try row("running", Self.running, event: 6),
+      try row("new", Self.new, event: 4),
+      try row("problem", Self.problem, event: 3),
+      try row("needsYou", Self.needsYou, event: 2),
+      try row("start", Self.waiting, event: 1, isNewStart: true),
+    ])
+    #expect(order(page) == ["start", "needsYou", "problem", "new", "running", "waiting", "paused", "done"])
+  }
+
+  @Test(arguments: [needsYou, problem, new, running, done, .init(pause: pause(.person))])
+  func theLatestEventIsFirstInAPart(_ facts: MissionFacts) throws {
+    let page = MissionPage(missions: [
+      try row("b", facts, event: 1), try row("c", facts, event: 3), try row("a", facts, event: 2),
+    ])
+    #expect(order(page) == ["c", "a", "b"])
+  }
+
+  /// Running and waiting change with each turn, so they are one part.
+  @Test func aRunningMissionIsNotBeforeAWaitingOne() throws {
+    let page = MissionPage(missions: [
+      try row("running", Self.running, event: 1), try row("waiting", Self.waiting, event: 2),
+    ])
+    #expect(order(page) == ["waiting", "running"])
+  }
+
+  @Test func rowsWithNoEventKeepOneOrder() throws {
+    let rows = [try row("b", Self.waiting), try row("a", Self.waiting)]
+    #expect(order(.init(missions: rows)) == order(.init(missions: rows.reversed())))
+  }
+
+  @Test(arguments: [MissionFacts(), running])
+  func onlyAPauseOfThePersonIsInProgress(_ facts: MissionFacts) throws {
+    func rank(_ pause: MissionStatusPause, _ change: (inout MissionFacts) -> Void = { _ in }) throws -> MissionRank {
+      var facts = facts
+      facts.pause = pause
+      change(&facts)
+      return try row("m", facts).rank
+    }
+    #expect(try rank(Self.pause(.person)) == .paused)
+    #expect(try rank(Self.pause(nil, all: true)) == .paused)
+    #expect(try rank(Self.pause(.automatic)) == .problem)
+    #expect(try rank(Self.pause(.automatic, all: true)) == .problem)
+    // The pause is not the only cause.
+    #expect(try rank(Self.pause(.person)) { $0.items = [.question("q", from: .lead)] } == .needsYou)
+    #expect(try rank(Self.pause(.person)) { $0.unseenRoles = ["reviewer"] } == .problem)
+    #expect(try rank(Self.pause(.person)) { $0.state = .completed } == .new)
+  }
+
+  @Test(arguments: [new, done])
+  func aCompletedMissionWhoseLeadWorksAgainIsInProgress(_ facts: MissionFacts) throws {
+    #expect(try row("m", facts, isLeadWorking: true).rank == .inProgress)
+    #expect(try row("m", facts).rank == (facts.isSeen ? .done : .new))
+    // A prompt still needs the person.
+    var blocked = facts
+    blocked.members = [.init(party: .lead, activity: .init(isWorking: true, isBlocked: true))]
+    #expect(try row("m", blocked, isLeadWorking: true).rank == .needsYou)
+  }
+
+  /// A start that needs the person counts in the mark of the tab, as each other one.
+  @Test func aNewStartIsFirstUntilItNeedsThePerson() throws {
+    let page = MissionPage(
+      missions: [try row("needsYou", Self.needsYou, event: 9), try row("start", Self.waiting, isNewStart: true)],
+      coordinators: [coordinator("coordinator", .running, event: 1, isNewStart: true)])
+    #expect(order(page) == ["coordinator", "start", "needsYou"])
+    #expect(try row("start", Self.needsYou, isNewStart: true).rank == .needsYou)
+    #expect(try row("start", Self.problem, isNewStart: true).rank == .problem)
+    #expect(coordinator("c", .needsYou, isNewStart: true).rank == .needsYou)
+    #expect(coordinator("c", .problem, isNewStart: true).rank == .problem)
+  }
+
+  // MARK: - Groups
+
+  @Test func aGroupHasThePlaceOfItsMostUrgentRowAndTheRootIsFirst() throws {
+    let page = MissionPage(
+      missions: [
+        try row("single", Self.problem, event: 9),
+        try row("seen", Self.done, event: 8, parent: "root"),
+        try row("asks", Self.needsYou, event: 1, parent: "root"),
+        try row("works", Self.running, event: 7, parent: "root"),
+        try row("new", Self.new, event: 6),
+      ], coordinators: [coordinator("root", .waiting, event: 2)])
+    #expect(order(page) == ["root", "asks", "works", "seen", "single", "new"])
+    #expect(page.groups.map(\.id) == ["root", "single", "new"])
+  }
+
+  /// The event of the urgent row counts, and not a later one of a quiet row.
+  @Test func twoGroupsWithTheSamePartCompareTheirUrgentRows() throws {
+    let page = MissionPage(
+      missions: [
+        try row("a", Self.needsYou, event: 1, parent: "first"), try row("b", Self.running, event: 9, parent: "first"),
+        try row("c", Self.needsYou, event: 5, parent: "second"),
+      ], coordinators: [coordinator("first", .waiting, event: 9), coordinator("second", .waiting, event: 5)])
+    #expect(page.groups.map(\.id) == ["second", "first"])
+  }
+
+  @Test func theRootCanBeTheMostUrgentRow() throws {
+    let page = MissionPage(
+      missions: [try row("child", Self.running, event: 2, parent: "root"), try row("new", Self.new, event: 3)],
+      coordinators: [coordinator("root", .needsYou, event: 1)])
+    #expect(page.groups.map(\.id) == ["root", "new"])
+  }
+
+  @Test func aMissionOfThePersonIsTheRootOfItsChildMissions() throws {
+    let page = MissionPage(missions: [
+      try row("grandchild", Self.needsYou, event: 3, parent: "child"),
+      try row("child", Self.waiting, event: 2, parent: "root"),
+      try row("root", Self.waiting, event: 1),
+    ])
+    #expect(page.groups.count == 1)
+    #expect(order(page) == ["root", "grandchild", "child"])
+    // All have one indentation, so a deeper one names its parent.
+    #expect(page.groups[0].children.map(\.parentName) == ["Mission child", nil])
+  }
+
+  @Test func aMissionWhoseParentHasNoRowIsARoot() throws {
+    let page = MissionPage(missions: [try row("m", Self.waiting, parent: "closed")])
+    #expect(order(page) == ["m"] && page.groups[0].children.isEmpty)
+  }
+
+  // MARK: - The tab
+
+  @Test func theTabCountsTheRowsThatNeedThePerson() throws {
+    var two = Self.needsYou
+    two.items.append(.result)
+    let missions = [
+      try row("two", two, parent: "root"), try row("problem", Self.problem),
+      try row("automatic", .init(pause: Self.pause(.automatic))), try row("paused", .init(pause: Self.pause(.person))),
+      try row("new", Self.new),
+    ]
+    #expect(MissionPage(missions: missions, coordinators: [coordinator("root", .waiting)]).tabMark == .needsPerson(3))
+    #expect(MissionPage(missions: missions, coordinators: [coordinator("root", .needsYou)]).tabMark == .needsPerson(4))
+  }
+
+  @Test func theTabHasADotOnlyForAnEndThatThePersonDidNotSee() throws {
+    let quiet = [try row("done", Self.done), try row("running", Self.running)]
+    #expect(MissionPage(missions: quiet).tabMark == nil)
+    #expect(MissionPage(missions: quiet + [try row("new", Self.new)]).tabMark == .new)
+    #expect(MissionPage(missions: []).tabMark == nil)
+  }
+
+  // MARK: - Coordinator
+
+  @Test func theStateOfACoordinator() {
+    func state(_ activity: MemberActivity = .init(), isGone: Bool = false, open: Bool) -> MissionSummaryState {
+      .init(coordinator: activity, isGone: isGone, hasOpenWork: open)
+    }
+    #expect(state(.init(isWorking: true, isBlocked: true), open: false) == .needsYou)
+    #expect(state(.init(isWorking: true), open: false) == .running)
+    #expect(state(open: true) == .waiting)
+    #expect(state(open: false) == .completed)
+    #expect(state(isGone: true, open: true) == .problem)
+    // Nothing waits for it.
+    #expect(state(isGone: true, open: false) == .completed)
+  }
+}
