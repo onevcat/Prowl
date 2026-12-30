@@ -1,4 +1,5 @@
 import Foundation
+import ProwlCLIShared
 
 /// One folder can have more than one path: `/tmp/a` is `/private/tmp/a`, and a person can have links. `pwd` and Git
 /// often give a different one than the path that Prowl has.
