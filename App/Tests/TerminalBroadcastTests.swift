@@ -24,8 +24,8 @@ struct TerminalBroadcastTests {
 
   @Test func aCLIKeyStaysInItsTargetPane() async throws {
     try await withPanes { pair in
-      try #require(pair.state.sendKeyToken("a", in: pair.primary.id, origin: .cli))
-      try #require(pair.state.sendKeyToken("enter", in: pair.primary.id, origin: .cli))
+      try #require(pair.state.sendKeyToken("a", in: pair.primary.id, origin: .targeted))
+      try #require(pair.state.sendKeyToken("enter", in: pair.primary.id, origin: .targeted))
       pair.expectTargetSubmit()
       pair.expectUntouchedDraft()
     }

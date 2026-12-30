@@ -1230,7 +1230,7 @@ struct ProwlApp: App {
           return KeyDeliveryResult(attempted: repeatCount, delivered: 0)
         }
         let delivered = (0..<repeatCount).count { _ in
-          state.sendKeyToken(token, in: target.paneID, origin: .cli)
+          state.sendKeyToken(token, in: target.paneID, origin: .targeted)
         }
         return KeyDeliveryResult(attempted: repeatCount, delivered: delivered)
       }

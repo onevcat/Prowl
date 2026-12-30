@@ -10,7 +10,7 @@ let surfaceLogger = ProwlLogger("Surface")
 nonisolated enum TerminalInputOrigin: Sendable {
   case interactive
   /// Interactive in the addressed pane, but never forwarded to other Canvas cards.
-  case cli
+  case targeted
   case automated
 }
 
