@@ -429,7 +429,8 @@ final class MissionTeamFixture {
     router = CLICommandRouter(
       resolveDispatchCaller: resolveCaller, missionGuard: missionGuard, taskHandler: taskHandler,
       missionHandler: MissionCommandHandler(
-        store: store, flags: flags, team: team, resolveCaller: resolveCaller),
+        store: store, flags: flags, team: team, resolveCaller: resolveCaller,
+        personText: { [unowned self] in personText[$0] }),
       messageHandler: messages)
   }
 

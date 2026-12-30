@@ -16,8 +16,9 @@ decision, a question, a child Mission, a workflow run, and a pane that the close
   unread items.
 - A result that nobody looked at does not protect a pane, as with `worktree archive`. If it did, almost no Mission
   could close directly after its result.
-- **A short wait.** The lead often works for some seconds after its report. When only the turns of agents are open, the
-  close waits for their end, and at most 10 seconds.
+- **A short wait.** The lead often works for some seconds after its report, and the person often typed the decision into
+  its pane ([042](042-decision-through-lead.md)). When only turns of agents and recent input protect the panes, the close
+  waits for their end, and at most 10 seconds. When the person still types then, it is refused.
 - **A shell pane that a member made closes with the Mission.** If it stayed, it would keep the limits of a member that
   is gone. When the close confirmation protects it, it is a `pane` item that names the member.
 - The protection is that of `prowl close`, with its gap: a plain command that reports no progress, for example a build,

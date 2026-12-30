@@ -34,6 +34,9 @@ nonisolated protocol AgentRuntimeAdapter: Sendable {
   /// The option that adds the text of a file to the system prompt. Such text stays after a context
   /// compaction. Nil when the runtime has none.
   var systemPromptFileOption: String? { get }
+  /// The arguments that let the agent run these shell commands, each with any arguments, without a question. They
+  /// count for one process, so a resume needs them again. Empty when the runtime has no such rule.
+  func allowanceArguments(for commands: [String]) -> [String]
   var reasoningEffortSuggestions: [String] { get }
   var modelSuggestions: [String] { get }
 
@@ -51,6 +54,7 @@ nonisolated extension AgentRuntimeAdapter {
   var accountIsolation: AgentProfileHomeRelocation? { nil }
   var signalHooks: AgentSignalHookCapability? { nil }
   var systemPromptFileOption: String? { nil }
+  func allowanceArguments(for commands: [String]) -> [String] { [] }
   var reasoningEffortSuggestions: [String] { [] }
   var modelSuggestions: [String] { [] }
 
@@ -62,6 +66,7 @@ nonisolated extension AgentRuntimeAdapter {
     if let file = request.systemPromptFile, let option = systemPromptFileOption {
       options += [option, AgentProfileLaunchPlanner.pathString(file)]
     }
+    if !request.allowedCommands.isEmpty { options += allowanceArguments(for: request.allowedCommands) }
     if let home = request.dedicatedHome, let accountIsolation {
       options += accountIsolation.arguments(for: home)
     }
@@ -213,6 +218,8 @@ nonisolated struct AgentStartRequest: Equatable, Sendable {
   let dedicatedHome: URL?
   /// Only a runtime with `systemPromptFileOption` uses it.
   let systemPromptFile: URL?
+  /// Only a runtime with `allowanceArguments` uses them.
+  let allowedCommands: [String]
 
   var agent: DetectedAgent { runtime.agent }
 
@@ -221,13 +228,15 @@ nonisolated struct AgentStartRequest: Equatable, Sendable {
     intent: AgentStartIntent,
     configuration: AgentLaunchConfiguration = .init(),
     dedicatedHome: URL? = nil,
-    systemPromptFile: URL? = nil
+    systemPromptFile: URL? = nil,
+    allowedCommands: [String] = []
   ) {
     self.runtime = runtime
     self.intent = intent
     self.configuration = configuration
     self.dedicatedHome = dedicatedHome
     self.systemPromptFile = systemPromptFile
+    self.allowedCommands = allowedCommands
   }
 
   init(
@@ -497,6 +506,13 @@ nonisolated private struct ClaudeCodeRuntimeAdapter: AgentRuntimeAdapter {
     nativeEvents: AgentNativeHookDecoder.nativeEvents(for: .claude)
   )
   let systemPromptFileOption: String? = "--append-system-prompt-file"
+
+  /// One argument: the option takes many values, so a separate value could also take the prompt after it. The rules
+  /// add to those of the person, and a rule of the person that denies or asks wins.
+  func allowanceArguments(for commands: [String]) -> [String] {
+    ["--allowedTools=" + commands.map { "Bash(\($0):*)" }.joined(separator: ",")]
+  }
+
   let reasoningEffortSuggestions = ["low", "medium", "high", "xhigh", "max"]
   let modelSuggestions = [
     "claude-fable-5-2",

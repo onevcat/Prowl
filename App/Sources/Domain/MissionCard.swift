@@ -46,13 +46,27 @@ nonisolated enum MissionCard {
 
   /// The person and the lead often talk in the pane of the lead, so the decision can come there too.
   private static func decision(by parent: MissionParent) -> String {
-    guard parent == .person else { return "Your parent accepts the result, or returns it with a reason." }
+    guard parent == .person else {
+      return
+        "Your parent is a different agent. It accepts the result, or returns it with a reason. When the person accepts "
+        + "the result here, it is not accepted: tell them that your parent decides, and that they can tell it."
+    }
     let version = "<id> --assignment <n> --submission <n>"
     return
       "The person decides about the result, in the app or with a message to you here. When they clearly accept it, run "
       + "`prowl task accept \(version) --from-person`. When they want changes, first pipe their words to "
       + "`prowl task return \(version) --reason - --from-person`. Then do the brief again and send a new result. "
       + "When their answer is not clear, ask them. Never decide for them."
+  }
+
+  private static func answer(by parent: MissionParent) -> String {
+    let approval =
+      "The person approves only in the app: when they approve here, ask them to do it in the bell menu of Prowl."
+    guard parent == .person else { return approval }
+    return
+      "The person can also answer your question here. Then first pipe their exact words, all of them, to "
+      + "`prowl mission reply <question-id> --text - --from-person`. When the answer is not clear, ask them. "
+      + approval
   }
 
   private static func lead(_ mission: MissionRecord) -> [String] {
@@ -83,6 +97,7 @@ nonisolated enum MissionCard {
       decision(by: mission.parent),
       "Ask your parent: prowl mission report --kind question --text - . Add --approval when only the person can "
         + "decide. Tell it about progress: prowl mission report --kind progress --text -",
+      answer(by: mission.parent),
       "When you return a task for the third time, your parent decides. Your return command asks it.",
       "See the members and the tasks: prowl mission status \(mission.id)",
     ]

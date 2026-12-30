@@ -122,7 +122,7 @@ final class AgentDispatchCommandHandler: CommandHandler {
     if interactive {
       // Human input does not assert an outcome for an automation task or create a new one.
       let replaced: AgentReplacedDraftPayload?
-      switch await deliverPrompt(target, deliveryText, policy, .interactive) {
+      switch await deliverPrompt(target, deliveryText, policy, .targeted) {
       case .submitted(let replacedDraft): replaced = replacedDraft
       case .refused(let refusal): return refusalFailure(refusal, target: target)
       case .heldAfterClearing, .notInserted, .notSubmitted:

@@ -26,10 +26,14 @@ interactive. Before `prowl key` or `prowl send` can reach a member pane, the com
 rejects direct input from a known agent (including a parent or another member) or an unknown
 caller. A script in a shell that Prowl treats as the person's shell can therefore delay a close.
 
-Canvas can also forward an interactive key from a primary pane outside the Mission to a member
-pane. The follower does not know the original caller. It counts that input as human input even
-if an agent sent the key to the primary pane. This conservative rule applies to the activity
-versions, not to the separate check for a decision [through the lead](042-decision-through-lead.md).
+Canvas mirrors the keyboard and single keys of a phone from the primary pane. A CLI command
+addresses a single pane, so `prowl key` and `prowl send` stay in that pane even when Canvas
+broadcasting is active. A message or a shell command from a phone also has one target, so its
+text, its Enter and the keys that clear a draft before it stay there. The same rule applies to
+Enter after a paste confirmation. The target keeps its
+usual input accounting. Other panes keep their drafts and receive no submission.
+`TerminalBroadcastTests` covers these cases. Neither activity version proves a decision
+[through the lead](042-decision-through-lead.md).
 
 For the direct command boundary, see `MissionCommandGuardTests`:
 `eachPathIntoAMemberIsClosedForOtherAgents`, `aMemberReachesItsMissionOnlyWithMessages`, and

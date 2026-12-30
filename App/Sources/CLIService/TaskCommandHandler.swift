@@ -8,8 +8,11 @@ nonisolated enum PersonDecisionRefusal {
     + "add --from-person to the command and run it again."
   static let notLead =
     "Only the lead of a Mission uses --from-person, in its own pane and for the result of its own brief."
-  static let agentGiver =
-    "An agent gave this work, so that agent decides about the result. The person can tell it the decision."
+  /// `giver` starts the sentence. See `CoordinationStore.title(ofAgent:)`.
+  static func agentGiver(_ giver: String) -> String {
+    "\(giver) gave this work, so that agent decides about the result, and not the person here. "
+      + "Tell the person that, and that they can tell that agent their decision."
+  }
   static let noText =
     "The person typed nothing in this turn, so there is no decision to pass on. " + ask
   static let earlyText =
@@ -115,9 +118,9 @@ final class TaskCommandHandler: CommandHandler {
           "This pane does not hold the task. It may have moved to another agent. Stop working on it.")
       }
       if input.action == .accept || input.action == .return, input.fromPerson != true,
-        let brief = briefOfLead(input.id, context: context), brief.task.giver == TaskParty.person.stored
+        let brief = briefOfLead(input.id, context: context)
       {
-        return failure(CLIErrorCode.dispatchSourceMismatch, PersonDecisionRefusal.flag)
+        return failure(CLIErrorCode.dispatchSourceMismatch, agentGiver(of: brief.task) ?? PersonDecisionRefusal.flag)
       }
       return failure(CLIErrorCode.dispatchSourceMismatch, callerHint)
     } catch AgentDispatchStoreError.alreadyCompleted {
@@ -275,6 +278,13 @@ final class TaskCommandHandler: CommandHandler {
     return (item.record, task)
   }
 
+  /// Nil when the person gave the brief.
+  private func agentGiver(of task: AgentDispatchBinding.Assignment) -> String? {
+    guard task.giver != TaskParty.person.stored else { return nil }
+    return PersonDecisionRefusal.agentGiver(
+      task.giverAgentID.flatMap { store.coordination?.title(ofAgent: $0) } ?? "A different agent")
+  }
+
   /// The person read the result in the pane of the lead and typed there. Prowl does not know what the text means, so
   /// the lead says it with the flag. But a turn of the person is not sufficient: the person can ask for the work, and
   /// the lead can finish, submit and accept it in that same turn.
@@ -283,7 +293,7 @@ final class TaskCommandHandler: CommandHandler {
     guard let (record, task) = briefOfLead(input.id, context: context) else {
       throw refuse(PersonDecisionRefusal.notLead)
     }
-    guard task.giver == TaskParty.person.stored else { throw refuse(PersonDecisionRefusal.agentGiver) }
+    if let message = agentGiver(of: task) { throw refuse(message) }
     // The review itself reports an old version, and it answers a retry of the same decision.
     guard case .completed(_, _, _, _, let submitted) = record, task.decision == nil,
       input.assignment == task.assignment, input.submission == task.number

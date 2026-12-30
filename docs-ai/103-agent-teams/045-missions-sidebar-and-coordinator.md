@@ -346,6 +346,34 @@ Claude Code asks in each folder that it does not trust, and nobody but the perso
 
 Prowl does not write to the trust list of a runtime and does not type the answer.
 
+### Commands without a question
+
+In the manual mode of Claude Code, and in Codex with `on-request` and no network in its sandbox, the runtime asks the
+person at each `prowl` command. A lead with one small brief asked three times in Claude Code and four times in Codex
+(2026-12-30, real panes). Nobody may look at that pane. onevcat, 2026-12-30: an agent does its work by itself as far as
+possible, with no action of a person.
+
+Thus Prowl gives Claude Code a rule (`--allowedTools`) at each launch of a member of a Mission. It has the four groups
+that the card and the lines of Prowl name:
+
+| Group | Why |
+| --- | --- |
+| `prowl mission`, `prowl task` | The work itself: read, give, decide, report |
+| `prowl inbox` | A result comes to the inbox of its giver. Without it, a lead asks the person once for each result of a member (found in a real pane) |
+| `prowl message` | Information and questions to a different agent. Prowl refuses an agent outside the Mission |
+
+- **It counts for one process.** Prowl changes no settings file. Claude Code does not keep the rule for a resumed
+  session, so a resume and a new session of a member get it again. An agent that the person starts does not get it.
+- **It is about these groups only.** `prowl send` and `prowl key` still ask, because they type into other panes. A
+  second command after `;`, `&&` or a line break, a command substitution, and an output to a file ask too. A brief from
+  a heredoc or a pipe from `printf` does not. An agent can also put a `prowl` command and a different command on one
+  line. Then the manual mode asks for the different command, as it always does.
+- **The settings of the person win.** A rule that denies `prowl` commands, or asks for them, keeps its effect.
+- **`prowl mission` includes `start` and `close`.** The rule only removes the question of the runtime. Prowl still
+  checks the seat of the caller for each command, so a member cannot do more than before.
+- B18b gives the coordinator the same rule, with `prowl worktree list` and `prowl profiles list`.
+- Codex has no such rule for one launch. A different way for it follows in its own change.
+
 ## Open items
 
 - **A lead adds seats after its start.** The change is small: a Profile option for `mission assign`, and no new version
