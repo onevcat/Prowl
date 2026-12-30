@@ -38,6 +38,7 @@ final class MissionReportLinks {
   ) {
     guard enabled, let store, !ids.isEmpty, let missions = try? store.openMissions() else { return }
     let refreshed = Set(ids.map { PathPolicy.trimmingTrailingSlashes($0) })
+    let forcedIDs = Set(forced.map { PathPolicy.trimmingTrailingSlashes($0) })
     let open = Set(missions.map(\.id))
     empty = empty.filter { open.contains($0.key) }
     store.mergeReasons = store.mergeReasons.filter { open.contains($0.key) }
@@ -45,7 +46,7 @@ final class MissionReportLinks {
       guard let report = try? store.pendingReport(in: mission.id) else { continue }
       let row = requests[report.branch]
       let merged = row?.state.uppercased() == "MERGED" ? row : nil
-      enqueue(report, refresh: Refresh(forced: forced.contains(mission.worktree.id), merged: merged))
+      enqueue(report, refresh: Refresh(forced: forcedIDs.contains(mission.worktree.id), merged: merged))
     }
   }
 
@@ -135,14 +136,13 @@ final class MissionReportLinks {
     guard let tree = checkout(report) else { return try show(.checkout) }
     @Shared(.repositorySettings(tree.repositoryLocation)) var settings
     guard settings.fetchesPullRequestState else { return try show(nil) }
-    guard store.pendingActivity.isEmpty, try store.storedActivity(of: id)?.humanInput == report.humanInput
-    else { return try show(.human) }
-    if link == nil, !forced, let last = empty[id], last.report == report, now() < last.until {
-      if display.sawMerge { try show(.unverified) }
-      return
-    }
-    empty[id] = nil
     do {
+      try checkInput(for: report, in: store)
+      if link == nil, !forced, let last = empty[id], last.report == report, now() < last.until {
+        if display.sawMerge { try show(.unverified) }
+        return
+      }
+      empty[id] = nil
       try await verify(report, link: link, tree: tree, store: store, display: &display)
       try show(nil)
     } catch let reason as MissionMergeReason {
@@ -152,6 +152,14 @@ final class MissionReportLinks {
     } catch {
       try show(.unavailable)
     }
+  }
+
+  private func checkInput(for report: MissionReportEvidence, in store: CoordinationStore) throws {
+    // Pending writes can belong to any pane. Only this report’s input version can show an edit.
+    guard store.pendingActivity.isEmpty, let activity = try store.storedActivity(of: report.mission) else {
+      throw MissionMergeReason.unavailable
+    }
+    guard activity.humanInput == report.humanInput else { throw MissionMergeReason.human }
   }
 
   private func verify(
@@ -191,8 +199,7 @@ final class MissionReportLinks {
     guard settings.fetchesPullRequestState, settings.githubAccountOverride == account,
       try store.pendingReport(in: id) == report
     else { return }
-    guard store.pendingActivity.isEmpty, try store.storedActivity(of: id)?.humanInput == report.humanInput
-    else { throw MissionMergeReason.human }
+    try checkInput(for: report, in: store)
     if let link {
       guard let activity else { throw MissionMergeReason.busy }
       try mergedResult(link, activity)
