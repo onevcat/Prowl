@@ -26,12 +26,18 @@ nonisolated struct GitExecutable: Sendable, Equatable {
     return arguments
   }
 
-  func run(_ arguments: [String], in directory: URL? = nil, shell: ShellClient) async throws
+  func run(_ arguments: [String], in directory: URL? = nil, localRefsOnly: Bool = false, shell: ShellClient)
+    async throws
     -> ShellOutput
   {
-    try await shell.run(
+    var values = environmentArguments
+    if localRefsOnly {
+      // Older Git rejects --no-lazy-fetch and ignores GIT_NO_LAZY_FETCH. Deny all transports too.
+      values += ["GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_OPTIONAL_LOCKS=0"]
+    }
+    return try await shell.run(
       URL(fileURLWithPath: "/usr/bin/env"),
-      environmentArguments + [url.path(percentEncoded: false)] + arguments, directory)
+      values + [url.path(percentEncoded: false)] + arguments, directory)
   }
 }
 
