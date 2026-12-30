@@ -83,7 +83,8 @@ the task, from its own pane, and for the person. Outside Missions it stays as it
 ## The list in the app
 
 - Needs You is the first section of the bell popover. Each row has the text, a text field and the answers that the
-  item permits. The bell has its badge symbol while an item is open, but no count (B10).
+  item permits. The bell has its badge symbol while an item is open, but no count (B10). A successful result calls for
+  24 hours and then moves to the end of the popover ([050](050-old-results.md)).
 - The app reads the query again after each commit of the store. No writer must tell the list about a change.
 - **An answer names the version that the person saw.** When the item changed or ended meanwhile, nothing is sent, also
   not as a message. The row stays with the text of the person until a click on "Dismiss".

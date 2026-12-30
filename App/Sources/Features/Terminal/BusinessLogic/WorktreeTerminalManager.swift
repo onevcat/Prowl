@@ -1896,14 +1896,14 @@ final class WorktreeTerminalManager {
   }
 
   /// `unread` has the unread notifications of each worktree. A prompt counts until its answer, so the notification
-  /// about it does not count again. An item about the same pane also counts for its prompt.
+  /// about it does not count again. An item about the same pane also counts for its prompt. An old result calls nobody.
   nonisolated static func dockCount(
     unread: [[WorktreeTerminalNotification.ID]], promptNotices: Set<WorktreeTerminalNotification.ID>,
     prompts: Set<UUID>,
     openItems: [NeedsYouItem]
   ) -> Int {
     unread.count { !promptNotices.isSuperset(of: $0) } + prompts.subtracting(openItems.compactMap(\.surfaceID)).count
-      + openItems.count
+      + openItems.count { !$0.isQuiet }
   }
 
   private func showNeedsYou(_ items: [NeedsYouItem], new: [NeedsYouItem]) {

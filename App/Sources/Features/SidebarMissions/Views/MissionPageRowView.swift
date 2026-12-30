@@ -237,7 +237,7 @@ private struct MissionRowHeader<Icon: View, Place: View>: View {
 
   /// The words are there only when the person must act. The shape of the mark says the same.
   private var reasonText: Text {
-    guard rank.needsPerson else { return Text(verbatim: reason) }
+    guard rank.needsPerson || rank == .oldResult else { return Text(verbatim: reason) }
     let state = Text(verbatim: rank.label).fontWeight(.semibold).foregroundStyle(rank.style)
     return Text("\(state) · \(Text(verbatim: reason))")
   }

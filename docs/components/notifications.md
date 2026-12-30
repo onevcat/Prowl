@@ -65,6 +65,12 @@ top of its section. **Jump to Latest Unread** (`⌘⌥U`) takes you straight to 
 A key press of yours in a pane also marks its notifications as read. A line that Prowl
 types itself, for example a message from a different agent, does not.
 
+## Results of a Mission
+
+A result that waits for your decision is under **Needs You** in the bell popover. After 24 hours in which Prowl ran, it
+moves to **Older Results** at the end of the popover. It no longer colors the bell or counts on the Dock, and you can
+still accept or return it there or on the Missions page. A question, an approval or a failed result does not move.
+
 ## Dock behavior
 
 - **Badge:** `showNotificationDotOnDock` shows an unread count on the Dock icon.
