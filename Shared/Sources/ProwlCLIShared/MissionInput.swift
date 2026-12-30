@@ -18,6 +18,8 @@ public enum MissionInput: Codable, Sendable, Equatable {
   case resume(id: String)
   /// Prints the protocol card of the calling member again.
   case card
+  /// Prints the rules of a coordinator, for each caller.
+  case coordinatorCard
 }
 
 public struct MissionLogInput: Codable, Sendable, Equatable {

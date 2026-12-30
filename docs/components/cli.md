@@ -1173,7 +1173,8 @@ You can omit it if you want to type directly into the lead's pane.
 - You can answer a question of the lead in the bell menu or in its pane. The lead then runs
   `prowl mission reply <question-id> --text - --from-person`, and the item goes away. You give an approval only in the
   bell menu.
-- `prowl mission card` shows a member its instructions again.
+- `prowl mission card` shows a member or a coordinator its instructions again. With `--coordinator`, it shows the
+  instructions of a coordinator to each caller.
 - `prowl mission status` lists open Missions and their members. Add a Mission ID to inspect
   a specific Mission, even after it closes.
 - `prowl mission log <id>` shows its events in order. Use `--after <sequence>` to continue

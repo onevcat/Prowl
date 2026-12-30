@@ -31,6 +31,8 @@ final class WorktreeTerminalManager {
   @ObservationIgnored let needsYou: NeedsYouList
   /// The Missions of the sidebar (docs-ai 103.036).
   @ObservationIgnored let missionList: MissionList
+  /// Starts the coordinators of New Mission (docs-ai 103.045). Nil while Missions are off.
+  @ObservationIgnored var coordinators: CoordinatorLauncher?
   @ObservationIgnored let commandFocus = CommandFocus()
   /// Durable records of the agents launched from a Profile (docs-ai 103 A6a).
   @ObservationIgnored let agentRecords: AgentRecordBook

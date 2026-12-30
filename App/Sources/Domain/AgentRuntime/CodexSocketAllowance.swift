@@ -16,6 +16,12 @@ nonisolated enum CodexSocketAllowance {
 
   /// Stands in the typed command. The real value has the path, and rides in the environment of the pane.
   static let socketsPlaceholder = "features.network_proxy.unix_sockets={}"
+  private static let socketsKey = "features.network_proxy.unix_sockets="
+
+  /// Whether a pane with this environment has the values, so its agent reaches nothing but Prowl.
+  static func isIn(environment: [String: String]) -> Bool {
+    environment.contains { $0.key.hasPrefix("PROWL_LAUNCH_HOOK_ARG_") && $0.value.hasPrefix(socketsKey) }
+  }
 
   static func applying(
     socketPath: String, to invocation: AgentInvocation, promptArgumentIndex: Int?

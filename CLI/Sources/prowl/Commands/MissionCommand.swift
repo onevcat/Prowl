@@ -328,9 +328,10 @@ struct MissionCommand: ParsableCommand {
   struct Card: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "Show the rules and commands of your seat again.")
     @OptionGroup var options: GlobalOptions
+    @Flag(help: "Show the rules of a coordinator, also outside of a Mission.") var coordinator = false
 
     func run() throws {
-      try MissionCommand.execute(.card, options: options)
+      try MissionCommand.execute(coordinator ? .coordinatorCard : .card, options: options)
     }
   }
 

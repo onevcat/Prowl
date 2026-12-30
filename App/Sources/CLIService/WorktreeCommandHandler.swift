@@ -96,7 +96,7 @@ final class WorktreeCommandHandler: CommandHandler {
 
   func handle(envelope: CommandEnvelope) async -> CommandResponse {
     let command = envelope.command.name
-    do {
+    return await respond(to: command) {
       switch envelope.command {
       case .worktreeCreate(let input):
         return try success(command: command, await create(input))
@@ -107,8 +107,26 @@ final class WorktreeCommandHandler: CommandHandler {
       default:
         throw Failure.failed("This is not a worktree command.")
       }
+    }
+  }
+
+  /// `worktree create` for a caller with a rule about the repository. `check` gets the root of the one that Prowl
+  /// uses, not the text of the caller: a name can mean a different repository when the project list changes.
+  func create(
+    _ input: WorktreeCreateInput, check: @escaping @MainActor @Sendable (_ root: String) throws -> Void
+  ) async -> CommandResponse {
+    let command = Command.worktreeCreate(input).name
+    return await respond(to: command) { try success(command: command, await create(input, permits: check)) }
+  }
+
+  private func respond(to command: String, _ run: () async throws -> CommandResponse) async -> CommandResponse {
+    do {
+      return try await run()
     } catch let failure as Failure {
       return response(command: command, failure)
+    } catch let failure as CommandFailure {
+      return CommandResponse(
+        ok: false, command: command, schemaVersion: "prowl.cli.\(command).v1", error: failure.error)
     } catch is CancellationError {
       return response(command: command, .failed("The command was cancelled."))
     } catch {
@@ -118,7 +136,9 @@ final class WorktreeCommandHandler: CommandHandler {
 
   // MARK: - Commands
 
-  private func create(_ input: WorktreeCreateInput) async throws -> WorktreeCreateCommandPayload {
+  private func create(
+    _ input: WorktreeCreateInput, permits check: @MainActor @Sendable (_ root: String) throws -> Void = { _ in }
+  ) async throws -> WorktreeCreateCommandPayload {
     let values: [(String?, String)] = [
       (input.repository, "The repository"), (input.branch, "--branch"), (input.base, "--base"),
     ]
@@ -138,6 +158,7 @@ final class WorktreeCommandHandler: CommandHandler {
     case .failure(.notUnique(let matches)): throw Failure.targetNotUnique(input.repository, matches)
     }
     guard repository.supportsWorktrees else { throw Failure.notGitRepository(repository) }
+    try await check(ListCommandHost.displayPath(repository.path, host: repository.host))
     // The caller can have given up while the project list loaded: then nothing starts.
     try Task.checkCancellation()
 

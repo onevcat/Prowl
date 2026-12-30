@@ -94,6 +94,32 @@ struct CLIWorktreeCommandHandlerTests {
     return try JSONDecoder().decode(WorktreeCreateCommandPayload.self, from: try #require(response.data).bytes)
   }
 
+  // MARK: - Check of the caller
+
+  /// The project list changes while the command waits for it, and the name means a different repository then.
+  @Test func theCheckGetsTheRepositoryThatTheCommandUses() async throws {
+    let other = "/Users/me/Other/app/"
+    let stub = AppStub()
+    stub.isReady = false
+    stub.onPoll = {
+      $0.isReady = true
+      $0.repositories = [Reference(id: other, name: "app", path: other, supportsWorktrees: true, worktrees: [])]
+    }
+    let roots = LockIsolated<[String]>([])
+    let response = await makeHandler(stub).create(WorktreeCreateInput(repository: "app")) { root in
+      roots.withValue { $0.append(root) }
+      guard root == Self.root else { throw CommandFailure(CLIErrorCode.missionNotPermitted, "No") }
+    }
+    #expect(roots.value == [other] && response.error?.code == CLIErrorCode.missionNotPermitted)
+    #expect(stub.started.isEmpty)
+
+    stub.repositories = [Self.app]
+    let permitted = await makeHandler(stub).create(WorktreeCreateInput(repository: "app")) { root in
+      roots.withValue { $0.append(root) }
+    }
+    #expect(permitted.ok && roots.value == [other, Self.root] && stub.started.count == 1)
+  }
+
   // MARK: - Success
 
   @Test func createStartsABackgroundCreationAndReturnsTheWorktree() async throws {

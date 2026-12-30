@@ -20,7 +20,7 @@ final class MissionTeamFixture {
   private var router: CLICommandRouter?
   private var missionGuard: MissionCommandGuard?
   private(set) var worktrees: [Worktree] = []
-  private let profile: AgentProfile
+  let profile: AgentProfile
 
   let person = UUID()
   let clock = TestClock()
@@ -85,6 +85,7 @@ final class MissionTeamFixture {
   /// Quits and starts the app: no pane survives.
   func restart() throws {
     (router, missionGuard, messages, taskHandler, closer, teamCommands) = (nil, nil, nil, nil, nil, nil)
+    coordinators = nil
     (agents, shells, waiting) = ([], [], [:])
     // The store is the owner of the folder, so the old one must go first.
     let empty = root.appending(path: "none")
@@ -106,7 +107,15 @@ final class MissionTeamFixture {
     }
   }
 
+  /// The root of the repository of each worktree.
+  var repository: String { root.appending(path: "repo").path(percentEncoded: false) }
+
   // MARK: - Panes
+
+  /// Prowl learns the native session of an agent from its first turn.
+  func startSession(in pane: UUID) throws {
+    try store.updateAgentSession(id: #require(agentID(pane)), sessionID: "session")
+  }
 
   /// An agent that Prowl started and that is in no Mission.
   func openAgent(_ id: String, sessionID: String? = "session") throws -> UUID {
@@ -270,6 +279,7 @@ final class MissionTeamFixture {
   }
 
   /// Ends the oldest preparation.
+  var isPreparing: Bool { !preparations.isEmpty }
   func finishPreparation(succeeds: Bool) { preparations.removeFirst().resume(returning: succeeds) }
 
   // MARK: - State
@@ -346,7 +356,15 @@ final class MissionTeamFixture {
     )
   }
 
-  private func connect() {
+  private func makeCoordinators() -> CoordinatorLauncher {
+    CoordinatorLauncher(
+      store: store, pendingWrites: dispatches.pendingWrites,
+      environment: .init(
+        profiles: { [unowned self] in [profile] }, folder: { [unowned self] in target(worktrees[0]) },
+        launch: launchEnvironment(), closePane: { [unowned self] in close($0) }))
+  }
+
+  private func connectStore() {
     queue.isResuming = { [unowned self] in waiting[$0] != nil }
     store.memberActivity = { [unowned self] in
       .init(isWorking: working.contains($0), hasBackgroundWork: background.contains($0))
@@ -359,6 +377,10 @@ final class MissionTeamFixture {
       guard let pane = UUID(uuidString: target), case .member = try? store.missionPane(at: pane) else { return "" }
       return MissionCard.reminder
     }
+  }
+
+  private func connect() {
+    connectStore()
     let resolveCaller: @MainActor (CLICommandContext) -> CallerPane? = { [unowned self] context in
       // A click in the app has no process.
       context.origin == .app ? nil : caller.map { CallerPane(worktreeID: worktrees[0].id, surfaceID: $0) }
@@ -414,12 +436,13 @@ final class MissionTeamFixture {
             .map { .success(target($0)) } ?? .failure(.notFound(reference))
         },
         worktree: { [unowned self] id in worktrees.first { $0.id == id } },
-        createWorktree: { [unowned self] _, _ in makeNewWorktree() },
+        createWorktree: { [unowned self] _, _, check in makeNewWorktree(check) },
         resolvePane: { try? resolvePane($0.uuidString).get() },
         currentBinding: { [unowned self] in try binding($0) },
         trustQuestion: { [unowned self] _, _ in trustQuestion },
         assign: { await dispatch.assign($0, issue: $1) },
-        report: { try await taskHandler.report($0, pane: $1, isForced: $2) }, closer: closer, clock: clock),
+        report: { try await taskHandler.report($0, pane: $1, isForced: $2) },
+        reachesOnlyProwl: { [unowned self] _ in reachesOnlyProwl }, closer: closer, clock: clock),
       sessions: .init(
         resume: { [unowned self] in
           _ = $2
@@ -438,6 +461,7 @@ final class MissionTeamFixture {
         },
         closePane: { [unowned self] in close($0) }))
     teamCommands = team
+    coordinators = makeCoordinators()
     router = CLICommandRouter(
       resolveDispatchCaller: resolveCaller, missionGuard: missionGuard, taskHandler: taskHandler,
       missionHandler: MissionCommandHandler(
@@ -450,6 +474,7 @@ final class MissionTeamFixture {
   private(set) var taskHandler: TaskCommandHandler?
   /// The buttons of the app use it without the router.
   private(set) var teamCommands: MissionTeamCommands?
+  private(set) var coordinators: CoordinatorLauncher?
   private(set) var closer: MissionCloser?
   /// The reasons of the close confirmation for a pane.
   var protected: [UUID: [WorktreeProtectedPane.Reason]] = [:]
@@ -513,12 +538,14 @@ final class MissionTeamFixture {
           }
           return .success(target(worktrees[0], pane: pane.uuidString))
         }
-        let name = request.firstText?.contains("You are dev") == true ? "dev" : "lead"
+        let isCoordinator = request.allowedCommands == CoordinatorLauncher.allowedCommands
+        let name =
+          isCoordinator ? "coordinator" : request.firstText?.contains("You are dev") == true ? "dev" : "lead"
         if fault == .noRecord {
           agents.append((pane, nil))
         } else {
           let id = ((try? store.agent(id: name)) ?? nil) == nil ? name : name + "-" + pane.uuidString
-          guard (try? record(id, in: pane, sessionID: "session")) != nil else {
+          guard (try? record(id, in: pane, sessionID: isCoordinator ? nil : "session")) != nil else {
             return .failure(.createFailed("No record"))
           }
         }
@@ -628,8 +655,9 @@ final class MissionTeamFixture {
     }
   }
 
-  private func makeNewWorktree() -> CommandResponse {
+  private func makeNewWorktree(_ check: (_ root: String) throws -> Void) -> CommandResponse {
     do {
+      try check(repository)
       let worktree = try makeWorktree("new-\(createdWorktrees.count)")
       worktrees.append(worktree)
       createdWorktrees.append(worktree.location.path)
@@ -641,6 +669,8 @@ final class MissionTeamFixture {
               id: worktree.id, name: worktree.name, path: worktree.location.path,
               rootPath: worktree.repositoryLocation.path, kind: .git),
             baseRef: nil, warnings: [])))
+    } catch let failure as CommandFailure {
+      return CommandResponse(ok: false, command: "worktree.create", schemaVersion: "", error: failure.error)
     } catch {
       return CommandResponse(
         ok: false, command: "worktree.create", schemaVersion: "", error: .init(code: "X", message: "x"))
