@@ -47,6 +47,16 @@ final class CoordinatorLauncher {
     return try await launch(coordinator, profile: profile, inBackground: inBackground)
   }
 
+  /// The full text for the form of a retry. The list has only its first line.
+  func request(of id: String) throws -> NewMissionRequest { try store.coordinator(id: id).request }
+
+  /// Closes the pane and the row. Only for an act of the person.
+  func remove(_ id: String) throws {
+    let agentID = try store.coordinator(id: id).agentID
+    try store.removeCoordinator(id)
+    if let pane = panes.removeValue(forKey: id) ?? agentID.flatMap(store.inboxPane) { environment.closePane(pane) }
+  }
+
   private func check(_ request: NewMissionRequest) throws -> AgentProfile {
     guard !request.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       throw NewMissionRefusal.emptyRequest

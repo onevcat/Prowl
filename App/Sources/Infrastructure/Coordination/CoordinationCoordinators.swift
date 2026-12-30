@@ -7,9 +7,29 @@ extension CoordinationStore {
   private struct Body: Codable {
     /// The name of the body with the text of the person.
     let request: String
+    /// A copy from the text, so the list does not read a file at each change.
+    var title: String?
     let profileID: String
     var repositories: [String]?
     var failure: NewMissionCoordinator.Failure?
+    /// Set to false when its work ended.
+    var isSeen: Bool?
+  }
+
+  /// A coordinator that has a row in the list of Missions.
+  struct ListedCoordinator: Equatable {
+    /// The ID of its row in `missions`, which its Missions have as their parent.
+    let id: String
+    let state: MissionState
+    let agentID: String?
+    let work: MissionCoordinatorStatus.Work
+    let hasOpenMission: Bool
+    /// The four come from New Mission. An agent that the person started by hand has none.
+    var title: String?
+    var profileID: String?
+    var failure: NewMissionCoordinator.Failure?
+    var isSeen: Bool?
+    let isFromNewMission: Bool
   }
 
   func registerCoordinator(_ request: NewMissionRequest) throws -> NewMissionCoordinator {
@@ -63,7 +83,61 @@ extension CoordinationStore {
     guard try coordinator.agentID.flatMap(agent(id:))?.sessionID == nil else { throw NewMissionRefusal.hasSession }
   }
 
+  /// Only for an act of the person. The caller closes the pane.
+  func removeCoordinator(_ id: String) throws {
+    guard try coordinator(id: id).state != .closed else { throw NewMissionRefusal.notFound }
+    guard try openMissions().allSatisfy({ $0.parentMissionID != id }) else { throw NewMissionRefusal.hasOpenMissions }
+    try database.transaction {
+      try setCoordinator(id, state: .closed)
+      try event("coordinator.removed", id: id, actor: Self.actor)
+    }
+  }
+
+  /// The agent ended a turn. This is news for the person when it has no Mission that still runs: its last text is the
+  /// report, or it asks for something.
+  func coordinatorTurnEnded(agentID: String) throws {
+    guard
+      let row = try listedCoordinators().first(where: { $0.agentID == agentID }), row.isFromNewMission,
+      row.state == .running, row.work != .open
+    else { return }
+    try database.transaction {
+      if row.work == .completed { try setSeen(false, of: row.id) }
+      try event("coordinator.turn_ended", id: row.id, actor: Self.actor)
+    }
+  }
+
+  func markCoordinatorSeen(_ id: String) throws {
+    try database.transaction { try setSeen(true, of: id) }
+  }
+
   // MARK: - Queries
+
+  /// One from New Mission stays until the person removes it or closes its pane. Any coordinator has a row while one of
+  /// its Missions is open.
+  func listedCoordinators() throws -> [ListedCoordinator] {
+    try database.run(
+      """
+      WITH work AS (
+        SELECT parent_mission AS id, max(state != 'closed') AS is_open,
+          max(state NOT IN ('completed', 'closed')) AS is_unfinished
+        FROM missions WHERE parent_mission != '' GROUP BY parent_mission)
+      SELECT m.id, m.state, a.agent_id, m.body, coalesce(work.is_open, 0), coalesce(work.is_unfinished, '')
+      FROM missions m JOIN mission_members a ON a.mission_id = m.id
+      LEFT JOIN work ON work.id = m.id LEFT JOIN agents agent ON agent.id = a.agent_id
+      WHERE m.kind = 'coordinator' AND (work.is_open = 1 OR m.body != '' AND m.state != 'closed'
+        AND NOT (m.state = 'running' AND coalesce(agent.state = 'gone' AND agent.detail = ?, 0)))
+      ORDER BY m.rowid
+      """, [AgentRecord.GoneReason.paneClosed.rawValue]
+    ).map { row in
+      guard let state = MissionState(rawValue: row[1]) else { throw Failure.invalidRecord }
+      let body = row[3].isEmpty ? nil : try decode(row[3])
+      return ListedCoordinator(
+        id: row[0], state: state, agentID: row[2].isEmpty ? nil : row[2],
+        work: row[5].isEmpty ? .none : row[5] == "1" ? .open : .completed, hasOpenMission: row[4] == "1",
+        title: body?.title, profileID: body?.profileID, failure: body?.failure, isSeen: body?.isSeen,
+        isFromNewMission: body != nil)
+    }
+  }
 
   func coordinator(id: String) throws -> NewMissionCoordinator {
     guard let found = try coordinators(where: "m.id = ?", [id]).first else { throw NewMissionRefusal.notFound }
@@ -183,7 +257,9 @@ extension CoordinationStore {
   private func saveRequest(_ request: NewMissionRequest, commit: (_ body: String) throws -> Void) throws {
     let name = UUID().uuidString
     let body = try encode(
-      Body(request: name, profileID: request.profileID, repositories: request.repositories, failure: nil))
+      Body(
+        request: name, title: request.title, profileID: request.profileID, repositories: request.repositories,
+        failure: nil))
     try stageBody(request.text, name: name) { try database.transaction { try commit(body) } }
   }
 

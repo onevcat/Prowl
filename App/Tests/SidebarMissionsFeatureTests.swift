@@ -28,7 +28,7 @@ struct SidebarMissionsFeatureTests {
   private static let completed = MissionFacts(state: .completed)
 
   private static func coordinator(_ id: String, pane: AgentPane? = nil) -> MissionCoordinator {
-    .init(id: id, profileID: nil, runtime: "claude", state: .waiting, pane: pane)
+    .init(id: id, profileID: nil, runtime: "claude", status: .waiting, pane: pane)
   }
 
   private static func child(_ id: String, of parent: String, _ facts: MissionFacts = .init()) throws -> MissionRow {

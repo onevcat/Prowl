@@ -141,6 +141,7 @@ final class WorktreeTerminalManager {
     needsYou.changed = { [weak self] in self?.showNeedsYou($0, new: $1) }
     heldMessages.activityChanged = { [weak missionList] in missionList?.schedule() }
     missionList.timeToLaunchEnd = { [weak heldMessages] in heldMessages?.timeToLaunchEnd() }
+    missionList.canResume = { [weak agentRecords] in agentRecords?.canResume($0) == true }
     missionList.pane = { [weak self] in self?.pane(at: $0) }
     missionList.isViewed = { [weak self] pane in
       guard let self, !commandFocus.isUnattended else { return false }

@@ -314,7 +314,7 @@ struct ProwlApp: App {
         .logActions()
     } withDependencies: { values in
       values[MissionWorktreeGuard.self] = Self.makeMissionGuard(terminalManager, storeBox: storeBox)
-      values.terminalClient = Self.makeTerminalClient(terminalManager: terminalManager)
+      values.terminalClient = Self.makeTerminalClient(terminalManager: terminalManager).coordinators(terminalManager)
       values.worktreeInfoWatcher = WorktreeInfoWatcherClient(
         send: { worktreeInfoWatcher.handleCommand($0) },
         events: { worktreeInfoWatcher.eventStream() }

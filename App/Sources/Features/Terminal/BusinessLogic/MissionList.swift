@@ -10,7 +10,7 @@ final class MissionList {
   private let clock: any Clock<Duration>
   /// Nil until the first read after the start. Without the switch of Missions it never starts.
   private(set) var rows: [MissionRow]?
-  /// The parents of these Missions that are in no Mission themselves.
+  /// The parents of these Missions that are in no Mission themselves, and each one from New Mission.
   private(set) var coordinators: [MissionCoordinator] = []
   /// The log has no index for a Mission, so each read takes only the events after the last one.
   private var lastEvents: [String: MissionLastEvent] = [:]
@@ -29,6 +29,8 @@ final class MissionList {
   private(set) var prompts: Set<UUID> = []
   /// Nil when the pane is not open.
   var pane: (UUID) -> AgentPane? = { _ in nil }
+  /// Prowl knows the session of the agent, and its runtime can continue one.
+  var canResume: (_ agentID: String) -> Bool = { _ in false }
   /// The person looks at this pane now.
   var isViewed: (AgentPane) -> Bool = { _ in false }
   /// The time until the next agent had its time to start. Nothing reports that no agent came.
@@ -112,7 +114,7 @@ final class MissionList {
   private func watchForLook() {
     watch?.cancel()
     watch = nil
-    guard !unseenEnds.isEmpty else { return }
+    guard !unseenEnds.isEmpty || !unseenCoordinators.isEmpty else { return }
     watch = Task { [weak self, clock] in
       while !Task.isCancelled {
         self?.markViewedEnds()
@@ -121,10 +123,19 @@ final class MissionList {
     }
   }
 
+  private var unseenCoordinators: [MissionCoordinator] { coordinators.filter { $0.rank == .new } }
+
   private var unseenEnds: [MissionRow] { (rows ?? []).filter { $0.summary.isSeen == false && $0.leadPane != nil } }
 
   private func markViewedEnds() {
     for row in unseenEnds where row.leadPane.map(isViewed) == true { markSeen(row.id) }
+    for row in unseenCoordinators where row.pane.map(isViewed) == true {
+      do {
+        try store?.markCoordinatorSeen(row.id)
+      } catch {
+        missionListLogger.warning("Could not save that the person saw a coordinator.", error: error)
+      }
+    }
   }
 
   private func waitForLaunchEnd() {
@@ -149,17 +160,26 @@ final class MissionList {
   private func coordinators(
     of missions: [MissionRecord], in store: CoordinationStore
   ) throws -> [MissionCoordinator] {
-    try store.openCoordinators().map { coordinator in
-      let children = missions.filter { $0.parentMissionID == coordinator.id }
-      let agent = try store.agent(id: coordinator.agentID)
-      let surfaceID = store.inboxPane(for: coordinator.agentID)
+    try store.listedCoordinators().map { coordinator in
+      let agent = try coordinator.agentID.flatMap(store.agent(id:))
+      let surfaceID = coordinator.agentID.flatMap(store.inboxPane)
+      let isGone = agent?.state != .live
+      var actions: [MissionCoordinatorAction] = []
+      if coordinator.state == .interrupted { actions.append(.retry) }
+      if coordinator.state == .running, isGone, let id = coordinator.agentID, canResume(id) {
+        actions.append(.resume(agentID: id))
+      }
+      if coordinator.isFromNewMission, !coordinator.hasOpenMission { actions.append(.remove) }
+      let events = missions.filter { $0.parentMissionID == coordinator.id }.map(\.id) + [coordinator.id]
       return MissionCoordinator(
-        id: coordinator.id, profileID: agent?.profileID, runtime: agent?.runtime,
-        state: .init(
-          coordinator: surfaceID.map(store.memberActivity) ?? .init(), isGone: agent?.state != .live,
-          hasOpenWork: children.contains { $0.state != .completed }),
+        id: coordinator.id, title: coordinator.title, profileID: agent?.profileID ?? coordinator.profileID,
+        runtime: agent?.runtime,
+        status: .init(
+          state: coordinator.state, failure: coordinator.failure,
+          activity: surfaceID.map(store.memberActivity) ?? .init(), isGone: isGone, work: coordinator.work),
         pane: surfaceID.flatMap(pane),
-        lastEvent: children.compactMap { lastEvents[$0.id] }.max { $0.sequence < $1.sequence })
+        lastEvent: events.compactMap { lastEvents[$0] }.max { $0.sequence < $1.sequence },
+        isSeen: coordinator.isSeen, actions: actions)
     }
   }
 
