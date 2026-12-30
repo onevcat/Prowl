@@ -40,7 +40,7 @@ extension RepositoriesFeature.State {
     }
 
     var groups: [ToolbarNotificationRepositoryGroup] = []
-    for repositoryID in orderedRepositoryIDs() {
+    for repositoryID in orderedRepositoryIDsWithCoordinators() {
       guard let repository = repositoriesByID[repositoryID] else { continue }
       let worktreeGroups = worktreeNotificationGroups(
         repository: repository,
@@ -64,7 +64,11 @@ extension RepositoriesFeature.State {
     terminalManager: WorktreeTerminalManager
   ) -> [ToolbarNotificationWorktreeGroup] {
     var result: [ToolbarNotificationWorktreeGroup] = []
-    for worktree in orderedWorktrees(in: repository) {
+    // The folder of the coordinators has no worktrees, only its own terminal.
+    let worktrees =
+      repository.isCoordinatorFolder
+      ? [repository.terminalWorktree].compactMap(\.self) : orderedWorktrees(in: repository)
+    for worktree in worktrees {
       guard let state = terminalManager.stateIfExists(for: worktree.id),
         !state.notifications.isEmpty
       else { continue }

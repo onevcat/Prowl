@@ -38,7 +38,7 @@ extension RepositoriesFeature.State {
         }
       }
     }
-    items += loaded(repositories.map(\.id)).map(SettingsRepositoryListItem.repository)
+    items += loaded(listedRepositories.map(\.id)).map(SettingsRepositoryListItem.repository)
     return items
   }
 }

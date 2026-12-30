@@ -59,6 +59,7 @@ extension CoordinationStore {
     guard request.seats.contains(where: { $0.name == MissionSeat.lead }) else {
       throw MissionRefusal.unknownSeat(MissionSeat.lead)
     }
+    guard !Repository.isCoordinatorFolder(request.worktree.id) else { throw MissionRefusal.coordinatorFolder }
     let worktree = try Self.currentWorktree(request.worktree)
     let users = try missions(using: worktree.id)
     guard users.isEmpty else { throw MissionRefusal.worktreeInUse(users) }
