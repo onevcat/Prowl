@@ -68,8 +68,8 @@ The sheet that cleans up merged worktrees keeps its two steps, because it has a 
 
 ## Tests
 
-`WorktreeArchiveIntegrationTests` has the cleanup in one step with real Git, and each kind of open work that still needs
-two steps. `ResultReminderTests` has the clock: the last second, a restart after 30 hours, both pauses, a new submission, and a
-Missions list that nobody refreshes. `NeedsYouFeatureTests` has the sections, and `MissionPageTests` the order and the
-number of the tab. In real panes, the scenario `person-decides` moves the clock by one day before the decision, and
-checks the Dock, the log and the notifications.
+`WorktreeArchiveIntegrationTests` has the cleanup in one step with real Git, and each kind of open work that still
+needs two steps. `ResultReminderTests` has the clock: the last second, a restart after 30 hours, both pauses, a new
+submission, and a Missions list that nobody refreshes. `NeedsYouFeatureTests` has the sections, and `MissionPageTests`
+the order and the number of the tab. In real panes, the scenario `person-decides` moves the clock by one day before
+the decision, and checks the Dock, the log and the notifications.
