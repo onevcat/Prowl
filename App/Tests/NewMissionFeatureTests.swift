@@ -231,6 +231,18 @@ struct NewMissionFeatureTests {
     #expect(store.state.hasNoProfile && !store.state.canStart)
   }
 
+  @Test func theNetworkOfTheCoordinatorCountsAlsoWhenItsMissionsCannotUseItsProfile() {
+    setProfiles([Self.claude, Self.codex])
+    var form = NewMissionFeature.State(repositories: [], text: "Fix it")
+    form.permittedProfiles = [Self.claude.id]
+    form.chosenProfileID = Self.codex.id
+    #expect(form.codexProfiles == [Self.codex] && form.request?.profiles == [Self.claude.id.uuidString])
+    form.chosenProfileID = Self.claude.id
+    #expect(form.codexProfiles.isEmpty)
+    form.permittedProfiles = nil
+    #expect(form.codexProfiles == [Self.codex])
+  }
+
   @Test func aRetryKeepsTheLimitOfTheProfiles() {
     setProfiles([Self.claude, Self.codex])
     let request = NewMissionRequest(

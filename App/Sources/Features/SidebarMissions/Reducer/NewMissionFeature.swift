@@ -113,10 +113,12 @@ struct NewMissionFeature {
     /// Without a Profile, the coordinator could start no Mission.
     var hasNoProfile: Bool { permittedProfiles != nil && !missionProfiles.contains(where: isPermitted) }
 
-    /// The Missions of a coordinator can use each permitted one, not only the chosen Profile.
+    /// Those that this start can use: the chosen one, and for a coordinator also each one that its Missions can use.
     var codexProfiles: [AgentProfile] {
-      let profiles = leadWorktree == nil ? missionProfiles.filter(isPermitted) : profile.map { [$0] } ?? []
-      return profiles.filter { $0.runtime == .codex }
+      let chosen = profile?.id
+      return missionProfiles.filter {
+        $0.runtime == .codex && ($0.id == chosen || leadWorktree == nil && isPermitted($0))
+      }
     }
 
     var request: NewMissionRequest? {

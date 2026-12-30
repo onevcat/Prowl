@@ -22,6 +22,8 @@ final class MissionTeamFixture {
   private(set) var worktrees: [Worktree] = []
   let profile: AgentProfile
   var otherProfiles: [AgentProfile] = []
+  var beforeCreationCheck: (() throws -> Void)?
+  var afterCreationCheck: (() throws -> Void)?
 
   let person = UUID()
   let clock = TestClock()
@@ -669,7 +671,9 @@ final class MissionTeamFixture {
 
   private func makeNewWorktree(_ check: (_ root: String) throws -> Void) -> CommandResponse {
     do {
+      try beforeCreationCheck?()
       try check(repository)
+      try afterCreationCheck?()
       let worktree = try makeWorktree("new-\(createdWorktrees.count)")
       worktrees.append(worktree)
       createdWorktrees.append(worktree.location.path)

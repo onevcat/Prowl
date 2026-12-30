@@ -91,9 +91,10 @@ final class MissionTeamCommands {
       target = try environment.resolveWorktree(pane.worktreeID).get()
     case .existing(let reference): target = try environment.resolveWorktree(reference).get()
     case .new(let request):
-      let response = await environment.createWorktree(request, context) { [store] root in
+      let response = await environment.createWorktree(request, context) { [self] root in
         do {
           try store.checkRepository(root, parent: parent)
+          try checkProfiles(profiles, parent: parent)
         } catch {
           throw Self.failure(error)
         }
@@ -137,6 +138,8 @@ final class MissionTeamCommands {
     guard worktree.location.localURL != nil else {
       throw CommandFailure(CLIErrorCode.invalidArgument, "A Mission cannot use a remote folder.")
     }
+    // The person can give the Mission of this parent to a different coordinator while the worktree is made.
+    try checkProfiles(seats, parent: parent)
     let reservation = try store.registerMission(
       MissionRegistration(
         id: input.id, name: input.name ?? worktree.name, worktree: worktree, parent: parent,
