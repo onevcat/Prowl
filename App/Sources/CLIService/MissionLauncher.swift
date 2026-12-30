@@ -43,8 +43,6 @@ final class MissionLauncher {
   private let tasks: AgentDispatchStore
   private let queue: HeldMessageQueue
   private let environment: Environment
-  /// The panes whose card says that they have no network. A resumed session gets no card, but it can ask for it.
-  private(set) var panesWithoutNetwork: Set<UUID> = []
 
   init(store: CoordinationStore, tasks: AgentDispatchStore, queue: HeldMessageQueue, environment: Environment) {
     self.store = store
@@ -114,7 +112,6 @@ final class MissionLauncher {
       prepared = nil
       target = opened
       guard let pane = UUID(uuidString: opened.paneID) else { throw MissionRefusal.launchEnded }
-      panesWithoutNetwork.formUnion(launch.hasNetwork ? [] : [pane])
       if let task { try environment.bindTask(task.record.id, opened) }
       // The record of a resumed agent becomes live only when its session reports from the pane.
       try store.bind(request.place, to: pane, agentID: resume?.agentID ?? environment.agentID(pane))

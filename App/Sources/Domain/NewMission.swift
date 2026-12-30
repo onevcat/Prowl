@@ -1,0 +1,47 @@
+import Foundation
+import ProwlCLIShared
+
+/// What the person asks for in New Mission (docs-ai 103.045).
+nonisolated struct NewMissionRequest: Equatable, Sendable {
+  let text: String
+  /// The Profile of the coordinator.
+  let profileID: String
+  /// The roots of the repositories in which its Missions can work. Nil: each repository.
+  var repositories: [String]?
+}
+
+/// An agent that New Mission started, or tried to start. It splits the request into Missions and is their parent.
+nonisolated struct NewMissionCoordinator: Equatable, Sendable {
+  /// The ID of its row in `missions`, which its Missions have as their parent.
+  let id: String
+  /// `starting` until Prowl knows its native session, and `interrupted` after a start that failed.
+  let state: MissionState
+  /// Nil until its pane opened.
+  let agentID: String?
+  let request: NewMissionRequest
+  /// Only while `state` is `interrupted`.
+  let failure: Failure?
+
+  nonisolated enum Failure: Codable, Equatable, Sendable {
+    /// Prowl could not open the pane.
+    case launch(String)
+    /// The agent ended before it had a session.
+    case ended
+    /// Prowl quit before the agent had a session.
+    case quit
+  }
+}
+
+nonisolated enum NewMissionRefusal: Error, Equatable {
+  case emptyRequest
+  case profileMissing
+  /// Prowl cannot resume an agent of this runtime, so its Missions would lose their parent.
+  case runtimeNotSupported
+  /// Prowl does not show the folder of the coordinators.
+  case folderMissing
+  case notFound
+  /// It runs, or its start is not complete.
+  case notFailed
+  /// The agent has a session, so it continues with a resume. A new agent would not know what it did.
+  case hasSession
+}

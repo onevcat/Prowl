@@ -269,6 +269,12 @@ final class CoordinationStore {
     }
   }
 
+  /// After the commit that no longer has the body.
+  func removeBody(_ name: String) {
+    guard UUID(uuidString: name) != nil else { return }
+    try? FileManager.default.removeItem(at: bodies.appending(path: name))
+  }
+
   func readBody(_ name: String) throws -> String {
     guard UUID(uuidString: name) != nil else { throw Failure.invalidRecord }
     let url = bodies.appending(path: name)
@@ -648,6 +654,7 @@ final class CoordinationStore {
         [sessionID, String(time.timeIntervalSinceReferenceDate), id])
       try requireChange()
       try event("agent.session", id: id, actor: "app", at: time)
+      try startCoordinator(agentID: id)
       for renewal in renewals {
         guard let binding = renewal.binding, binding.agentID == id, let task = binding.task,
           let text = String(data: try JSONEncoder().encode(binding), encoding: .utf8)
@@ -676,6 +683,7 @@ final class CoordinationStore {
         [reason.rawValue, String(time.timeIntervalSinceReferenceDate), id])
       try requireChange()
       try event("agent.gone", id: id, actor: reason.actor, at: time)
+      try endCoordinatorStart(agentID: id, actor: reason.actor)
     }
   }
 

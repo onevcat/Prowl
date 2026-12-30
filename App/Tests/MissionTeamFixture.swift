@@ -20,7 +20,7 @@ final class MissionTeamFixture {
   private var router: CLICommandRouter?
   private var missionGuard: MissionCommandGuard?
   private var worktrees: [Worktree] = []
-  private let profile: AgentProfile
+  let profile: AgentProfile
 
   let person = UUID()
   let clock = TestClock()
@@ -83,6 +83,7 @@ final class MissionTeamFixture {
   /// Quits and starts the app: no pane survives.
   func restart() throws {
     (router, missionGuard, messages, taskHandler, closer, teamCommands) = (nil, nil, nil, nil, nil, nil)
+    coordinators = nil
     (agents, shells, waiting) = ([], [], [:])
     // The store is the owner of the folder, so the old one must go first.
     let empty = root.appending(path: "none")
@@ -104,7 +105,15 @@ final class MissionTeamFixture {
     }
   }
 
+  /// The root of the repository of each worktree.
+  var repository: String { root.appending(path: "repo").path(percentEncoded: false) }
+
   // MARK: - Panes
+
+  /// Prowl learns the native session of an agent from its first turn.
+  func startSession(in pane: UUID) throws {
+    try store.updateAgentSession(id: #require(agentID(pane)), sessionID: "session")
+  }
 
   /// An agent that Prowl started and that is in no Mission.
   func openAgent(_ id: String, sessionID: String? = "session") throws -> UUID {
@@ -336,6 +345,14 @@ final class MissionTeamFixture {
       resolveClose: { _ in [] })
   }
 
+  private func makeCoordinators() -> CoordinatorLauncher {
+    CoordinatorLauncher(
+      store: store,
+      environment: .init(
+        profiles: { [unowned self] in [profile] }, folder: { [unowned self] in target(worktrees[0]) },
+        launch: launchEnvironment(), closePane: { [unowned self] in close($0) }))
+  }
+
   private func connect() {
     queue.isResuming = { [unowned self] in waiting[$0] != nil }
     store.memberActivity = { [unowned self] in
@@ -409,7 +426,9 @@ final class MissionTeamFixture {
         currentBinding: { [unowned self] in try binding($0) },
         trustQuestion: { [unowned self] _, _ in trustQuestion },
         assign: { await dispatch.assign($0, issue: $1) },
-        report: { try await taskHandler.report($0, pane: $1, isForced: $2) }, closer: closer, clock: clock),
+        report: { try await taskHandler.report($0, pane: $1, isForced: $2) },
+        reachesOnlyProwl: { [unowned self] _ in reachesOnlyProwl },
+        repositoryRoot: { [unowned self] in $0 == "repo" ? repository : nil }, closer: closer, clock: clock),
       sessions: .init(
         resume: { [unowned self] in
           _ = $2
@@ -428,6 +447,7 @@ final class MissionTeamFixture {
         },
         closePane: { [unowned self] in close($0) }))
     teamCommands = team
+    coordinators = makeCoordinators()
     router = CLICommandRouter(
       resolveDispatchCaller: resolveCaller, missionGuard: missionGuard, taskHandler: taskHandler,
       missionHandler: MissionCommandHandler(
@@ -440,6 +460,7 @@ final class MissionTeamFixture {
   private(set) var taskHandler: TaskCommandHandler?
   /// The buttons of the app use it without the router.
   private(set) var teamCommands: MissionTeamCommands?
+  private(set) var coordinators: CoordinatorLauncher?
   private(set) var closer: MissionCloser?
   /// The reasons of the close confirmation for a pane.
   var protected: [UUID: [WorktreeProtectedPane.Reason]] = [:]
@@ -503,12 +524,14 @@ final class MissionTeamFixture {
           }
           return .success(target(worktrees[0], pane: pane.uuidString))
         }
-        let name = request.firstText?.contains("You are dev") == true ? "dev" : "lead"
+        let isCoordinator = request.allowedCommands == CoordinatorLauncher.allowedCommands
+        let name =
+          isCoordinator ? "coordinator" : request.firstText?.contains("You are dev") == true ? "dev" : "lead"
         if fault == .noRecord {
           agents.append((pane, nil))
         } else {
           let id = ((try? store.agent(id: name)) ?? nil) == nil ? name : name + "-" + pane.uuidString
-          guard (try? record(id, in: pane, sessionID: "session")) != nil else {
+          guard (try? record(id, in: pane, sessionID: isCoordinator ? nil : "session")) != nil else {
             return .failure(.createFailed("No record"))
           }
         }

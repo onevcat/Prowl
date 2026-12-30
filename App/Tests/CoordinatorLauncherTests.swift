@@ -1,0 +1,155 @@
+import Foundation
+import ProwlCLIShared
+import Testing
+
+@testable import Prowl
+
+/// New Mission (docs-ai 103.045): one text of the person becomes a coordinator, which starts Missions.
+@MainActor
+struct CoordinatorLauncherTests {
+  private func start(
+    _ team: MissionTeamFixture, text: String = "Fix the bug", repositories: [String]? = nil
+  ) async throws -> NewMissionCoordinator {
+    let request = NewMissionRequest(
+      text: text, profileID: team.profile.id.uuidString, repositories: repositories)
+    return try await #require(team.coordinators).start(request)
+  }
+
+  private func startMission(
+    _ team: MissionTeamFixture, from pane: UUID, in repository: String
+  ) async -> CommandResponse {
+    let place = MissionStartInput.Place.new(.init(repository: repository, branch: "fix"))
+    return await team.run(.start(team.request(place: place)), from: pane)
+  }
+
+  @Test func theAgentGetsItsRulesThenTheTextOfThePerson() async throws {
+    let team = try MissionTeamFixture()
+    let row = try await start(team, text: "Fix the bug\nin two places")
+    let launch = try #require(team.launches.last)
+    #expect(row.state == .starting && row.agentID == "coordinator" && row.failure == nil)
+    #expect(launch.startsMember && !launch.background && launch.allowedCommands == CoordinatorLauncher.allowedCommands)
+    let text = try #require(launch.firstText)
+    #expect(text.hasPrefix("You are the coordinator") && text.contains("the request below"))
+    #expect(text.hasSuffix("\n---\nFix the bug\nin two places"))
+    #expect(!text.contains("permits only") && !text.contains("no network"))
+  }
+
+  @Test func aRuntimeWithASystemPromptOptionGetsOnlyTheTextOfThePerson() async throws {
+    let team = try MissionTeamFixture(runtime: .claude)
+    _ = try await start(team, repositories: ["/a", "/b"])
+    let launch = try #require(team.launches.last)
+    #expect(launch.prompt == "Fix the bug" && launch.firstText == nil)
+    let card = try String(contentsOf: #require(launch.systemPromptFile), encoding: .utf8)
+    #expect(card.contains("permits only these repositories: /a, /b") && card.contains(CoordinatorCard.showAgain))
+  }
+
+  @Test func theCoordinatorRunsWhenItsSessionIsKnownAndOnlyThenStartsMissions() async throws {
+    let team = try MissionTeamFixture()
+    let id = try await start(team).id
+    let pane = try #require(team.openPanes.first)
+    #expect(await startMission(team, from: pane, in: "repo").error?.code == CLIErrorCode.missionParentNotDurable)
+    #expect(team.createdWorktrees.isEmpty)
+
+    try team.startSession(in: pane)
+    #expect(try team.store.coordinator(id: id).state == .running)
+    let mission = try await startMission(team, from: pane, in: "repo").get(MissionStartPayload.self).mission
+    #expect(try team.store.mission(id: mission.id)?.parentMissionID == id)
+
+    // The loss of its agent is no failed start: the person resumes it.
+    team.endAgent(in: pane)
+    #expect(try team.store.coordinator(id: id).state == .running)
+    await #expect(throws: NewMissionRefusal.notFailed) { try await #require(team.coordinators).retry(id) }
+  }
+
+  @Test func aLimitOfThePersonCountsBeforeAWorktreeIsMadeAndForEachLevel() async throws {
+    let team = try MissionTeamFixture()
+    let id = try await start(team, repositories: ["/permitted/"]).id
+    let pane = try #require(team.openPanes.first)
+    try team.startSession(in: pane)
+    let refusal = await startMission(team, from: pane, in: "repo").error
+    #expect(refusal?.code == CLIErrorCode.missionNotPermitted)
+    #expect(refusal?.message.contains(team.repository) == true && refusal?.message.contains("/permitted/") == true)
+    #expect(team.createdWorktrees.isEmpty)
+    // A worktree that exists already has the same limit.
+    let current = await team.run(.start(team.request()), from: pane)
+    #expect(current.error?.code == CLIErrorCode.missionNotPermitted)
+    #expect(try team.store.openMissions().filter { $0.parentMissionID == id }.isEmpty)
+
+    let permitted = try MissionTeamFixture()
+    _ = try await start(permitted, repositories: [permitted.repository])
+    let coordinator = try #require(permitted.openPanes.first)
+    try permitted.startSession(in: coordinator)
+    let mission = try await startMission(permitted, from: coordinator, in: "repo").get(MissionStartPayload.self).mission
+    let lead = try #require(permitted.agentID(permitted.pane(of: "lead", in: mission.id)))
+    #expect(throws: MissionRefusal.repositoryNotPermitted("/other", permitted: [permitted.repository])) {
+      try permitted.store.checkRepository("/other", parent: .agent(agentID: lead))
+    }
+    try permitted.store.checkRepository(permitted.repository + "/", parent: .agent(agentID: lead))
+    try permitted.store.checkRepository("/other", parent: .person)
+  }
+
+  @Test(arguments: [MissionTeamFixture.Fault.prepare, .launch, .noRecord])
+  func aFailedStartKeepsTheRequestForTheNextOne(_ fault: MissionTeamFixture.Fault) async throws {
+    let team = try MissionTeamFixture()
+    team.fault = fault
+    let failed = try await start(team, text: "Long text")
+    #expect(failed.state == .interrupted && failed.agentID == nil && failed.request.text == "Long text")
+    guard case .launch(let message) = failed.failure else { throw CancellationError() }
+    #expect(!message.isEmpty && team.openPanes.isEmpty)
+
+    team.fault = nil
+    let next = try await #require(team.coordinators).retry(failed.id)
+    #expect(next.id == failed.id && next.state == .starting && next.failure == nil && next.agentID != nil)
+    #expect(team.launches.last?.firstText?.hasSuffix("Long text") == true)
+    #expect(try team.store.newMissionCoordinators().count == 1)
+  }
+
+  @Test func aNewStartClosesThePaneOfTheFailedOneAndCanHaveANewText() async throws {
+    let team = try MissionTeamFixture()
+    let id = try await start(team).id
+    let pane = try #require(team.openPanes.first)
+    team.endAgent(in: pane)
+    #expect(try team.store.coordinator(id: id).failure == .ended)
+    #expect(team.openPanes == [pane])
+
+    let request = NewMissionRequest(text: "Other", profileID: team.profile.id.uuidString, repositories: ["/a"])
+    let next = try await #require(team.coordinators).retry(id, with: request)
+    #expect(next.request == request)
+    #expect(team.openPanes.count == 1 && !team.openPanes.contains(pane))
+  }
+
+  @Test func aRestartOfTheAppKeepsTheRowOfAStartAndOfARunningCoordinator() async throws {
+    let team = try MissionTeamFixture()
+    let starting = try await start(team).id
+    let running = try await start(team, repositories: ["/a"]).id
+    try team.startSession(in: #require(team.openPanes.last))
+    try team.restart()
+    let rows = try team.store.newMissionCoordinators()
+    #expect(rows.map(\.id) == [starting, running])
+    #expect(rows.map(\.state) == [.interrupted, .running])
+    #expect(rows[0].failure == .quit && rows[0].request.text == "Fix the bug")
+    #expect(rows[1].request.repositories == ["/a"] && rows[1].agentID != nil)
+    #expect(try await #require(team.coordinators).retry(starting).state == .starting)
+  }
+
+  @Test func aStartThatCannotWorkSavesNothing() async throws {
+    let team = try MissionTeamFixture()
+    await #expect(throws: NewMissionRefusal.emptyRequest) { try await start(team, text: " \n") }
+    await #expect(throws: NewMissionRefusal.profileMissing) {
+      try await #require(team.coordinators).start(.init(text: "a", profileID: UUID().uuidString))
+    }
+    #expect(try team.store.newMissionCoordinators().isEmpty && team.launches.isEmpty)
+  }
+
+  @Test func theCardCommandShowsTheRulesOfTheCoordinator() async throws {
+    let team = try MissionTeamFixture()
+    team.reachesOnlyProwl = true
+    let id = try await start(team, repositories: ["/a"]).id
+    let card = try await team.run(.card, from: #require(team.openPanes.first)).get(MissionCardPayload.self)
+    #expect(card.mission == id && card.member == "coordinator")
+    #expect(card.text.contains("only these repositories: /a") && card.text.contains("no network"))
+    // An agent that the person started by hand reads them as a guide.
+    let general = try await team.run(.coordinatorCard, from: team.person).get(MissionCardPayload.self)
+    #expect(general.mission == nil && general.text == CoordinatorCard.text())
+  }
+}

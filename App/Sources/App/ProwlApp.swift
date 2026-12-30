@@ -827,6 +827,55 @@ struct ProwlApp: App {
     return formatter
   }
 
+  /// How Prowl opens the pane of an agent of a Mission, and of its coordinator.
+  private static func makeMissionLaunch(
+    appStore: StoreOf<AppFeature>, terminalManager: WorktreeTerminalManager
+  ) -> MissionLauncher.Environment {
+    .init(
+      prepare: { await prepareCLIProfileLaunch($0, appStore: appStore, terminalManager: terminalManager) },
+      launch: { launchCLIProfile($0, appStore: appStore, terminalManager: terminalManager) },
+      cancelPreparation: { request in
+        guard let preparation = request.preparedLaunch else { return }
+        terminalManager.discardPreparedAgentProfileLaunch(preparation)
+      },
+      rollback: { target in
+        terminalManager.stateIfExists(for: target.worktreeID)?
+          .rollbackProfileLaunch(.tab, tabID: target.tabID, paneID: target.paneID)
+      },
+      bindTask: { try terminalManager.bindAgentDispatch(dispatchID: $0, target: $1) },
+      agentID: { terminalManager.agentRecords.agentID(surfaceID: $0) },
+      continueTasks: { terminalManager.continueDispatches(agentID: $0, target: $1) })
+  }
+
+  /// New Mission (docs-ai 103.045): the agents that split a request of the person into Missions.
+  private static func makeCoordinatorLauncher(
+    store: CoordinationStore, appStore: StoreOf<AppFeature>, terminalManager: WorktreeTerminalManager
+  ) -> CoordinatorLauncher {
+    CoordinatorLauncher(
+      store: store,
+      environment: .init(
+        profiles: {
+          @Shared(.userGlobalSettings) var settings
+          return settings.agentProfiles
+        },
+        folder: { try await coordinatorFolder(appStore: appStore) },
+        launch: makeMissionLaunch(appStore: appStore, terminalManager: terminalManager),
+        closePane: { terminalManager.closeReplacedPane($0) }))
+  }
+
+  private static func coordinatorFolder(appStore: StoreOf<AppFeature>) async throws -> TabResolvedTarget {
+    let folder = ProwlPaths.coordinatorDirectory
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    func target() -> TabResolvedTarget? {
+      let contexts = ListRuntimeSnapshotBuilder.orderedWorktreeContexts(from: appStore.state.repositories)
+      return try? resolveCLITabCreationTarget(Repository.coordinatorFolder.id, worktrees: contexts).get()
+    }
+    if target() == nil { appStore.send(.repositories(.reloadRepositories(animated: false))) }
+    guard await pollUntil({ target() != nil }, timeout: .seconds(15), clock: ContinuousClock()), let found = target()
+    else { throw NewMissionRefusal.folderMissing }
+    return found
+  }
+
   // The team commands of `prowl mission` (docs-ai 103.029), on the Profile launch path of `create tab`.
   // swiftlint:disable:next function_parameter_count
   private static func makeMissionTeam(
@@ -836,20 +885,7 @@ struct ProwlApp: App {
   ) -> MissionTeamCommands {
     let launcher = MissionLauncher(
       store: store, tasks: terminalManager.agentDispatchStore, queue: terminalManager.heldMessages,
-      environment: .init(
-        prepare: { await prepareCLIProfileLaunch($0, appStore: appStore, terminalManager: terminalManager) },
-        launch: { launchCLIProfile($0, appStore: appStore, terminalManager: terminalManager) },
-        cancelPreparation: { request in
-          guard let preparation = request.preparedLaunch else { return }
-          terminalManager.discardPreparedAgentProfileLaunch(preparation)
-        },
-        rollback: { target in
-          terminalManager.stateIfExists(for: target.worktreeID)?
-            .rollbackProfileLaunch(.tab, tabID: target.tabID, paneID: target.paneID)
-        },
-        bindTask: { try terminalManager.bindAgentDispatch(dispatchID: $0, target: $1) },
-        agentID: { terminalManager.agentRecords.agentID(surfaceID: $0) },
-        continueTasks: { terminalManager.continueDispatches(agentID: $0, target: $1) }))
+      environment: makeMissionLaunch(appStore: appStore, terminalManager: terminalManager))
     return MissionTeamCommands(
       store: store, tasks: terminalManager.agentDispatchStore, launcher: launcher,
       environment: .init(
@@ -884,6 +920,13 @@ struct ProwlApp: App {
         },
         assign: { await dispatch.assign($0, issue: $1) },
         report: { try await tasks.report($0, pane: $1, isForced: $2) },
+        reachesOnlyProwl: { pane in
+          terminalManager.activeWorktreeStates.contains { $0.surfaceView(for: pane)?.reachesOnlyProwl == true }
+        },
+        repositoryRoot: { reference in
+          let repositories = WorktreeCommandHandler.repositoryReferences(in: appStore.state.repositories)
+          return try? WorktreeCommandHandler.resolveRepository(reference, in: repositories).get().path
+        },
         closer: makeMissionCloser(terminalManager) { [weak appStore] in appStore }),
       sessions: .init(
         resume: { await resume.resume($0, member: $1, context: $2) },
@@ -915,9 +958,13 @@ struct ProwlApp: App {
         guard case .success(let target) = resolveCLITabCreationTarget(worktree.id, worktrees: contexts) else {
           return .failure(.createFailed("The worktree of the agent is no longer available."))
         }
-        let request = CLIProfileLaunchRequest(
+        var request = CLIProfileLaunchRequest(
           resource: .tab, target: target, profile: profile, prompt: nil, path: nil, direction: nil,
           background: true, dispatchID: nil, resume: resume)
+        if (try? coordination?.coordinator(agentID: resume.agentID)) != nil {
+          request.startsMember = true
+          request.allowedCommands = CoordinatorLauncher.allowedCommands
+        }
         let prepared: CLIProfileLaunchRequest
         switch await prepareCLIProfileLaunch(request, appStore: appStore, terminalManager: terminalManager) {
         case .success(let value): prepared = value
@@ -1595,6 +1642,15 @@ struct ProwlApp: App {
       }
       terminalManager.needsYou.start()
       terminalManager.missionList.start()
+    }
+    if FeatureFlags.liveValue.missions, let coordination {
+      let coordinators = makeCoordinatorLauncher(
+        store: coordination, appStore: appStore, terminalManager: terminalManager)
+      terminalManager.coordinators = coordinators
+      #if DEBUG
+        NewMissionPlayback.start(
+          coordinators, profiles: coordinators.profiles, isReady: { appStore.state.isLaunchLayoutReady })
+      #endif
     }
     let missionTeam = coordination.map { coordination in
       makeMissionTeam(
