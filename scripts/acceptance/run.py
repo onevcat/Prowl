@@ -2023,7 +2023,7 @@ def mission_effects(steps):
             events += [["bound", alias], ["task.delivered", alias], ["task.read", alias]]
         elif op == "self-answer":
             require(args[0] in questions, args)
-        elif op in ("refuse-accept", "self-accept", "think", "stale", "abandon"):
+        elif op in ("refuse-accept", "self-accept", "think", "wait-day", "stale", "abandon"):
             require(tasks[args[0]] == ("pending" if op in ("stale", "abandon") else "completed"), (op, args))
         else:
             require(op in BOUNDARY_STEPS or op == "archive"
@@ -2054,7 +2054,8 @@ class MissionReplay(InboxCommands):
         if app.label == "timers":
             app.env["PROWL_ACCEPTANCE_TIMERS"] = "1"
             app.env["PROWL_ACCEPTANCE_REMINDERS"] = "1"
-        if self.case.get("reminders") or has_workflow or ["release-loop"] in self.case["steps"]:
+        waits_day = any(step[0] == "wait-day" for step in self.case["steps"])
+        if self.case.get("reminders") or has_workflow or waits_day or ["release-loop"] in self.case["steps"]:
             app.env["PROWL_ACCEPTANCE_REMINDERS"] = "1"
         if self.case.get("reminders"):
             (app.root / "notify").touch()
@@ -2381,6 +2382,18 @@ class MissionReplay(InboxCommands):
         require(not after["needs_you"] and self.log() == log, after)
         require(self.reminders() == reminders, self.reminders())
         self.app.env.pop("PROWL_ACCEPTANCE_TIMERS")
+
+    def wait_day(self):
+        """The reminder of the result ends, and nothing else changes."""
+        title = f"{self.status()['name']} has a result"
+        wait_for("No reminder of the result", lambda: title in [entry.get("text") for entry in self.reminders()])
+        before, log, dock = self.status(), self.log(), self.dock()
+        require(dock > 0 and before["needs_you"], (dock, before))
+        texts = [entry["text"] for entry in self.reminders() if "text" in entry]
+        (self.app.root / "advance-day").touch()
+        wait_for("The Dock still counts the old result", lambda: self.dock() == dock - 1)
+        require(self.status() == before and self.log() == log, self.status())
+        require([entry["text"] for entry in self.reminders() if "text" in entry] == texts, self.reminders())
 
     def check_reminders(self):
         # From the first task to the result: no notification, and no change of a count.
@@ -3090,6 +3103,8 @@ class MissionReplay(InboxCommands):
             self.self_accept(*args, "before you sent this result")
         elif op == "think":
             self.think(*args)
+        elif op == "wait-day":
+            self.wait_day()
         elif args[1:] == ("lead",):
             self.pass_decision(op, args[0])
         else:
@@ -3661,16 +3676,23 @@ class NewMissionReplay(GateReplay):
         require(self.row(key)[0] == "running", self.row(key))
         self.resume(key, first, second)
 
+    def wait_for_open_work(self, role):
+        """Prowl types the open work of a resumed agent. An input between its paste and its Enter joins that line."""
+        wait_for(f"The open work did not reach {role}", lambda: self.sql(
+            "SELECT 1 FROM events WHERE kind='agent.redelivered' AND record_id=?", self.agent_ids[role]))
+
     def resume(self, key, first, second):
         """The row, its Missions and its limit are the same after a restart."""
         pane = self.app.run_as_person("agents", "resume", self.agent_ids["coordinator"], text="")["pane"]["id"]
         self.enter("coordinator", pane, self.agent_ids["coordinator"])
+        self.wait_for_open_work("coordinator")
         card = self.command("coordinator", ["prowl", "mission", "card"])
         require(card["mission"] == key and str(self.repos["two"]) in card["text"], card)
         self.app.run_as_person("mission", "resume", second, text="")
         mission, = self.app.run("mission", "status", second)["missions"]
         lead, = mission["members"]
         self.enter("two", lead["pane_id"], lead["agent_id"])
+        self.wait_for_open_work("two")
         # The restart interrupted the brief, so it has a new assignment.
         self.finish("two", "2")
         rows = dict(self.sql("SELECT id, state FROM missions WHERE parent_mission=?", key))

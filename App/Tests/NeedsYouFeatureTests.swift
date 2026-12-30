@@ -293,6 +293,88 @@ struct NeedsYouFeatureTests {
     }
   }
 
+  // MARK: - Old results
+
+  private static func quiet(_ item: NeedsYouItem) -> NeedsYouItem {
+    var item = item
+    item.isQuiet = true
+    return item
+  }
+
+  @Test func anOldResultMovesToItsSectionAndDoesNotCall() async {
+    let (result, question) = (Self.item(.result(.succeeded), id: "t"), Self.item(.question(.judgment)))
+    let store = makeStore([result])
+    #expect(store.state.callsPerson && store.state.current == [result] && store.state.old.isEmpty)
+    let old = Self.quiet(result)
+    await store.send(.itemsChanged([old])) {
+      $0.items = [old]
+      $0.oldVersions = [old.version]
+    }
+    #expect(!store.state.callsPerson && store.state.current.isEmpty && store.state.old == [old])
+    // The answers are the same as before.
+    #expect(store.state.canSend(.accept, to: old))
+    await store.send(.itemsChanged([old, question])) { $0.items = [old, question] }
+    #expect(store.state.callsPerson && store.state.current == [question] && store.state.old == [old])
+  }
+
+  /// A row must not leave the place where the person writes, in either direction.
+  @Test func aRowWithADraftStaysInItsSection() async {
+    let result = Self.item(.result(.succeeded), id: "t")
+    let (old, version) = (Self.quiet(result), result.version)
+    let store = makeStore([result])
+    await store.send(.draftChanged(version: version, "Add")) { $0.drafts = [version: "Add"] }
+    await store.send(.itemsChanged([old])) { $0.items = [old] }
+    #expect(store.state.current == [old] && !store.state.callsPerson)
+    await store.send(.draftChanged(version: version, "")) { $0.drafts = [:] }
+    await store.send(.itemsChanged([old])) { $0.oldVersions = [version] }
+    await store.send(.draftChanged(version: version, "Add")) { $0.drafts = [version: "Add"] }
+    await store.send(.itemsChanged([old]))
+    #expect(store.state.old == [old])
+  }
+
+  /// The list can lose the item before the answer about it comes back.
+  @Test(arguments: [nil, NeedsYouFailure.changed])
+  func aRowThatSendsStaysInItsSection(_ failure: NeedsYouFailure?) async {
+    let old = Self.quiet(Self.item(.result(.succeeded), id: "t"))
+    let version = old.version
+    let (store, answer) = makeSlowStore(old)
+    await store.send(.itemsChanged([old])) { $0.oldVersions = [version] }
+    await store.send(.answerTapped(.accept, version: version)) { $0.sending = [version] }
+    await store.send(.itemsChanged([])) { $0.ended = [version] }
+    #expect(store.state.old == [old] && store.state.current.isEmpty)
+    answer.yield(failure)
+    await store.receive(.answerFinished(version: version, failure)) {
+      $0.sending = []
+      if failure == nil {
+        $0.items = []
+        $0.ended = []
+        $0.oldVersions = []
+      } else {
+        $0.failures = [version: .changed]
+      }
+    }
+    // Nobody can answer it now. A closed section must not hide that.
+    if failure != nil { await store.send(.itemsChanged([])) { $0.oldVersions = [] } }
+  }
+
+  @Test func aNewVersionOfAnOldResultIsCurrentAndTakesTheDraft() async {
+    let old = Self.quiet(Self.item(.result(.succeeded), id: "t"))
+    let new = Self.item(.result(.succeeded), id: "t", submission: 2)
+    let store = makeStore([])
+    await store.send(.itemsChanged([old])) {
+      $0.items = [old]
+      $0.oldVersions = [old.version]
+    }
+    await store.send(.draftChanged(version: old.version, "Add")) { $0.drafts = [old.version: "Add"] }
+    await store.send(.itemsChanged([new])) {
+      $0.items = [new]
+      $0.oldVersions = []
+      $0.drafts = [new.version: "Add"]
+      $0.renewed = [new.version]
+    }
+    #expect(store.state.current == [new] && store.state.callsPerson)
+  }
+
   @Test func aTextIsLongByItsLinesOnTheScreen() {
     func isLong(_ text: String) -> Bool { NeedsYouText.isLong(text, width: NeedsYouSection.width) }
     #expect(isLong(String(repeating: "汉", count: 300)))

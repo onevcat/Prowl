@@ -115,6 +115,7 @@ final class ProwlAppDelegate: NSObject, NSApplicationDelegate {
     }
     saveTerminalLayout()
     terminalManager?.missionList.saveCloseTimers()
+    terminalManager?.needsYou.saveReminders()
     terminalManager?.hangUpStartingShells()
   }
 
@@ -893,7 +894,9 @@ struct ProwlApp: App {
       return try? resolveCLITabCreationTarget(Repository.coordinatorFolder.id, worktrees: contexts).get()
     }
     if target() == nil { appStore.send(.repositories(.reloadRepositories(animated: false))) }
-    guard await pollUntil({ target() != nil }, timeout: .seconds(15), clock: ContinuousClock()), let found = target()
+    // The restore of the layout closes a pane that opens earlier.
+    let isReady = { @MainActor in appStore.state.isLaunchLayoutReady && target() != nil }
+    guard await pollUntil(isReady, timeout: .seconds(15), clock: ContinuousClock()), let found = target()
     else { throw NewMissionRefusal.folderMissing }
     return found
   }
@@ -1663,6 +1666,9 @@ struct ProwlApp: App {
         guard let taskHandler else { return .other }
         return await taskHandler.decideInApp(input, about: subject)
       }
+      #if DEBUG
+        ResultReminderPlayback.start(terminalManager.needsYou)
+      #endif
       terminalManager.needsYou.start()
       #if DEBUG
         MissionTimerPlayback.start(terminalManager.missionList)

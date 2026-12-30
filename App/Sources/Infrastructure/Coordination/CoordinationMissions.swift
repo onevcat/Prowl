@@ -23,6 +23,7 @@ nonisolated private struct MissionBody: Codable, Equatable {
   var reportLink: MissionReportLink?
   var activity: MissionActivity?
   var closeTimer: MissionCloseTimer?
+  var resultReminder: ResultReminder?
   var blockedMerge: BlockedMerge?
 
   func nextActivity(person: Bool = false) -> MissionActivity {
@@ -439,6 +440,16 @@ extension CoordinationStore {
       body.activity = activity
       change(&body.closeTimer, activity.version)
     }
+  }
+
+  func resultReminder(in id: String) throws -> ResultReminder? {
+    guard let row = try database.run("SELECT body FROM missions WHERE id = ?", [id]).first else { return nil }
+    return try JSONDecoder().decode(MissionBody.self, from: Data(row[0].utf8)).resultReminder
+  }
+
+  /// In a transaction, because each list must read the item again when it gets quiet.
+  func saveResultReminder(_ reminder: ResultReminder, in id: String) throws {
+    try database.transaction { try updateBody(of: id) { $0.resultReminder = reminder } }
   }
 
   /// Old rows have no activity history. Start with a stable baseline, not the date of the last state change.

@@ -130,7 +130,8 @@ agent. A second role is an agent in no Mission. The members are new panes, and `
 - `adhoc-mission` and `manual-start` start a team, give work and settle it.
 - `reports` sends questions up and answers down, and refuses a result for each kind of open work.
 - `forced-result` sends a result with open work, and gives new work after a result.
-- `person-decides` has a person who decides in the pane of the lead. The lead cannot decide by itself.
+- `person-decides` has a person who decides in the pane of the lead. The lead cannot decide by itself. The first result
+  waits for a day before that, so its reminder ends.
 - `boundaries` tries commands from inside and outside of the team.
 - `member-sessions` closes the panes of a member and of the lead, and gives them a session again.
 - `close-reopen` closes a team, opens it again with the same sessions, and gives it a new brief.

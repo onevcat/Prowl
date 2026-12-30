@@ -1,0 +1,215 @@
+import ComposableArchitecture
+import SwiftUI
+
+/// The form of New Mission (docs-ai 103.045).
+struct NewMissionView: View {
+  @Bindable var store: StoreOf<NewMissionFeature>
+  @FocusState private var isTextFocused: Bool
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      VStack(alignment: .leading, spacing: 4) {
+        Text(store.retryID == nil ? "New Mission" : "Edit and Retry")
+          .font(.title3)
+        Text("A coordinator splits your text into Missions and chooses where each one works.")
+          .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      requestField
+      if store.profiles.isEmpty { missingProfile } else { options }
+      notes
+      if store.endOfPause != nil { pause }
+      if let failure = store.failure {
+        Text(verbatim: failure)
+          .foregroundStyle(.red)
+          .textSelection(.enabled)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("new-mission-failure")
+      }
+      HStack {
+        Spacer()
+        Button("Cancel") { store.send(.cancelTapped) }
+          .keyboardShortcut(.cancelAction)
+          .disabled(store.isStarting)
+          .help("Close the form (Esc)")
+        Button("Start") { store.send(.startTapped) }
+          .keyboardShortcut(.return, modifiers: .command)
+          .buttonStyle(.borderedProminent)
+          .disabled(!store.canStart)
+          .help("Start the coordinator (⌘Return)")
+          .accessibilityIdentifier("new-mission-start")
+      }
+    }
+    .padding(20)
+    .frame(width: 520)
+    .interactiveDismissDisabled(store.isStarting)
+    .onAppear { isTextFocused = true }
+    .task(id: store.profile) { await store.send(.profileShown).finish() }
+    .task(id: store.codexProfiles) { await store.send(.codexProfilesShown).finish() }
+  }
+
+  private var requestField: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text("What do you want done?")
+        .font(.callout.weight(.semibold))
+      TextEditor(text: $store.text)
+        .font(.body)
+        .scrollContentBackground(.hidden)
+        .padding(6)
+        .frame(height: 130)
+        .background(.background, in: .rect(cornerRadius: 6))
+        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.separator) }
+        .focused($isTextFocused)
+        .accessibilityLabel("What do you want done?")
+        .accessibilityIdentifier("new-mission-text")
+    }
+  }
+
+  private var options: some View {
+    DisclosureGroup(isExpanded: $store.showsOptions) {
+      VStack(alignment: .leading, spacing: 12) {
+        Picker("Coordinator", selection: profileSelection) {
+          ForEach(store.profiles) { profile in
+            Text(verbatim: profile.name).tag(Optional(profile.id))
+          }
+        }
+        .fixedSize()
+        .help("The Agent Profile of the coordinator")
+        .accessibilityIdentifier("new-mission-profile")
+        if !store.repositories.isEmpty {
+          repositories
+        } else if store.hasNoRepository {
+          Text("The repositories for this request are not in Prowl. Add one first.")
+            .font(.callout)
+            .foregroundStyle(.red)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+      }
+      .padding(.top, 8)
+      .frame(maxWidth: .infinity, alignment: .leading)
+    } label: {
+      HStack(spacing: 8) {
+        Text("Options")
+        if !store.showsOptions {
+          Text(verbatim: optionsSummary)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+        }
+      }
+    }
+    .accessibilityIdentifier("new-mission-options")
+  }
+
+  private var profileSelection: Binding<UUID?> {
+    Binding {
+      store.profile?.id
+    } set: {
+      store.send(.profileChosen($0))
+    }
+  }
+
+  private var repositories: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text("The Missions can work in")
+      ScrollView {
+        VStack(alignment: .leading, spacing: 4) {
+          ForEach(store.repositories) { repository in
+            Toggle(isOn: isSelected(repository.id)) {
+              Text(verbatim: repository.name)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            }
+            .help(Text(verbatim: repository.id))
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(8)
+      }
+      .frame(height: min(CGFloat(store.repositories.count) * 21 + 16, 150))
+      .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.separator) }
+      if store.hasNoRepository {
+        Text("Select at least one.")
+          .font(.callout)
+          .foregroundStyle(.red)
+      }
+    }
+  }
+
+  private func isSelected(_ id: String) -> Binding<Bool> {
+    Binding {
+      !store.excluded.contains(id)
+    } set: { _ in
+      store.send(.repositoryToggled(id))
+    }
+  }
+
+  private var optionsSummary: String {
+    let count = store.repositories.count - store.excluded.count
+    let all = store.repositories.count
+    let places =
+      store.hasNoRepository
+      ? String(localized: "No repository")
+      : count == all ? String(localized: "All repositories") : String(localized: "\(count) of \(all) repositories")
+    return [store.profile?.name, places].compactMap(\.self).joined(separator: " · ")
+  }
+
+  private var missingProfile: some View {
+    notice(
+      Text(
+        """
+        No Agent Profile can be the coordinator. Enable or add one for an agent whose sessions Prowl can continue, \
+        such as Claude Code or Codex.
+        """)
+    ) {
+      Button("Open Settings") { store.send(.settingsTapped) }
+        .help("Open Agent Profiles in Settings")
+        .accessibilityIdentifier("new-mission-settings")
+    }
+  }
+
+  private var pause: some View {
+    notice(Text("All Missions are paused, so none can start.")) {
+      Button("Resume All") { store.send(.resumeAllTapped) }
+        .help("End the pause of all Missions. A Mission with its own pause stays paused.")
+        .accessibilityIdentifier("new-mission-resume-all")
+    }
+  }
+
+  private func notice(_ text: Text, @ViewBuilder button: () -> some View) -> some View {
+    HStack(spacing: 10) {
+      Image(systemName: "exclamationmark.triangle")
+        .foregroundStyle(.orange)
+        .accessibilityHidden(true)
+      text
+        .fixedSize(horizontal: false, vertical: true)
+      Spacer(minLength: 0)
+      button()
+        .fixedSize()
+    }
+    .padding(10)
+    .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 8))
+  }
+
+  @ViewBuilder private var notes: some View {
+    let trust = store.asksTrust ? store.profile?.runtime : nil
+    if trust != nil || store.lacksNetwork {
+      VStack(alignment: .leading, spacing: 4) {
+        if let trust {
+          let name = AgentRuntimeAdapterRegistry.displayName(for: trust)
+          Text("\(name) may first ask if you trust the folder of the coordinator. Answer in its pane.")
+        }
+        if store.lacksNetwork {
+          Text(
+            """
+            Codex has no network access here. Installing dependencies, git push and gh will fail. To permit them, \
+            allow network access in Codex.
+            """)
+        }
+      }
+      .font(.callout)
+      .foregroundStyle(.secondary)
+      .fixedSize(horizontal: false, vertical: true)
+    }
+  }
+}
