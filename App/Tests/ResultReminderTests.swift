@@ -119,6 +119,31 @@ struct ResultReminderTests {
     #expect(list.items.map(\.isQuiet) == [true])
   }
 
+  /// Nothing else wakes the list, so a read that fails must start the next one. It counts no time that it cannot check.
+  @Test(arguments: [false, true]) func aFailedReadStartsTheNextOne(atStart: Bool) async throws {
+    let team = try await makeTeamWithResult()
+    let (database, clock) = (team.fixture.store.database, TestClock())
+    let start = clock.now
+    let list = NeedsYouList(store: team.fixture.store, clock: clock)
+    list.reminders.uptime = { start.duration(to: clock.now) / .seconds(1) }
+    // The empty table hides the real one.
+    func fail() throws { try database.run("CREATE TEMP TABLE questions (id TEXT)") }
+    if atStart { try fail() }
+    list.start()
+    #expect(list.items.isEmpty == atStart)
+    if !atStart {
+      try fail()
+      await clock.advance(by: .seconds(600))
+    }
+    try database.run("DROP TABLE temp.questions")
+    await clock.advance(by: .seconds(60))
+    await clock.advance(by: .seconds(day - 1))
+    #expect(list.items.map(\.isQuiet) == [false])
+    await clock.advance(by: .seconds(1))
+    for _ in 0..<50 { await Task.yield() }
+    #expect(list.items.map(\.isQuiet) == [true])
+  }
+
   /// The pause holds the reminder, so its time does not count.
   @Test(arguments: [false, true]) func aPauseStopsTheClock(ofAll: Bool) async throws {
     let team = try await makeTeamWithResult()

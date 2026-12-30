@@ -41,6 +41,9 @@ final class ResultReminderClock {
     return next
   }
 
+  /// Forgets the time that is not saved.
+  func stop() { runs = [:] }
+
   func save(in store: CoordinationStore) throws {
     let now = uptime()
     for (version, run) in runs {

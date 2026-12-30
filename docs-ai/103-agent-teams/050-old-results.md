@@ -26,6 +26,8 @@ closed at the weekend. The [planned close](046-mission-close-timers.md) counts i
 - The time is in `resultReminder`, an optional part of the Mission body, with the version of the result. The version of
   the database does not change. Prowl saves the time every ten minutes, at a pause, and on a normal quit. A crash loses
   ten minutes at most, and then the reminder is longer, not shorter.
+- When Prowl cannot read its items, it forgets the time since the last save and reads again after a minute. A pause can
+  be among the items that it did not read.
 - A new submission is a new version. It starts at zero and has its own notification.
 - The save that ends the reminder is a transaction. The bell and the Missions page have their own lists, and only a
   committed transaction makes both read again.
@@ -38,7 +40,7 @@ result back. Prowl keeps that observation only in memory, so the bell would chan
 - **The bell** has its color only for items that still call. The popover has the old results at its end, in
   **Older Results** with their number. The section is closed each time the popover opens. The rows and the answers in it
   are the usual ones.
-- **A row does not change its section while the person uses it**, for example while it has a draft.
+- **A row does not change its section while the person uses it**, for example while it has a draft or sends an answer.
 - **The Dock** does not count an old result, and the change gives no notification.
 - **The Missions page** puts the row after the paused Missions and before the completed ones. The tab does not count
   it. The row still says "Needs you", in gray and with an empty bubble in place of the full red one. The mark of the

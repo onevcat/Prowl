@@ -53,8 +53,7 @@ struct NeedsYouFeature {
     fileprivate mutating func sortOutOldResults() {
       oldVersions = Set(
         items.filter { item in
-          item.isQuiet && !ended.contains(item.version)
-            && (oldVersions.contains(item.version) || !isInUse(item.version))
+          item.isQuiet && !isLost(item) && (oldVersions.contains(item.version) || !isInUse(item.version))
         }.map(\.version))
     }
 

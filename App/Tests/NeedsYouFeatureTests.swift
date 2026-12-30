@@ -332,6 +332,31 @@ struct NeedsYouFeatureTests {
     #expect(store.state.old == [old])
   }
 
+  /// The list can lose the item before the answer about it comes back.
+  @Test(arguments: [nil, NeedsYouFailure.changed])
+  func aRowThatSendsStaysInItsSection(_ failure: NeedsYouFailure?) async {
+    let old = Self.quiet(Self.item(.result(.succeeded), id: "t"))
+    let version = old.version
+    let (store, answer) = makeSlowStore(old)
+    await store.send(.itemsChanged([old])) { $0.oldVersions = [version] }
+    await store.send(.answerTapped(.accept, version: version)) { $0.sending = [version] }
+    await store.send(.itemsChanged([])) { $0.ended = [version] }
+    #expect(store.state.old == [old] && store.state.current.isEmpty)
+    answer.yield(failure)
+    await store.receive(.answerFinished(version: version, failure)) {
+      $0.sending = []
+      if failure == nil {
+        $0.items = []
+        $0.ended = []
+        $0.oldVersions = []
+      } else {
+        $0.failures = [version: .changed]
+      }
+    }
+    // Nobody can answer it now. A closed section must not hide that.
+    if failure != nil { await store.send(.itemsChanged([])) { $0.oldVersions = [] } }
+  }
+
   @Test func aNewVersionOfAnOldResultIsCurrentAndTakesTheDraft() async {
     let old = Self.quiet(Self.item(.result(.succeeded), id: "t"))
     let new = Self.item(.result(.succeeded), id: "t", submission: 2)

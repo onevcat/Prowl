@@ -14,6 +14,7 @@ final class NeedsYouList {
   private let clock: any Clock<Duration>
   private var reminderWake: Task<Void, Never>?
   let reminders = ResultReminderClock()
+  private static let retry: TimeInterval = 60
 
   /// All items, and the ones that the person did not get yet.
   var changed: (_ items: [NeedsYouItem], _ new: [NeedsYouItem]) -> Void = { _, _ in }
@@ -61,6 +62,9 @@ final class NeedsYouList {
       }
     } catch {
       needsYouLogger.warning("Could not read the items for the person.", error: error)
+      // A pause can be among the items that nobody read, so the time since the last read does not count.
+      reminders.stop()
+      wake(after: Self.retry)
       return
     }
     known?.formUnion(new.map(\.version))
@@ -71,14 +75,16 @@ final class NeedsYouList {
   }
 
   private func countReminders(of items: [NeedsYouItem], in store: CoordinationStore) {
-    reminderWake?.cancel()
-    var wait: TimeInterval?
     do {
-      wait = try reminders.update(items, isHeld: store.holdsReminder, in: store)
+      try wake(after: reminders.update(items, isHeld: store.holdsReminder, in: store))
     } catch {
       needsYouLogger.warning("Could not count the time of a reminder.", error: error)
-      wait = 60
+      wake(after: Self.retry)
     }
+  }
+
+  private func wake(after wait: TimeInterval?) {
+    reminderWake?.cancel()
     guard let wait else { return }
     reminderWake = Task { [weak self, clock] in
       guard (try? await clock.sleep(for: .seconds(wait))) != nil, !Task.isCancelled else { return }
