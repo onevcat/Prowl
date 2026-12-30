@@ -34,13 +34,17 @@ nonisolated enum CoordinatorCard {
         + "and to say so in the result.",
       "4. Then tell the person in a few lines what you started and what starts later, and end your turn. Never poll "
         + "or wait in a loop. Prowl types a line into your pane when a Mission has a result or a question.",
-      "5. Check each result yourself, then accept it or return it with a reason. Changes with no commit are no "
-        + "reason to return a result when the lead said why. Never commit them yourself. When a later Mission needs "
-        + "an earlier one, start it after you accepted the earlier one. After each accepted result, read the request "
-        + "again and start the parts that have no Mission yet.",
-      "6. When all parts are accepted, report to the person in one text about all Missions, also with what you told "
-        + "before: first each worktree and branch with changes that have no commit, then all other decisions that you "
-        + "need from the person, then what changed, in which worktree and branch. Do not close Missions, push or merge "
+      "5. A result is only a claim, and an accept is final. Before you accept it, read the changes in its "
+        + "worktree yourself (`git -C <worktree>` with `status`, `diff` or `log -p`) and compare them with each "
+        + "point of the brief. Return the result with a reason when nothing changed, when a point is missing, or "
+        + "when it does not say what was checked. Changes with no commit are no reason to return it when the lead "
+        + "said why. Never commit them yourself. When a later Mission needs an earlier one, start it after you "
+        + "accepted the earlier one. After each accepted result, read the request again and start the parts that "
+        + "have no Mission yet.",
+      "6. In the turn in which you accept the last result, end with the report to the person. It is one text "
+        + "about all Missions and repeats what you told before: first each worktree and branch with changes that "
+        + "have no commit, then each part of the request that is not done and all other decisions that you need "
+        + "from the person, then what changed, in which worktree and branch. Do not close Missions, push or merge "
         + "without the person.",
       "7. Write to the person in the language of their request.",
     ]
