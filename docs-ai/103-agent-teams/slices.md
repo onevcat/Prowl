@@ -865,9 +865,10 @@ merge. Neither holds a slice: B16 and B17 show what the store has.
   groups and order of 045; the marks of worktrees, folders and workspaces with the jump; the empty list without a
   button. `MissionRow` gets the time of its last event, its parent and its place in the order, all computed outside of
   the views. A coordinator that exists today is a root with its name and its Missions. The rows below the worktrees
-  (`SidebarMissionRowsView`) go away. First a small spike: a vertical scroll in a horizontal page change on macOS,
-  with a trackpad and a mouse; if SwiftUI cannot do it well, use AppKit for the page change. First pull request: the
-  order and the groups with their tests, and no change of the UI.
+  (`SidebarMissionRowsView`) go away, and their buttons (the recovery of the lead and **Choose a New Parent…**) move to
+  the open row of the page. First a small spike: a vertical scroll in a horizontal page change on macOS, with a
+  trackpad and a mouse; if SwiftUI cannot do it well, use AppKit for the page change. First pull request: the order and
+  the groups with their tests, and no change of the UI.
 - **Verify.** Unit tests: each part of the order, equal times, a pause of the person and an automatic one, a closed
   group with an urgent row, three levels, a Mission that starts or closes during a move of the pointer, and the number
   of the tab. Reducer tests: the saved page, the jump from a mark, the command that shows a worktree, a click with and
@@ -877,18 +878,22 @@ merge. Neither holds a slice: B16 and B17 show what the store has.
 #### B16 — Buttons in the open row
 
 - **Scope.** The buttons of 045 with the commands that Needs You, Active Agents and the Command Palette use today. The
-  text of the result or the first line of the question in the open row. **Close Mission** in the context menu. When
-  the data of the timer is there: the planned date and **Keep Open 3 Days**, as a second pull request.
-- **Verify.** Accept and Return with an old version send nothing. A decision in the row ends the item in Needs You,
-  and the reverse. Scenarios `reports`, `pause`, `close-reopen` and `restart-tree` with a click in a Debug build.
+  text of the result or the first line of the question in the open row. **Close Mission** in the context menu. The
+  recovery of the lead and **Choose a New Parent…** are there since B15. When the data of the timer is there: the
+  planned date and **Keep Open 3 Days**, as a second pull request.
+- **Verify.** Accept and Return with an old version send nothing. A failed result and a result with open work have no
+  Accept. A paused Mission with a result and no lead has all three groups of buttons. An individual pause stays after
+  **Resume All**. Close asks when the lead of a completed Mission works again. A decision in the row ends the item in
+  Needs You, and the reverse. Scenarios `reports`, `pause`, `close-reopen` and `restart-tree` with a click in a Debug
+  build.
 
 #### B17 — Recently Closed
 
 - **Scope.** The section, its pages, **Reopen**, **Show Log** and **Copy ID**, with `closedMissions(before:limit:)`,
   `closedMissionEvents(_:after:limit:)` and `reopenInApp(_:)` of 043.
 - **Verify.** Nothing reads the history before the section opens. More than 20 closed teams, a team that closed two
-  times, a worktree that is gone, a refusal, a partial reopen, and a second reopen at the same time. Scenario
-  `close-reopen`.
+  times, a worktree that is gone, a refusal that leaves the Mission closed, a lead that does not start and leaves it
+  interrupted, a partial reopen, and a second reopen at the same time. Scenario `close-reopen`.
 
 #### B18a — The folder of the coordinators
 
