@@ -4,7 +4,7 @@ import SwiftUI
 /// The tabs in the line of the "Repositories" header (docs-ai 103.045).
 struct SidebarPageTabs<Accessory: View>: View {
   let store: StoreOf<SidebarMissionsFeature>
-  /// The control at the end of the line, only on the page of the repositories.
+  /// The control at the end of the line on the page of the repositories. The other page has New Mission there.
   @ViewBuilder let accessory: Accessory
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -15,7 +15,18 @@ struct SidebarPageTabs<Accessory: View>: View {
         if let mark = store.page.tabMark { SidebarMissionTabMark(mark: mark) }
       }
       Spacer(minLength: 0)
-      if store.selectedPage == .repositories { accessory }
+      switch store.selectedPage {
+      case .repositories: accessory
+      case .missions:
+        Button("New Mission", systemImage: "plus") { store.send(.newMissionTapped) }
+          .labelStyle(.iconOnly)
+          .buttonStyle(.plain)
+          .foregroundStyle(.secondary)
+          .frame(width: 24, height: 24)
+          .contentShape(.rect)
+          .help("Describe work, and a coordinator splits it into Missions")
+          .accessibilityIdentifier("new-mission")
+      }
     }
     .frame(maxWidth: .infinity, minHeight: 26, alignment: .center)
     .padding(.leading, 12)

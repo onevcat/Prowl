@@ -175,10 +175,13 @@ of all closed Missions says nothing.
 A sheet with one required field, **What do you want done?** Start is disabled while it is empty, and Command-Return
 starts. A line below says that a coordinator splits the text into Missions and chooses the places. The
 line names the trust question of Claude Code only when Prowl expects one.
+A second line says that Codex in a sandbox without network cannot do steps that need it. It shows only when a Profile can
+have such a sandbox.
 
 **Options** is closed at first and shows its values in one line:
 
-- **Coordinator:** the Agent Profile. The sheet starts with the last one used here.
+- **Coordinator:** the Agent Profile. The sheet starts with the last one used here. It lists only Profiles whose
+  sessions Prowl can continue. With none, the sheet says why and opens the settings of the Profiles.
 - **Where:** "Let It Decide" with the list of repositories, all selected; or the current worktree. The second one starts
   one Mission with a lead there and no coordinator, and the profile is the one of the lead. If a Mission uses this
   worktree, Start is disabled and the line names that Mission.
@@ -202,6 +205,9 @@ The sheet closes, the Missions page shows the new row, and its pane opens on the
 | The coordinator is gone and has a session, as after a restart, and its work is not completed | Problem, with the reason | **Resume** |
 | The lead of a new Mission ends after its pane opened | Problem in the row of that Mission | The buttons of 037 |
 | `mission start` of the coordinator fails, for example because the worktree cannot be made or the lead has no pane | No row stays: the coordinator gets the error and decides | Read it in the pane |
+
+The buttons are in the row while the state is a problem or completed. The context menu always has those that apply.
+**Remove** asks first. The pane opens only when the person still looks at the same place as at the start.
 
 A refusal before the launch stays in the sheet with its reason. For one Mission in the current worktree this includes a
 worktree in use and the limit of live panes. A coordinator does not count for that limit.

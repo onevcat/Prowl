@@ -4,6 +4,12 @@ import IdentifiedCollections
 import SwiftUI
 
 extension RepositoriesFeature {
+  private func place(_ selection: SidebarSelection?, _ worktreeID: Worktree.ID?) async -> PersonPlace {
+    let shown = selection == .canvas ? await terminalClient.canvasFocusedWorktreeID() : worktreeID
+    guard let shown else { return .init(selection: selection, surfaceID: nil) }
+    return .init(selection: selection, surfaceID: await terminalClient.selectedSurfaceID(shown))
+  }
+
   private func showPane(_ pane: AgentPane, state: inout State) -> Effect<Action> {
     if state.isShowingCanvas {
       requestCanvasFocus(.tab(pane.tabID), openedWorktreeID: pane.worktreeID, state: &state)
@@ -54,6 +60,29 @@ extension RepositoriesFeature {
       return showPane(pane, state: &state)
 
     case .missions(.delegate(.openPane(let pane))):
+      return showPane(pane, state: &state)
+
+    case .missions(.delegate(.newMissionRequested(let retryID))):
+      let repositories = state.newMissionRepositories
+      return .send(.missions(.newMissionOffered(repositories, retrying: retryID)))
+
+    case .missions(.delegate(.newMissionSaved)):
+      return .run { [selection = state.selection, worktreeID = state.selectedTerminalWorktree?.id] send in
+        await send(.newMissionPlaceRead(await place(selection, worktreeID), pane: nil))
+      }
+
+    case .missions(.delegate(.newMissionOpened(let pane))):
+      return .run { [selection = state.selection, worktreeID = state.selectedTerminalWorktree?.id] send in
+        await send(.newMissionPlaceRead(await place(selection, worktreeID), pane: pane))
+      }
+
+    case .newMissionPlaceRead(let place, let pane):
+      guard let pane else {
+        state.newMissionOrigin = place
+        return .none
+      }
+      // The person selected something different while the agent started.
+      guard state.newMissionOrigin == place else { return .none }
       return showPane(pane, state: &state)
 
     case .activeAgents(.markAsReadTapped(let id)):

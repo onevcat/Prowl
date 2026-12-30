@@ -56,7 +56,7 @@ struct MissionsPageView: View {
       .onAppear { pointer.onChange = { store.send(.missions(.orderHeld($0))) } }
       .onDisappear { pointer.left() }
       .overlay {
-        if page.groups.isEmpty { MissionsEmptyView() }
+        if page.groups.isEmpty { MissionsEmptyView { store.send(.missions(.newMissionTapped)) } }
       }
       .task(id: store.missions.reveal) {
         guard let id = store.missions.reveal?.missionID else { return }
@@ -88,7 +88,9 @@ struct MissionsPageView: View {
       MissionCoordinatorRowView(
         row: row, missionCount: group.children.count, isOpen: !store.missions.closedCoordinatorIDs.contains(row.id),
         isSelected: focusedPane != nil && row.pane?.surfaceID == focusedPane,
-        onTap: { send(.rowTapped(row.id)) }, onToggle: { send(.chevronTapped(row.id)) }
+        isActing: store.missions.recovering.contains(row.id), failure: store.missions.failures[row.id],
+        onTap: { send(.rowTapped(row.id)) }, onToggle: { send(.chevronTapped(row.id)) },
+        onAct: { store.send(.missions(.coordinatorActTapped(row.id, $0))) }
       )
       .id(row.id)
     }
@@ -120,19 +122,26 @@ struct MissionsPageView: View {
 }
 
 private struct MissionsEmptyView: View {
+  let onNewMission: () -> Void
+
   var body: some View {
     VStack(spacing: 6) {
       Text("No Missions")
         .font(.callout.weight(.semibold))
-      Text("A Mission is a team of agents that works on one goal. Each one that an agent starts is here.")
+      Text("A Mission is a team of agents that works on one goal.")
         .font(.callout)
         .foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true)
     }
     .multilineTextAlignment(.center)
+    .accessibilityElement(children: .combine)
+    .safeAreaInset(edge: .bottom, spacing: 12) {
+      Button("New Mission…", action: onNewMission)
+        .help("Describe work, and a coordinator splits it into Missions")
+        .accessibilityIdentifier("new-mission-empty")
+    }
     .padding(.horizontal, 24)
     .offset(y: -40)
-    .accessibilityElement(children: .combine)
   }
 }
 

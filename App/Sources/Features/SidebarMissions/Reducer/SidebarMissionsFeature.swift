@@ -43,6 +43,10 @@ struct SidebarMissionsFeature {
     /// Why the last click did not bring the lead back.
     var failures: [MissionRow.ID: String] = [:]
     @Presents var adoption: MissionAdoptionFeature.State?
+    @Presents var newMission: NewMissionFeature.State?
+    /// The text of a form that closed without a start.
+    var newMissionDraft = ""
+    @Presents var removal: AlertState<RemovalAlert>?
 
     init(rows: [MissionRow]? = nil, coordinators: [MissionCoordinator] = [], showsMissions: Bool = true) {
       (self.rows, self.coordinators, self.showsMissions) = (rows ?? [], coordinators, showsMissions)
@@ -90,17 +94,30 @@ struct SidebarMissionsFeature {
     case newParentTapped(MissionRow.ID)
     case adoptionOffered(MissionAdoptionOffer)
     case adoption(PresentationAction<MissionAdoptionFeature.Action>)
+    case newMissionTapped
+    case newMissionOffered([NewMissionRepository], retrying: MissionCoordinator.ID?)
+    case retryOffered(MissionCoordinator.ID, NewMissionRequest, [NewMissionRepository])
+    case newMission(PresentationAction<NewMissionFeature.Action>)
+    case newMissionSaved(retrying: MissionCoordinator.ID?)
+    case coordinatorActTapped(MissionCoordinator.ID, MissionCoordinatorAction)
+    case coordinatorActFinished(MissionCoordinator.ID, failure: String?)
+    case removal(PresentationAction<RemovalAlert>)
     case delegate(Delegate)
   }
 
   @CasePathable
   enum Delegate: Equatable {
     case openPane(AgentPane)
+    /// The form needs the repositories, which this feature does not have.
+    case newMissionRequested(retrying: MissionCoordinator.ID?)
+    case newMissionSaved
+    case newMissionOpened(AgentPane)
+    case openProfileSettings
   }
 
   private nonisolated enum CancelID { case highlight }
 
-  @Dependency(TerminalClient.self) private var terminalClient
+  @Dependency(TerminalClient.self) var terminalClient
   @Dependency(\.continuousClock) private var clock
 
   var body: some Reducer<State, Action> {
@@ -111,7 +128,10 @@ struct SidebarMissionsFeature {
         state.expandedIDs.formIntersection(rows.map(\.id))
         state.closedCoordinatorIDs.formIntersection(coordinators.map(\.id))
         // The next loss of the lead has nothing to do with this failure.
-        state.failures = state.failures.filter { id, _ in rows.contains { $0.id == id && !$0.recoveries.isEmpty } }
+        state.failures = state.failures.filter { id, _ in
+          rows.contains { $0.id == id && !$0.recoveries.isEmpty }
+            || coordinators.contains { $0.id == id && !$0.actions.isEmpty }
+        }
         return .none
 
       case .pageSelected(let page):
@@ -186,9 +206,17 @@ struct SidebarMissionsFeature {
 
       case .adoption, .delegate:
         return .none
+
+      case .newMissionTapped, .newMissionOffered, .retryOffered, .newMission, .newMissionSaved:
+        return reduceNewMission(&state, action)
+
+      case .coordinatorActTapped, .coordinatorActFinished, .removal:
+        return reduceCoordinatorActs(&state, action)
       }
     }
     .ifLet(\.$adoption, action: \.adoption) { MissionAdoptionFeature() }
+    .ifLet(\.$newMission, action: \.newMission) { NewMissionFeature() }
+    .ifLet(\.$removal, action: \.removal)
   }
 
   /// Shows the pane of the row. With no agent in it, the row itself has what the person can do.

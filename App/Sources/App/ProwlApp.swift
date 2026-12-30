@@ -887,7 +887,9 @@ struct ProwlApp: App {
       return try? resolveCLITabCreationTarget(Repository.coordinatorFolder.id, worktrees: contexts).get()
     }
     if target() == nil { appStore.send(.repositories(.reloadRepositories(animated: false))) }
-    guard await pollUntil({ target() != nil }, timeout: .seconds(15), clock: ContinuousClock()), let found = target()
+    // The restore of the layout closes a pane that opens earlier.
+    let isReady = { @MainActor in appStore.state.isLaunchLayoutReady && target() != nil }
+    guard await pollUntil(isReady, timeout: .seconds(15), clock: ContinuousClock()), let found = target()
     else { throw NewMissionRefusal.folderMissing }
     return found
   }

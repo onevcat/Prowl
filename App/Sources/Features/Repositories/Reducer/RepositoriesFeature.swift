@@ -447,6 +447,8 @@ struct RepositoriesFeature {
     /// per row per frame. Absent entries fall back to `repository.name`.
     var repositoryCustomTitles: [Repository.ID: String] = [:]
     var selection: SidebarSelection?
+    /// What the person looked at when the last coordinator started.
+    var newMissionOrigin: PersonPlace?
     var worktreeInfoByID: [Worktree.ID: WorktreeInfoEntry] = [:]
     // Live status for workspace child repositories, keyed by the child's
     // working-directory path. Kept separate from `worktreeInfoByID` (which is
@@ -658,6 +660,8 @@ struct RepositoriesFeature {
     case activeAgents(ActiveAgentsFeature.Action)
     case missions(SidebarMissionsFeature.Action)
     case showPane(AgentPane)
+    /// A coordinator starts, or its pane opened.
+    case newMissionPlaceRead(PersonPlace, pane: AgentPane?)
     case task
     case repositorySnapshotLoaded([Repository]?)
     case setOpenPanelPresented(Bool)

@@ -1,0 +1,117 @@
+import ComposableArchitecture
+import Foundation
+
+/// New Mission, and what the person can do in the row of a coordinator (docs-ai 103.045).
+extension SidebarMissionsFeature {
+  @CasePathable
+  enum RemovalAlert: Equatable {
+    case confirmed(MissionCoordinator.ID)
+  }
+
+  /// The form and the start.
+  func reduceNewMission(_ state: inout State, _ action: Action) -> Effect<Action> {
+    switch action {
+    case .newMissionTapped:
+      return .send(.delegate(.newMissionRequested(retrying: nil)))
+
+    case .newMissionOffered(let repositories, let retryID):
+      if let retryID {
+        return .run { send in
+          guard let request = await terminalClient.newMissionRequest(retryID) else {
+            return await send(.coordinatorActFinished(retryID, failure: NeedsYouFailure.other.message))
+          }
+          await send(.retryOffered(retryID, request, repositories))
+        }
+      }
+      state.newMission = .init(repositories: repositories, text: state.newMissionDraft)
+      return .none
+
+    case .retryOffered(let id, let request, let repositories):
+      state.newMission = .init(repositories: repositories, retrying: id, request)
+      return .none
+
+    case .newMission(.presented(.binding(\.text))):
+      // A retry has its text in its row.
+      if let form = state.newMission, form.retryID == nil { state.newMissionDraft = form.text }
+      return .none
+
+    case .newMission(.presented(.delegate(.openProfileSettings))):
+      return .send(.delegate(.openProfileSettings))
+
+    case .newMission(.presented(.delegate(.start(let request, let retryID)))):
+      return .run { send in
+        switch await terminalClient.startCoordinator(request, retryID) {
+        case .refused(let message):
+          await send(.newMission(.presented(.refused(message))))
+        case .saved(let launch):
+          await send(.newMissionSaved(retrying: retryID))
+          guard let pane = await launch() else { return }
+          await send(.delegate(.newMissionOpened(pane)))
+        }
+      }
+
+    case .newMissionSaved(let retryID):
+      state.newMission = nil
+      if retryID == nil { state.newMissionDraft = "" }
+      state.select(.missions)
+      return .send(.delegate(.newMissionSaved))
+
+    default:
+      return .none
+    }
+  }
+
+  /// The buttons in the row.
+  func reduceCoordinatorActs(_ state: inout State, _ action: Action) -> Effect<Action> {
+    switch action {
+    case .coordinatorActTapped(let id, let act):
+      return start(act, in: id, state: &state)
+
+    case .removal(.presented(.confirmed(let id))):
+      return .run { send in
+        await send(.coordinatorActFinished(id, failure: await terminalClient.removeCoordinator(id)))
+      }
+
+    case .coordinatorActFinished(let id, let failure):
+      state.recovering.remove(id)
+      guard state.coordinators.contains(where: { $0.id == id }) else { return .none }
+      state.failures[id] = failure
+      return .none
+
+    default:
+      return .none
+    }
+  }
+
+  private func start(
+    _ act: MissionCoordinatorAction, in id: MissionCoordinator.ID, state: inout State
+  ) -> Effect<Action> {
+    guard let row = state.coordinators.first(where: { $0.id == id }), row.actions.contains(act) else { return .none }
+    state.failures[id] = nil
+    switch act {
+    case .retry:
+      return .send(.delegate(.newMissionRequested(retrying: id)))
+    case .resume(let agentID):
+      guard state.recovering.insert(id).inserted else { return .none }
+      return .run { send in
+        await send(.coordinatorActFinished(id, failure: await terminalClient.resumeAgent(agentID)?.message))
+      }
+    case .remove:
+      state.removal = .removal(of: row)
+      return .none
+    }
+  }
+}
+
+extension AlertState where Action == SidebarMissionsFeature.RemovalAlert {
+  static func removal(of row: MissionCoordinator) -> Self {
+    AlertState {
+      if let title = row.title { TextState("Remove “\(title)”?") } else { TextState("Remove this coordinator?") }
+    } actions: {
+      ButtonState(role: .destructive, action: .confirmed(row.id)) { TextState("Remove") }
+      ButtonState(role: .cancel) { TextState("Cancel") }
+    } message: {
+      TextState("Its pane closes, and its request goes away. The worktrees of its Missions stay.")
+    }
+  }
+}

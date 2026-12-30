@@ -78,8 +78,11 @@ struct MissionCoordinatorRowView: View {
   let missionCount: Int
   let isOpen: Bool
   let isSelected: Bool
+  let isActing: Bool
+  let failure: String?
   let onTap: () -> Void
   let onToggle: () -> Void
+  let onAct: (MissionCoordinatorAction) -> Void
 
   var body: some View {
     MissionRowFrame(isSelected: isSelected, isHighlighted: false) {
@@ -96,6 +99,17 @@ struct MissionCoordinatorRowView: View {
           Text("Coordinator · \(missionCount) Missions")
         }
         Spacer(minLength: 0)
+      }
+      if isOpen || failure != nil {
+        MissionCoordinatorActions(row: row, isActing: isActing, failure: failure, onAct: onAct)
+          .padding(.leading, MissionRowLayout.textLeading)
+          .padding(.trailing, MissionRowLayout.trailing)
+      }
+    }
+    .contextMenu {
+      ForEach(row.actions, id: \.self) { action in
+        Button(action.label) { onAct(action) }
+          .disabled(isActing)
       }
     }
   }

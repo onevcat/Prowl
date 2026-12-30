@@ -51,6 +51,14 @@ struct TerminalClient {
 
   /// What the person asked a coordinator of New Mission for. Nil when it has no row.
   var newMissionRequest: @MainActor @Sendable (String) -> NewMissionRequest? = { _ in nil }
+  /// Starts a coordinator, or a new agent in the row of a failed one (by ID).
+  var startCoordinator: @MainActor @Sendable (NewMissionRequest, _ retrying: String?) -> NewMissionStart = { _, _ in
+    .refused(NeedsYouFailure.other.message)
+  }
+  /// The agent of this Profile (by ID) can ask if the person trusts the folder of the coordinators.
+  var asksCoordinatorTrust: @MainActor @Sendable (AgentProfile) -> Bool = { _ in false }
+  /// Ends the pause of all Missions. Nil when there is none.
+  var endOfFullPause: @MainActor @Sendable () -> MissionPauseCommand? = { nil }
   /// Closes the pane and the row of a coordinator. Returns nil then, or why both stay.
   var removeCoordinator: @MainActor @Sendable (String) -> String? = { _ in NeedsYouFailure.other.message }
 

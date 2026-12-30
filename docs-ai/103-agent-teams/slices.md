@@ -933,6 +933,9 @@ Neither holds a slice: B16 and B17 show what the store has.
   failure keeps the text. The focus goes to the pane of the coordinator only when the person did not select something
   different meanwhile. By hand: one text for two real repositories with Claude Code and with Codex.
 
+Two pull requests: first the sheet for a coordinator and the buttons in its row, then one Mission in the current
+worktree.
+
 #### B20 — The coordinator asks the person
 
 It comes right after B19, but needs only B18b. Without it, a question of the coordinator while its Missions run can
