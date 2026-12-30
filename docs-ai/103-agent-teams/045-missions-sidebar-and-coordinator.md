@@ -113,8 +113,8 @@ happen, the line says what stops it. The data comes with the automatic close (B3
 
 ### Recently Closed
 
-A section at the end of the list, closed at first. It reads the history of `043-recently-closed-missions.md`
-only when it opens, so its title has no number: the mock shows one, but a count of all closed Missions says nothing.
+A section at the end of the list, closed at first. It reads the history of
+[043](043-recently-closed-missions.md) only when it opens, so its title has no number: the mock shows one, but a count of all closed Missions says nothing.
 
 - A row has the name, the time of the close, the reason, the repository and the worktree. The section shows 20 teams and
   **Show More**.
@@ -324,8 +324,8 @@ Prowl does not write to the trust list of a runtime and does not type the answer
   decided.
 
 **Planned as B20: the coordinator asks the person with a command**, as a lead does with
-`mission report --kind question`. The question is then an item of Needs You, also while its Missions run. Until B20, the reminder of its turn end is the
-only sign, by the rules of [039](039-mission-reminders.md#a-quiet-turn):
+`mission report --kind question`. The question is then an item of Needs You, also while its Missions run. Until B20, the
+reminder of its turn end is the only sign, by the rules of [039](039-mission-reminders.md#a-quiet-turn):
 
 - A turn that the person started makes the usual reminder, also while its Missions run. The first turn of New Mission
   counts as one.
