@@ -543,7 +543,7 @@ release.
 | B1c | Member sessions | M | B1b | [#1345; part 2 in review](034-member-sessions.md) |
 | B2 | Reports and Needs You (data, CLI, minimal list) | M–L | B1b | [In progress](032-reports-and-needs-you.md) |
 | B12 | Resume a tree after a restart | M | B1c, B2 | [Done](037-resume-tree.md) |
-| B3a | Close and reopen | M | B1c, B2, B13a | [In progress](035-close-and-reopen.md) |
+| B3a | Close and reopen | M | B1c, B2, B13a | [#1359 and #1367](035-close-and-reopen.md), [history data](043-recently-closed-missions.md) |
 | B4a | Pause, wake breaker, blocked panes | M | B1c, B2 | [In progress](038-mission-pause.md) |
 | B5 | Mission summary and sidebar rows | M | B1c, B2 | [In review](036-mission-summary.md) |
 | B8 | Reminders inside a Mission | M | B5 | [In review](039-mission-reminders.md) |
@@ -767,6 +767,9 @@ B1b → B1c → B12 → C3a → C3b.
   state. A setting hides the rows.
 - **Amendment, 2026-12-29.** A task over the return limit is not a problem. B2 made it a question to the party above, so
   the Mission is "needs you" when the person has it, and "waiting" when an agent has it.
+- **Amendment, 2026-12-30.** From the acceptance by onevcat: the rows of Missions and agents below the worktree rows go
+  away. Missions have their own page in the sidebar ([045](045-missions-sidebar-and-coordinator.md), B15), and a
+  worktree row keeps one mark. The summary of this slice does not change.
 - **Verify.** Unit tests for the roll-up order and each reason line, computed from the final
   state of each scenario of release 2 and with fixtures for the states that later slices add. A click on a member row
   focuses its pane. State is text and shape, not color only. The order of worktrees and the
@@ -835,6 +838,107 @@ B1b → B1c → B12 → C3a → C3b.
   second writer commits B before the summary step ends: the tree is clean at both times, the
   submission shows A as reviewed and B as the version at the end of the gate, and the accept
   needs a reason or a new gate run.
+
+### The Missions page and the coordinator
+
+Added on 2026-12-30 from the acceptance of release 2 by onevcat. The design is
+[045](045-missions-sidebar-and-coordinator.md).
+
+| ID | Slice | Size | Depends on | Status |
+| --- | --- | --- | --- | --- |
+| B15 | The Missions page: list, order, marks | M–L | B5 | Planned |
+| B16 | Buttons in the open row | M | B15 | Planned |
+| B17 | Recently Closed | S–M | B15, [043](043-recently-closed-missions.md) | Planned |
+| B18a | The folder of the coordinators | S | — | Planned |
+| B18b | The coordinator: record, start, card | M | B12, B18a | Planned |
+| B19 | New Mission: the sheet and the states after the start | M | B15, B18b | Planned |
+| B20 | The coordinator asks the person | S–M | B18b | Planned |
+
+**Order.** B15 and B18a start at the same time. B16, B17 and B19 come after B15 and are free of each other; B19 also
+needs B18b, and B20 comes after B19. The planned close in a row waits for the automatic close (the early part of B3b,
+which uses `044-mission-activity.md`). The reason "Closed when the pull request merged" waits for the close after a
+merge. Neither holds a slice: B16 and B17 show what the store has.
+
+#### B15 — The Missions page: list, order, marks
+
+- **Scope.** The tabs and the two pages in `App/Sources/Features/Repositories/Views/SidebarListView.swift`; the rows,
+  groups and order of 045; the marks of worktrees, folders and workspaces with the jump; the empty list without a
+  button. `MissionRow` gets the time of its last event, its parent and its place in the order, all computed outside of
+  the views. A coordinator that exists today is a root with its name and its Missions. The rows below the worktrees
+  (`SidebarMissionRowsView`) go away. First a small spike: a vertical scroll in a horizontal page change on macOS,
+  with a trackpad and a mouse; if SwiftUI cannot do it well, use AppKit for the page change. First pull request: the
+  order and the groups with their tests, and no change of the UI.
+- **Verify.** Unit tests: each part of the order, equal times, a pause of the person and an automatic one, a closed
+  group with an urgent row, three levels, a Mission that starts or closes during a move of the pointer, and the number
+  of the tab. Reducer tests: the saved page, the jump from a mark, the command that shows a worktree, a click with and
+  without a lead, and the end that becomes seen. The order of worktrees and their hotkeys do not change. By hand in a
+  Debug build: the list of 045.
+
+#### B16 — Buttons in the open row
+
+- **Scope.** The buttons of 045 with the commands that Needs You, Active Agents and the Command Palette use today. The
+  text of the result or the first line of the question in the open row. **Close Mission** in the context menu. When
+  the data of the timer is there: the planned date and **Keep Open 3 Days**, as a second pull request.
+- **Verify.** Accept and Return with an old version send nothing. A decision in the row ends the item in Needs You,
+  and the reverse. Scenarios `reports`, `pause`, `close-reopen` and `restart-tree` with a click in a Debug build.
+
+#### B17 — Recently Closed
+
+- **Scope.** The section, its pages, **Reopen**, **Show Log** and **Copy ID**, with `closedMissions(before:limit:)`,
+  `closedMissionEvents(_:after:limit:)` and `reopenInApp(_:)` of 043.
+- **Verify.** Nothing reads the history before the section opens. More than 20 closed teams, a team that closed two
+  times, a worktree that is gone, a refusal, a partial reopen, and a second reopen at the same time. Scenario
+  `close-reopen`.
+
+#### B18a — The folder of the coordinators
+
+- **Scope.** `~/.prowl/coordinator/` as a built-in plain project, by the rules of
+  [045](045-missions-sidebar-and-coordinator.md#the-folder): hidden in each list of projects, present in each list of
+  panes and agents, refused as the worktree of a Mission. A folder that is missing is made again at the next use. The
+  person sees no change.
+- **Verify.** Unit tests for each list: the projects, their order and hotkeys, the Command Palette, the Shelf, and
+  `worktree list` do not have it. A pane in it is in Active Agents, `prowl list` and `agents list`. After a restart
+  the tab is there again, and `repository-entries.json` is the same as before.
+
+#### B18b — The coordinator: record, start, card
+
+- **Scope.** The early record and its states, the launch from the app with the request, the card in the system prompt
+  or the first text, the limit of repositories, Retry, Resume and Remove, `prowl mission card` for a coordinator with
+  `--coordinator`, and the skill `prowl-coordinator`. The summary of a coordinator for its row: state, reason, and end
+  of the row. No form: the scenarios start it through the app command.
+- **Verify.** *First, before the code:* a real run with Codex as the coordinator, because its sandbox can stop
+  `prowl`, and a real resume of a coordinator after a restart. A result that changes the design goes back to 045. Unit
+  tests: one coordinator row when the agent starts a Mission in its first turn; the end of the first turn makes the
+  usual reminder; no Mission without a session; a failed launch and a quit at each step keep the request; each line of
+  the table of states; a failed first Mission does not remove the row; the limit of repositories holds for a Mission
+  two levels down. A scenario with stub agents: request, two Missions in two repositories, accept, report, restart,
+  resume. A live run at the lowest level with the final card: the two repositories are correct, no main checkout
+  changed, the report is in the language of the request.
+
+#### B19 — New Mission: the sheet and the states after the start
+
+- **Scope.** The button, the sheet with its Options, the start of a coordinator or of one Mission in the current
+  worktree, and the rows from the start to the first summary. The text stays for **Edit and Retry**. The sheet runs
+  the operations of the CLI as the person and has no second way to start a Mission.
+- **Verify.** Reducer tests for an empty text, a worktree in use, all Missions paused, no selected repository, a
+  refusal before the launch, and a retry. With the stub agents: a coordinator that starts two Missions, one that asks,
+  one that ends at once, a worktree that cannot be made, and a trust prompt in the coordinator and in a lead. Each
+  failure keeps the text. The focus goes to the pane of the coordinator only when the person did not select something
+  different meanwhile. By hand: one text for two real repositories with Claude Code and with Codex.
+
+#### B20 — The coordinator asks the person
+
+It comes right after B19, but needs only B18b. Without it, a question of the coordinator while its Missions run can
+have no sign.
+
+- **Scope.** A coordinator uses `prowl mission report --kind question --text -`, and the person is its receiver. The
+  question is an item of Needs You with its notification, and the row of the coordinator is "needs you" with the first
+  line of the question. The answer goes to the pane of the coordinator, from Needs You, `prowl mission reply` or the
+  pane itself. The card gets one rule: ask with this command. The question holds no Mission.
+- **Verify.** Unit tests: a question while a Mission runs, two questions, an answer in each of the three places, a
+  coordinator that is gone before the answer, and a restart with an open question. A scenario with stub agents: the
+  first of two Missions ends, the coordinator asks, and the person gets one notification. A live run in which the
+  request has a choice that only the person can make.
 
 ## Release 3 — Teams that learn
 
@@ -1007,6 +1111,10 @@ is: a team that can be named, saved, and started again (C1, C7), the record of t
 
 ### C5 — Start and save a team from the UI
 
+- **Amendment, 2026-12-30.** The start of a Mission without a saved team is in
+  [045](045-missions-sidebar-and-coordinator.md) (B19), and its sheet asks for one text and no team. This slice keeps
+  the saved teams: their list, a choice of one in the Options of that sheet, and **Save as Team** on a row of the
+  Missions page.
 - **Scope.** A **Start a team** section in the Agents popover and "Start Team: <name>" in the
   Command Palette. The start sheet: seats and their profiles, worktree (current or new), brief.
   The sheet opens only when something is not decided. **Save as Team** on the row of an ad hoc
@@ -1224,6 +1332,9 @@ of a saved team.
 
 ### B9 — Mission panel and toolbar status
 
+- **Amendment, 2026-12-30.** [045](045-missions-sidebar-and-coordinator.md) has a part of this slice early: Pause,
+  Resume and Close in the row of a Mission (B16), its members and child Missions (B15), and Reopen with the log of a
+  closed Mission (B17). The panel with the tasks and the timeline, and the toolbar status item, stay here.
 - **Scope.** The Mission panel: members, tasks with their states, child Missions, timeline,
   Pause, Close, Reopen. The toolbar status item shows the summary of the Mission of the selected
   worktree (with two, the selection rule of the plan) and the pause indicator. A workflow run
