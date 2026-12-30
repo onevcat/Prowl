@@ -3,7 +3,7 @@ import Foundation
 
 nonisolated struct ArchiveHold: Equatable, Sendable {
   enum Reason: Equatable, Sendable {
-    case changes, unpushed, unavailable, replaced, busy
+    case changes, unpushed, unavailable, replaced, busy, deletionFailed
 
     var message: String {
       switch self {
@@ -11,6 +11,7 @@ nonisolated struct ArchiveHold: Equatable, Sendable {
       case .unpushed: String(localized: "Kept because the worktree or a submodule has unpushed commits.")
       case .unavailable: String(localized: "Prowl couldn’t verify that this worktree is safe to delete.")
       case .replaced: String(localized: "The worktree or its branch has changed since it was archived.")
+      case .deletionFailed: String(localized: "Prowl couldn’t delete this worktree. It will check again later.")
       case .busy: String(localized: "Kept because the worktree may still be in use.")
       }
     }
@@ -180,6 +181,7 @@ extension RepositoriesFeature {
       && state.prowlCreatedWorktreeIDs.contains(id)
     return reduceWorktreeLifecycle(
       state: &state,
-      action: .deleteWorktreeConfirmed(id, target.repositoryID, deleteBranch: deleteBranch, automatic: true))
+      action: .deleteWorktreeConfirmed(id, target.repositoryID, deleteBranch: deleteBranch, automatic: true),
+      expiry: check)
   }
 }

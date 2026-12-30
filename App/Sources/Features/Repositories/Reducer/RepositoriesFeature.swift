@@ -265,7 +265,7 @@ struct RepositoriesFeature {
       nextSelection: Worktree.ID?,
       forceDeleteBranchRequest: ForceDeleteBranchRequest?
     )
-    case deleteWorktreeFailed(String, worktreeID: Worktree.ID)
+    case deleteWorktreeFailed(String, worktreeID: Worktree.ID, expiry: ArchiveInspection? = nil)
     case forceDeleteBranchConfirmed(ForceDeleteBranchRequest)
     case forceDeleteBranchFailed(String)
   }

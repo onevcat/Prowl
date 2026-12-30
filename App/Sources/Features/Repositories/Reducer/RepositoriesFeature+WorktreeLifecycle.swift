@@ -6,7 +6,8 @@ extension RepositoriesFeature {
   // swiftlint:disable:next cyclomatic_complexity function_body_length
   func reduceWorktreeLifecycle(
     state: inout State,
-    action: WorktreeLifecycleAction
+    action: WorktreeLifecycleAction,
+    expiry: ArchiveInspection? = nil
   ) -> Effect<Action> {
     switch action {
     case .requestArchiveWorktree(let worktreeID, let repositoryID):
@@ -394,7 +395,9 @@ extension RepositoriesFeature {
             )
           )
         } catch {
-          await send(.worktreeLifecycle(.deleteWorktreeFailed(error.localizedDescription, worktreeID: worktree.id)))
+          await send(
+            .worktreeLifecycle(
+              .deleteWorktreeFailed(error.localizedDescription, worktreeID: worktree.id, expiry: expiry)))
         }
       }
 
@@ -497,8 +500,14 @@ extension RepositoriesFeature {
         .merge(followupEffects)
       )
 
-    case .deleteWorktreeFailed(let message, let worktreeID):
+    case .deleteWorktreeFailed(let message, let worktreeID, let failedExpiry):
       state.deletingWorktreeIDs.remove(worktreeID)
+      // The reload below can immediately return the same expired checkout.
+      if let failedExpiry, state.archivedAutoDeletePeriod == failedExpiry.period,
+        state.archivedWorktrees.contains(failedExpiry.archive)
+      {
+        state.keepArchive(worktreeID, reason: .deletionFailed, now: now)
+      }
       let reloadEffect = reloadAfterLastDelete(state: state)
       if state.recordMergedWorktreeCleanupOutcome(.failed(message), for: worktreeID) {
         return reloadEffect

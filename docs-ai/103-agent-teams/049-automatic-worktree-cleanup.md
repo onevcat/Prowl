@@ -29,5 +29,7 @@ archive, period, checkout, occupied panes and Mission guard again before enterin
 Reserve the tree in that reducer turn. No check can exclude an external writer racing Git.
 
 The archived row explains a refusal. The next repository scan can try again after one hour.
+The same delay applies when removal itself fails, before the reload that follows a failed
+removal. Otherwise the reload would immediately start another inspection of the same tree.
 A restart or a change of retention period clears this delay. The delay and reason live only
 in the current app process. Manual actions do not use this delay.
