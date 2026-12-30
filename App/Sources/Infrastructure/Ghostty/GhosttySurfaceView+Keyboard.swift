@@ -12,7 +12,8 @@ extension GhosttySurfaceView {
     }
     bridge.state.bellCount = 0
     onKeyInput?()
-    if let mirroredKey = MirroredTerminalKey(event: event) {
+    // An automated Return must not submit a draft in another pane.
+    if !isAutomaticSubmit, let mirroredKey = MirroredTerminalKey(event: event) {
       onMirroredKey?(mirroredKey)
     }
     let (translationEvent, translationMods) = translationState(event, surface: surface)
@@ -495,11 +496,14 @@ extension GhosttySurfaceView {
     let finalText = text ?? ghosttyCharacters(resolvedEvent)
     // Bound keys can close a pane synchronously inside ghostty_surface_key.
     // Never let the close shortcut itself create editing activity.
-    if action != GHOSTTY_ACTION_RELEASE, bindingFlags(for: event, surface: surface) == nil {
+    // A flagsChanged press still goes to Ghostty, but AppKit forbids reading its characters.
+    if event.type == .keyDown, action != GHOSTTY_ACTION_RELEASE, bindingFlags(for: event, surface: surface) == nil {
       if TerminalEditingActivity.isEditingKey(
         keyCode: event.keyCode, modifiers: event.modifierFlags, text: finalText)
       {
         recordEditingActivity()
+      } else if !isAutomaticSubmit {
+        onPersonInput?()
       }
       recordLocalDraft {
         $0.pressed(

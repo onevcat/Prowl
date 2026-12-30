@@ -64,7 +64,7 @@ extension WorktreeTerminalState {
             reading: self.composerReading(of: surface, adapter: adapter), hasMarkedText: surface.hasMarkedText(),
             editingRevision: surface.lastEditingAt, inputGeneration: surface.inputGeneration)
         },
-        press: { [weak self] in self?.sendKeyToken($0, in: surfaceID) == true },
+        press: { [weak self] in self?.sendKeyToken($0, in: surfaceID, origin: origin) == true },
         plan: adapter.plan(for: draft, policy: policy), agentName: adapter.name)
       switch await clearing.clear(draft) {
       case .finished(let payload): replaced = payload
@@ -774,6 +774,7 @@ extension WorktreeTerminalState {
       // Return of a delivery is a key press too, and the person did not see anything.
       if !view.isAutomaticSubmit, !view.isPromptKey { self.markNotificationsRead(forSurfaceID: view.id) }
     }
+    view.onPersonInput = { [weak self, id = view.id] in self?.onPersonInput?(id) }
     view.onLineSubmitted = { [weak self, id = view.id] in
       self?.notePersonSubmit(hadText: $0, surfaceID: id)
     }

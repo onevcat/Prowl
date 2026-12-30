@@ -20,6 +20,13 @@ nonisolated private struct MissionBody: Codable, Equatable {
   var formerParents: [String]?
   var closeReasons: [String: MissionCloseReason]?
   var wakes: MissionWakes?
+  var activity: MissionActivity?
+
+  func nextActivity(person: Bool = false) -> MissionActivity {
+    var next = activity ?? MissionActivity()
+    next.record(person: person)
+    return next
+  }
 }
 
 /// Missions, their members and their panes (docs-ai 103.029).
@@ -66,7 +73,7 @@ extension CoordinationStore {
         data: try JSONEncoder().encode(
           MissionBody(
             name: request.name, worktree: worktree, seats: request.seats, submitGates: request.submitGates,
-            protocolBody: protocolBody)),
+            protocolBody: protocolBody, activity: MissionActivity())),
         encoding: .utf8)
     else { throw Failure.invalidRecord }
     var registered: MissionRecord?
@@ -245,6 +252,7 @@ extension CoordinationStore {
     try database.transaction {
       try database.run(
         "UPDATE mission_panes SET surface_id = ?, state = 'live' WHERE id = ?", [surfaceID.uuidString, launch.id])
+      try recordMissionActivity(in: mission.id)
       guard let memberID = launch.memberID else { return }
       guard let agentID else { throw MissionRefusal.memberNotDurable }
       try database.run(
@@ -373,6 +381,24 @@ extension CoordinationStore {
     try database.run("UPDATE missions SET body = ? WHERE id = ?", [text, missionID])
   }
 
+  /// Old rows have no activity history. Start with a stable baseline, not the date of the last state change.
+  func storedActivity(of id: String) throws -> MissionActivity? {
+    guard
+      let row = try database.run(
+        "SELECT body FROM missions WHERE id = ? AND kind = 'team' AND state != 'closed'", [id]
+      ).first
+    else { return nil }
+    let body = try JSONDecoder().decode(MissionBody.self, from: Data(row[0].utf8))
+    if let activity = body.activity { return activity }
+    let activity = MissionActivity()
+    try updateBody(of: id) { $0.activity = activity }
+    return activity
+  }
+
+  func recordMissionActivity(in id: String, person: Bool = false) throws {
+    try updateBody(of: id) { $0.activity = $0.nextActivity(person: person) }
+  }
+
   /// Keep the window in the Mission row. A wake and the pause it causes commit together.
   func recordWake(in id: String, obligations: [String], agent: String? = nil, at time: Date) throws {
     guard !pauses.automatic.contains(id), !obligations.isEmpty else { return }
@@ -411,6 +437,7 @@ extension CoordinationStore {
   func recordProgress(in id: String) throws {
     try updateBody(of: id) {
       var wakes = $0.wakes ?? MissionWakes()
+      $0.activity = $0.nextActivity()
       wakes.madeProgress()
       $0.wakes = wakes
     }
