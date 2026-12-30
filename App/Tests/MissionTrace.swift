@@ -51,7 +51,8 @@ private final class MissionTracePlayer {
   /// These steps add no event to the log of the team.
   static let silentSteps: Set = [
     "type", "end", "ask", "reply", "forward", "message", "read", "refused", "refuse-accept", "stale", "abandon",
-    "limit", "allow", "refuse", "shell", "other", "workflow", "fill", "refuse-close", "archive", "tell", "stays",
+    "self-accept", "limit", "allow", "refuse", "shell", "other", "workflow", "fill", "refuse-close", "archive", "tell",
+    "stays",
     "paused-child", "permission", "prompt-again",
     "stranger",
   ]
@@ -119,16 +120,7 @@ private final class MissionTracePlayer {
       let payload = try await sendResult(force: true).get(MissionReportPayload.self)
       #expect(payload.task == ids[step[1]] && openWork(payload.openWork) == step.dropFirst(2).sorted())
       tasks[step[1]]?.submissions += 1
-    case "accept", "return":
-      let (id, task) = (try #require(ids[step[1]]), try #require(tasks[step[1]]))
-      try await team.decide(
-        step[0] == "accept" ? .accept : .return, id, assignment: task.assignment, submission: task.submissions,
-        from: step.count > 2 ? parent : task.giver)
-      // A decision of the parent answers the question of the lead.
-      if step.count > 2 { try receive(.reply, by: "lead") }
-      guard step[0] == "return" else { return }
-      tasks[step[1]]?.assignment += 1
-      try await read(step[1])
+    case "accept", "return": try await decide(step)
     case "tell", "stays", "dismiss", "force-dismiss", "move":
       try await playTeam(step)
     case "progress":
@@ -136,6 +128,20 @@ private final class MissionTracePlayer {
       #expect(try team.store.unreadInbox(for: "parent").allSatisfy { !$0.wake })
     default: try await playSession(step)
     }
+  }
+
+  private func decide(_ step: [String]) async throws {
+    let (id, task) = (try #require(ids[step[1]]), try #require(tasks[step[1]]))
+    let isPassedOn = step.last == "lead"
+    if isPassedOn { team.personText[try pane("lead")] = .now }
+    try await team.decide(
+      step[0] == "accept" ? .accept : .return, id, assignment: task.assignment, submission: task.submissions,
+      fromPerson: isPassedOn ? true : nil, from: step.count > 2 ? pane(step[2]) : task.giver)
+    // A decision of the parent answers the question of the lead.
+    if step.last == "parent" { try receive(.reply, by: "lead") }
+    guard step[0] == "return" else { return }
+    tasks[step[1]]?.assignment += 1
+    try await read(step[1])
   }
 
   /// The panes and the sessions of the members.
@@ -338,6 +344,14 @@ private final class MissionTracePlayer {
     case "archive":
       // The guard of the worktree asks for the open Missions.
       #expect(try team.store.openMissions().isEmpty)
+    case "self-accept":
+      let (id, task) = (try #require(ids[step[1]]), try #require(tasks[step[1]]))
+      let before = try team.tasks(mission)
+      let input = TaskInput(
+        action: .accept, id: id, assignment: task.assignment, submission: task.submissions, fromPerson: true)
+      let error = await team.run(input, from: try pane("lead")).error
+      #expect(error?.code == CLIErrorCode.missionNotPermitted)
+      #expect(try team.tasks(mission) == before)
     case "refuse-accept", "stale", "abandon":
       let task = try #require(tasks[step[1]])
       let before = try team.tasks(mission)

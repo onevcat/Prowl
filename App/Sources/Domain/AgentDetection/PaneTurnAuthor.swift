@@ -8,19 +8,25 @@ nonisolated struct PaneTurnAuthor: Equatable, Sendable {
   /// turn for the turn after it, and nothing says which of the two it did.
   private var protectedEnds = 0
   private var isTurnOver = false
+  /// The time of the last text of the person that the present turn can answer. `isPerson` stays until the next
+  /// delivery, also for a turn that the agent starts by itself. So only this can prove what the person decided.
+  private(set) var textTime: Date?
 
   /// Nobody gave the pane the turn that starts now. The end of the last turn still belongs to its author, because an
   /// agent can report it late.
   var isUnknownInNextTurn: Bool { isTurnOver && !isPerson }
 
-  mutating func personSubmitted(isResting: Bool) {
+  /// `textTime` is nil for a Return with no text that Prowl saw.
+  mutating func personSubmitted(isResting: Bool, textTime: Date? = nil) {
     isPerson = true
     isTurnOver = false
     protectedEnds = isResting ? 1 : 2
+    if let textTime { self.textTime = textTime }
   }
 
   mutating func turnEnded() {
     protectedEnds = max(0, protectedEnds - 1)
+    if protectedEnds == 0 { textTime = nil }
     isTurnOver = true
   }
 

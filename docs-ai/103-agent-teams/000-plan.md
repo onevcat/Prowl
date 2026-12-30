@@ -868,6 +868,8 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
+- 2026-12-30 — [The decision of the person through the lead](042-decision-through-lead.md). The person can accept or
+  return a result with a message in the pane of the lead.
 - 2026-12-29 — [Reminders inside a Mission](039-mission-reminders.md) (B8). A turn that Prowl started makes no reminder.
   An agent that waits shows Waiting. The Dock counts the items of Needs You and the prompts.
 - 2026-12-29 — [The sidebar rows of Missions](036-mission-summary.md#the-sidebar) (B5, part 2). A Mission and an agent

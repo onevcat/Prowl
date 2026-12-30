@@ -442,10 +442,11 @@ final class MissionTeamCommands {
         TaskInput(
           action: input.outcome == .succeeded ? .done : .fail, id: id, assignment: assignment, summary: input.summary),
         pane, input.force)
+      let task = tasks.snapshot(dispatchID: id)?.binding?.task
       return MissionReportPayload(
         mission: mission.id, kind: input.kind, task: id, assignment: assignment, submission: payload.submission ?? 1,
-        outcome: input.outcome, replayed: payload.replayed,
-        openWork: tasks.snapshot(dispatchID: id)?.binding?.task?.current?.facts.openWork)
+        outcome: input.outcome, replayed: payload.replayed, openWork: task?.current?.facts.openWork,
+        personDecides: task?.giver == TaskParty.person.stored && task?.decision == nil ? true : nil)
     }
     if let id = input.task, let assignment = input.assignment {
       guard let task = tasks.snapshot(dispatchID: id)?.binding?.task, task.mission == mission.id, task.isBrief == true

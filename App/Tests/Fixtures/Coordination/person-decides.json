@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "trace": "mission",
+  "roles": ["person"],
+  "scripts": {
+    "person": {},
+    "lead": {"[Prowl] Task": [["state", "working"]]}
+  },
+  "steps": [
+    ["start", "person", "current", "brief"],
+    ["report", "brief"],
+    ["self-accept", "brief"],
+    ["return", "brief", "lead"],
+    ["report", "brief"],
+    ["self-accept", "brief"],
+    ["accept", "brief", "lead"]
+  ],
+  "events": [
+    ["mission.registered", "mission"],
+    ["bound", "brief"],
+    ["member.started", "lead"],
+    ["mission.started", "mission"],
+    ["task.delivered", "brief"],
+    ["task.read", "brief"],
+    ["completed", "brief"],
+    ["returned", "brief"],
+    ["task.delivered", "brief"],
+    ["task.read", "brief"],
+    ["completed", "brief"],
+    ["accepted", "brief"],
+    ["mission.completed", "mission"]
+  ],
+  "restarts": {},
+  "summary": ["completed", "The result is accepted."],
+  "receipts": {}
+}

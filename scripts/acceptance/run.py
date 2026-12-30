@@ -408,15 +408,18 @@ class Instance(ProwlInstance):
         if pane not in self.inline_panes:
             self.signal_before_input[pane] = self.signal_time(pane)
         if self.is_silent:
-            control = self.logs / pane / "control"
-            require(not control.exists(), "The stub did not take the last text")
-            control.with_suffix(".tmp").write_text(text)
-            control.with_suffix(".tmp").replace(control)
-            wait_for("The stub took no text", lambda: not control.exists())
-            return
+            return self.send_control(pane, text)
         run = self.run_as_person if self.person_shell else self.run
         sent = run("send", "--no-wait", "--pane", pane, text=text)
         require(sent["input"]["source"] == "stdin" and sent["input"]["bytes"] == len(text.encode()), sent)
+
+    def send_control(self, pane, text):
+        """The agent starts this work by itself. Nobody types in its pane."""
+        control = self.logs / pane / "control"
+        require(not control.exists(), "The stub did not take the last text")
+        control.with_suffix(".tmp").write_text(text)
+        control.with_suffix(".tmp").replace(control)
+        wait_for("The stub took no text", lambda: not control.exists())
 
     def dispatch(self, pane, prompt, *, protected=False):
         signal = self.signal_time(pane)
@@ -1965,7 +1968,7 @@ def mission_effects(steps):
             events.append(["completed", alias])
         elif op in ("accept", "return"):
             alias, *party = args
-            require(tasks[alias] == "completed" and party in ([], ["parent"]), args)
+            require(tasks[alias] == "completed" and party in ([], ["parent"], ["lead"]), args)
             if op == "accept":
                 tasks[alias] = "accepted"
                 events.append(["accepted", alias])
@@ -2014,8 +2017,8 @@ def mission_effects(steps):
             briefs.add(alias)
             tasks[alias], holders[alias] = "pending", "lead"
             events += [["bound", alias], ["task.delivered", alias], ["task.read", alias]]
-        elif op in ("refuse-accept", "stale", "abandon"):
-            require(tasks[args[0]] == ("completed" if op == "refuse-accept" else "pending"), (op, args))
+        elif op in ("refuse-accept", "self-accept", "stale", "abandon"):
+            require(tasks[args[0]] == ("pending" if op in ("stale", "abandon") else "completed"), (op, args))
         else:
             require(op in BOUNDARY_STEPS or op == "archive"
                     or op in ("end", "message", "read", "refused", "refuse-close", "tell", "stays") and args
@@ -2489,6 +2492,29 @@ class MissionReplay(InboxCommands):
     def version(self, alias):
         number, submission = map(str, self.tasks[alias])
         return [self.ids[alias], "--assignment", number, "--submission", submission]
+
+    def self_accept(self, alias):
+        """The lead says in the turn of its result that the person decided. Nobody typed after the result."""
+        before = self.status()["tasks"]
+        path = self.app.logs / self.panes["lead"] / "commands.jsonl"
+        start = len(command_results(path))
+        self.write_script("lead", "own", [["refusal", "task", "accept", *self.version(alias), "--from-person"]])
+        self.app.send_control(self.panes["lead"], "own")
+        result, = wait_for("The lead got no answer", lambda: command_results(path)[start:])
+        error = result.get("error", {})
+        require(error.get("code") == "MISSION_NOT_PERMITTED" and "before you sent this result" in error["message"], result)
+        require(self.status()["tasks"] == before, "A refused decision changed a task")
+
+    def pass_decision(self, op, alias):
+        """The person types the decision into the pane of the lead, and the lead runs the command."""
+        text, flags = ("Add a test", ["--reason", "-"]) if op == "return" else ("", [])
+        self.ask("lead", text, "task", op, *self.version(alias), *flags, "--from-person")
+        if op == "return":
+            self.tasks[alias][0] += 1
+            self.task_read(alias)
+        kind = {"accept": "dispatch.accepted", "return": "dispatch.returned"}[op]
+        event = [event for event in self.app.run("mission", "log", self.mission)["events"] if event["kind"] == kind][-1]
+        require(event["actor"] == "person via pane:" + self.panes["lead"], event)
 
     def check_open_work(self, items, expected):
         names = {key: alias for alias, key in self.ids.items()}
@@ -2998,6 +3024,10 @@ class MissionReplay(InboxCommands):
                 # The result withdraws the questions of the lead about the brief.
                 self.for_person = None
                 self.check_person()
+        elif op == "self-accept":
+            self.self_accept(*args)
+        elif args[1:] == ("lead",):
+            self.pass_decision(op, args[0])
         else:
             alias, *party = args
             version = self.version(alias)
@@ -3781,7 +3811,7 @@ if __name__ == "__main__":
     require({"delivery-states", "two-workers", "message-states", "task-and-workflow", "two-tasks", "adjudicate",
              "resume", "inbox-states", "questions", "nudges", "adhoc-mission", "manual-start", "reports",
              "forced-result", "boundaries", "member-sessions", "merged-while-working",
-             "close-reopen", "restart-tree", "pause", "message-loop", "blocked-member", "gate-run", "the-spike"}.issubset(names),
+             "close-reopen", "restart-tree", "pause", "message-loop", "blocked-member", "person-decides", "gate-run", "the-spike"}.issubset(names),
             "Missing required scenarios")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)

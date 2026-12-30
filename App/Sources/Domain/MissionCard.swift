@@ -44,6 +44,17 @@ nonisolated enum MissionCard {
     "The lead accepts the result, or returns it and you do the task again with a new assignment number.",
   ]
 
+  /// The person and the lead often talk in the pane of the lead, so the decision can come there too.
+  private static func decision(by parent: MissionParent) -> String {
+    guard parent == .person else { return "Your parent accepts the result, or returns it with a reason." }
+    let version = "<id> --assignment <n> --submission <n>"
+    return
+      "The person decides about the result, in the app or with a message to you here. When they clearly accept it: "
+      + "prowl task accept \(version) --from-person . When they want changes, pipe their words to: prowl task return "
+      + "\(version) --reason - --from-person , and do the brief again. When their answer is not clear, ask them. Never "
+      + "decide for them."
+  }
+
   private static func lead(_ mission: MissionRecord) -> [String] {
     let seats = mission.seats.map(\.name).filter { $0 != MissionSeat.lead }
     var lines = [
@@ -69,7 +80,7 @@ nonisolated enum MissionCard {
       "3. When the brief is complete, submit the result: prowl mission report --kind result --summary - "
         + "(the report on stdin; add --failed when the work failed). Only this command submits a brief. "
         + "Then end your turn. Prowl refuses the result while the Mission has open work. The error lists it.",
-      "Your parent accepts the result, or returns it with a reason.",
+      decision(by: mission.parent),
       "Ask your parent: prowl mission report --kind question --text - . Add --approval when only the person can "
         + "decide. Tell it about progress: prowl mission report --kind progress --text -",
       "When you return a task for the third time, your parent decides. Your return command asks it.",

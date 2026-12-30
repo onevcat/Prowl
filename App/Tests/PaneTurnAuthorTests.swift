@@ -57,4 +57,40 @@ struct PaneTurnAuthorTests {
     author.delivered(isResting: true)
     #expect(!author.isPerson)
   }
+
+  // MARK: - The text that a turn can answer
+
+  @Test func theTimeOfTheTextEndsWithItsTurn() {
+    let now = Date.now
+    var author = PaneTurnAuthor()
+    author.personSubmitted(isResting: true, textTime: now)
+    author.delivered(isResting: true)
+    #expect(author.textTime == now)
+    author.turnEnded()
+    // The turn is still a turn of the person for a reminder. The agent can start the next one by itself.
+    #expect(author.isPerson && author.textTime == nil)
+    author.personSubmitted(isResting: true)
+    #expect(author.isPerson && author.textTime == nil)
+  }
+
+  /// The person answers while the agent still works, and the runtime keeps the text for the next turn.
+  @Test func textInATurnIsAlsoTheTextOfTheNextTurn() {
+    let now = Date.now
+    var author = PaneTurnAuthor()
+    author.delivered(isResting: true)
+    author.personSubmitted(isResting: false, textTime: now)
+    #expect(author.textTime == now)
+    author.turnEnded()
+    #expect(author.textTime == now)
+    author.turnEnded()
+    #expect(author.textTime == nil)
+  }
+
+  @Test func theLastTextCounts() {
+    let now = Date.now
+    var author = PaneTurnAuthor()
+    author.personSubmitted(isResting: true, textTime: now)
+    author.personSubmitted(isResting: false, textTime: now + 1)
+    #expect(author.textTime == now + 1)
+  }
 }

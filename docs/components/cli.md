@@ -1166,6 +1166,10 @@ You can omit it if you want to type directly into the lead's pane.
 
 - The lead assigns work with `prowl mission assign dev --prompt task.txt` and sends the result
   to the parent with `prowl mission report --kind result --summary result.txt`.
+- When you started the Mission, you decide about the result. Use the bell menu, or tell the lead in its
+  pane that you accept it or what to change. The lead then runs `prowl task accept` or
+  `prowl task return` with `--from-person`. Prowl allows this only after you typed in that pane since the
+  lead sent the result, and `prowl mission log` shows that the decision came through the lead.
 - `prowl mission card` shows a member its instructions again.
 - `prowl mission status` lists open Missions and their members. Add a Mission ID to inspect
   a specific Mission, even after it closes.

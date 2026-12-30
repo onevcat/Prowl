@@ -145,6 +145,7 @@ person, because only the app gives it.
 
 - "Works" and "has a background job" come from the screen and from the hooks. Codex does not report a background
   job, so the list does not have it.
+- The person can decide about a result in the pane of the lead too ([042](042-decision-through-lead.md)).
 - The person answers questions and approvals only in the app. There is no CLI command, because an agent can
   type a command into a shell.
 - When a person types into a pane right after Prowl pasted the line of an item, Prowl does not press Enter and does not
