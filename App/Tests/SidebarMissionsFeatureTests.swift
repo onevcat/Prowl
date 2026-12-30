@@ -508,10 +508,10 @@ struct SidebarMissionsFeatureTests {
     #expect(store.state.failures.isEmpty)
   }
 
-  private static func planned(blockedReason: String? = nil) throws -> MissionRow {
+  private static func planned(_ timerID: UUID = UUID(), blockedReason: String? = nil) throws -> MissionRow {
     var row = try row("a", completed)
     row.closeNotice = .init(
-      closeAt: Date(timeIntervalSinceReferenceDate: 0), blockedReason: blockedReason, timerID: UUID())
+      closeAt: Date(timeIntervalSinceReferenceDate: 0), blockedReason: blockedReason, timerID: timerID)
     return row
   }
 
@@ -530,22 +530,41 @@ struct SidebarMissionsFeatureTests {
       results.setValue([result])
       await store.send(.keepOpenTapped("a", notice))
       await store.receive(\.keepOpenFinished)
-      #expect((store.state.failures["a"] != nil) == (result == .retry))
+      #expect((store.state.failure(of: row) != nil) == (result == .retry))
     }
     #expect(calls.value == Array(repeating: notice, count: 4))
   }
 
-  @Test func theFailureToKeepOpenStaysWithThePlannedClose() async throws {
-    let store = makeStore([try Self.planned()])
+  /// Other work that Prowl must still write takes the notice away for a moment, and the date can still apply.
+  @Test func theFailureToKeepOpenStaysWithItsPlan() async throws {
+    let plan = UUID()
+    let row = try Self.planned(plan)
+    let store = makeStore([row])
     store.exhaustivity = .off
-    await store.send(.keepOpenFinished("a", .retry))
-    await store.send(.rowsChanged([try Self.planned(blockedReason: "It has commits that are not pushed.")]))
-    #expect(store.state.failures["a"] != nil)
-    await store.send(.rowsChanged([try Self.row("a", Self.completed)]))
-    #expect(store.state.failures.isEmpty)
-    // The plan ended during the click.
-    await store.send(.keepOpenFinished("a", .retry))
-    #expect(store.state.failures.isEmpty)
+    func fail() async { await store.send(.keepOpenFinished("a", timerID: plan, .retry)) }
+    func message(after row: MissionRow) async -> String? {
+      await store.send(.rowsChanged([row]))
+      return store.state.failure(of: row)
+    }
+    await fail()
+    #expect(await message(after: try Self.planned(plan, blockedReason: "It has local commits.")) != nil)
+    #expect(await message(after: try Self.row("a", Self.completed)) == nil)
+    #expect(await message(after: row) != nil)
+    // A different plan, and then not the old message again.
+    #expect(await message(after: try Self.planned()) == nil)
+    #expect(await message(after: row) == nil)
+    // The failure of a plan is not one of the lead.
+    await fail()
+    #expect(await message(after: try Self.lost()) == nil)
+    // The answer about an old plan comes after the new one.
+    let new = try Self.planned()
+    await store.send(.rowsChanged([new]))
+    await fail()
+    #expect(store.state.failure(of: new) == nil)
+    await store.send(.rowsChanged([]))
+    #expect(store.state.keepOpenFailures.isEmpty)
+    await fail()
+    #expect(store.state.keepOpenFailures.isEmpty)
   }
 
   private static func offer(_ agents: [String], questions: [String] = []) -> MissionAdoptionOffer {

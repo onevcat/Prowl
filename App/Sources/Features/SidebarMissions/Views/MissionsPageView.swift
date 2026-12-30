@@ -134,7 +134,7 @@ struct MissionsPageView: View {
       isSelected: focusedPane != nil && row.agents.contains { $0.pane?.surfaceID == focusedPane },
       isHighlighted: store.missions.highlightedID == row.id,
       isRecovering: store.missions.recovering.contains(row.id),
-      failure: store.missions.failures[row.id],
+      failure: store.missions.failure(of: row),
       needsYou: needsYou,
       pause: store.activeAgents.missionPauseCommands.first { $0.missionID == row.id },
       onClose: store.missionProtection == nil

@@ -47,6 +47,9 @@ struct SidebarMissionsFeature {
     var recovering: Set<MissionRow.ID> = []
     /// Why the last click did not bring the lead back.
     var failures: [MissionRow.ID: String] = [:]
+    /// The planned closes that the last click did not postpone, by the ID of their timer. A row can lose its notice for
+    /// a moment, and then the same plan comes back.
+    var keepOpenFailures: [MissionRow.ID: UUID] = [:]
     @Presents var adoption: MissionAdoptionFeature.State?
     @Presents var newMission: NewMissionFeature.State?
     /// The text of a form that closed without a start.
@@ -66,6 +69,16 @@ struct SidebarMissionsFeature {
 
     var isVisible: Bool { isOn && showsMissions }
     var isWriting: Bool { writingID != nil }
+
+    func failure(of row: MissionRow) -> String? {
+      var messages = [failures[row.id]].compactMap(\.self)
+      if let timerID = row.closeNotice?.timerID, keepOpenFailures[row.id] == timerID {
+        messages.append(
+          String(
+            localized: "Prowl could not save the new time, so it can still close this Mission as planned. Try again."))
+      }
+      return messages.isEmpty ? nil : messages.joined(separator: " ")
+    }
 
     func mark(in worktreeID: Worktree.ID) -> MissionWorktreeMark? {
       isVisible ? marks[PathPolicy.trimmingTrailingSlashes(worktreeID)] : nil
@@ -135,7 +148,7 @@ struct SidebarMissionsFeature {
     case recoveryFinished(MissionRow.ID, failure: String?)
     /// With the notice that the person saw.
     case keepOpenTapped(MissionRow.ID, MissionCloseNotice)
-    case keepOpenFinished(MissionRow.ID, MissionKeepOpenResult)
+    case keepOpenFinished(MissionRow.ID, timerID: UUID, MissionKeepOpenResult)
     case newParentTapped(MissionRow.ID)
     case adoptionOffered(MissionAdoptionOffer)
     case adoption(PresentationAction<MissionAdoptionFeature.Action>)
@@ -173,10 +186,13 @@ struct SidebarMissionsFeature {
         state.expandedIDs.formIntersection(rows.map(\.id))
         state.closedCoordinatorIDs.formIntersection(coordinators.map(\.id))
         state.retryDrafts = state.retryDrafts.filter { id, _ in coordinators.contains { $0.id == id } }
-        // The next loss of the lead, or the next planned close, has nothing to do with this failure.
+        // The next loss of the lead has nothing to do with this failure.
         state.failures = state.failures.filter { id, _ in
-          rows.contains { $0.id == id && (!$0.recoveries.isEmpty || $0.closeNotice != nil) }
+          rows.contains { $0.id == id && !$0.recoveries.isEmpty }
             || coordinators.contains { $0.id == id && !$0.actions.isEmpty }
+        }
+        state.keepOpenFailures = state.keepOpenFailures.filter { id, timerID in
+          rows.contains { $0.id == id && ($0.closeNotice?.timerID ?? timerID) == timerID }
         }
         return .none
 
@@ -244,17 +260,15 @@ struct SidebarMissionsFeature {
         return .none
 
       case .keepOpenTapped(let id, let notice):
-        state.failures[id] = nil
+        state.keepOpenFailures[id] = nil
         return .run { send in
-          await send(.keepOpenFinished(id, await terminalClient.keepMissionOpen(id, notice)))
+          let result = await terminalClient.keepMissionOpen(id, notice)
+          await send(.keepOpenFinished(id, timerID: notice.timerID, result))
         }
 
-      case .keepOpenFinished(let id, let result):
-        guard result == .retry, state.rows.contains(where: { $0.id == id && $0.closeNotice != nil }) else {
-          return .none
-        }
-        state.failures[id] = String(
-          localized: "Prowl could not save the new time, so it can still close this Mission as planned. Try again.")
+      case .keepOpenFinished(let id, let timerID, let result):
+        guard result == .retry, state.rows.contains(where: { $0.id == id }) else { return .none }
+        state.keepOpenFailures[id] = timerID
         return .none
 
       case .newParentTapped(let id):
