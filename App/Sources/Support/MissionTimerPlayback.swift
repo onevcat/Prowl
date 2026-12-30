@@ -49,17 +49,7 @@
         read(at: 345_660)
         read(at: 432_059)
         read(at: 432_060)
-        await list.idleClose?.checks[id]?.value
-        // Observe the production commit callback. A manual refresh here would hide a missing wake.
-        for _ in 0..<50 {
-          if list.rows?.first?.closeNotice?.blockedReason != nil { break }
-          guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { return }
-        }
-        guard let kept = list.rows?.first?.closeNotice, kept.blockedReason == MissionIdleHold.noRemote.text,
-          list.timers.wakeIn == MissionCloseTimer.day, !list.timers.due.contains(id)
-        else {
-          return
-        }
+        guard let kept = await retryNotice(in: list, id: id) else { return }
         do {
           try trace.joined(separator: "\n").write(
             to: root.appending(path: "logs/timers"), atomically: true, encoding: .utf8)
@@ -75,6 +65,20 @@
         guard list.timers.due.isEmpty, list.rows?.first?.closeNotice == kept else { return }
         read(at: 518_460)
       }
+    }
+
+    // Observe the production commit callback. A manual refresh here would hide a missing wake.
+    private static func retryNotice(in list: MissionList, id: String) async -> MissionCloseNotice? {
+      await list.idleClose?.checks[id]?.value
+      for _ in 0..<50 {
+        if let notice = list.rows?.first?.closeNotice, notice.blockedReason == MissionIdleHold.noRemote.text,
+          list.timers.wakeIn == MissionCloseTimer.day, !list.timers.due.contains(id)
+        {
+          return notice
+        }
+        guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { return nil }
+      }
+      return nil
     }
   }
 #endif
