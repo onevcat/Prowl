@@ -465,11 +465,11 @@ network needs the commit too. In addition:
 - When a Codex profile makes the list of the person unclear, Prowl adds nothing.
 
 **The cost:** the person and Prowl run Git outside of the sandbox. In the main checkout, an agent can write a hook or a
-value of the configuration that Git then runs there. In a linked worktree the common hooks and
-the common configuration stay closed. Its own Git folder is open, and Git outside of the sandbox uses two files there:
-the one that names the common folder, and `config.worktree` when the repository has `extensions.worktreeConfig`. An agent
-can thus have the same effect there, but only for Git in this worktree. No other repository and no network opens, and
-a Codex that the person started by hand gets none of this.
+value of the configuration that Git then runs there. In a linked worktree the common hooks and the common configuration
+stay closed. Its own Git folder is open, and Git outside of the sandbox uses two files there: the one that names the
+common folder, and `config.worktree` when the repository has `extensions.worktreeConfig`. An agent can thus have the
+same effect there, but only for Git in this worktree. No other repository and no network opens, and a Codex that the
+person started by hand gets none of this.
 
 ## Open items
 
