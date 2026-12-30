@@ -64,8 +64,8 @@ a finished result as "tasks: 1", and the person had to ask for the archive or th
   closed and the worktree stays.
 - All worktrees of one request continue together, or none. An archive and a delete in one dialog do not continue.
 - The dialog shows its list again when new work started, or when a pane has input or work again. Nothing closes then.
-- The person agreed to clean up one branch. If the worktree has another branch or another folder at the confirmation,
-  Prowl closes nothing and asks for a new request.
+- The person agreed to clean up one worktree. If it has another branch or another folder at the confirmation, or if its
+  Missions closed in a terminal and another pane is in use now, Prowl closes nothing and asks for a new request.
 
 The sheet that cleans up merged worktrees keeps its two steps, because it has a row with an outcome for each worktree.
 

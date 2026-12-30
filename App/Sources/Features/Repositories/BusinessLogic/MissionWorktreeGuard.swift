@@ -37,7 +37,7 @@ nonisolated struct MissionProtection: Equatable, Sendable {
   /// Empty when each cleanup needs a new request after the close.
   var cleanups: [Cleanup] = []
   /// The worktrees of the cleanups at the request. A different branch or folder needs a new request.
-  var trees: [Worktree] = []
+  var trees: [MissionWorktree] = []
   /// A terminal in the worktrees is in use, also one of no Mission. The cleanup closes them all.
   var isTreeInUse = false
   /// The person asked for the close itself. False when the Missions stop an archive or a delete.
@@ -51,6 +51,7 @@ nonisolated struct MissionProtection: Equatable, Sendable {
   var nextCleanups: [Cleanup] {
     // One button has one name, and it must not close the Missions of a worktree that then stays.
     guard !isTreeInUse, Set(cleanups.map(\.isDelete)).count == 1, cleanups.count == worktreeIDs.count,
+      cleanups.count == trees.count,
       missions.allSatisfy({ isFinished($0) })
     else { return [] }
     return cleanups
@@ -131,10 +132,18 @@ enum MissionWorktreeGuard: DependencyKey, Sendable {
   }
 
   /// A prompt cannot authorize the close of work that started after it appeared.
-  func close(_ confirmed: MissionProtection, isTreeInUse: Bool = false) throws -> MissionProtection? {
-    guard case .checking(let closer) = self, confirmed.error == nil,
-      var current = try protection(for: confirmed.worktreeIDs)
-    else { return nil }
+  func close(
+    _ confirmed: MissionProtection, trees: [MissionWorktree] = [], isTreeInUse: Bool = false
+  ) throws -> MissionProtection? {
+    guard case .checking(let closer) = self, confirmed.error == nil else { return nil }
+    let protection = try protection(for: confirmed.worktreeIDs)
+    // The Missions can close in a terminal. Then there is no list to show again, but the cleanup needs its checks.
+    if !confirmed.nextCleanups.isEmpty, trees != confirmed.trees || (protection == nil && isTreeInUse) {
+      return MissionProtection(
+        error: String(
+          localized: "A worktree changed while this window was open. Nothing was closed. Make a new request."))
+    }
+    guard var current = protection else { return nil }
     current.isRequested = confirmed.isRequested
     current.cleanups = confirmed.cleanups
     current.trees = confirmed.trees
@@ -150,6 +159,14 @@ enum MissionWorktreeGuard: DependencyKey, Sendable {
 }
 
 extension RepositoriesFeature.State {
+  /// What the disk has now, because the list can be old. Without a worktree that Prowl cannot identify.
+  func trees(of cleanups: [MissionProtection.Cleanup]) -> [MissionWorktree] {
+    cleanups.compactMap { cleanup in
+      let tree = worktree(for: cleanup.worktreeID).flatMap { try? CoordinationStore.currentWorktree($0) }
+      return tree?.created == nil ? nil : tree
+    }
+  }
+
   func missionWorktreeRefusal(_ saved: MissionWorktree) -> MissionRefusal? {
     // The filesystem can change the trailing slash of a location ID when the folder disappears.
     let matches: (String) -> Bool = { PathPolicy.trimmingTrailingSlashes($0) == saved.id }
@@ -199,7 +216,7 @@ extension RepositoriesFeature {
       // The cleanup sheet has the outcome of each row, and the person tries a row again there.
       if state.mergedWorktreeCleanup == nil {
         problem.cleanups = (state.missionProtection?.cleanups ?? []).filter { $0.worktreeID != id } + [cleanup]
-        problem.trees = problem.cleanups.compactMap { state.worktree(for: $0.worktreeID) }
+        problem.trees = state.trees(of: problem.cleanups)
         problem.isTreeInUse = problem.worktreeIDs.contains(where: terminalClient.hasProtectedPanes)
       }
     } catch {

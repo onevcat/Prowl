@@ -715,20 +715,36 @@ struct WorktreeArchiveIntegrationTests {
     #expect(store.state.missionProtection?.nextCleanups.count == 1)
   }
 
-  @Test(.dependencies, arguments: [false, true])
-  func aWorktreeWithAnotherBranchNeedsANewRequest(delete: Bool) async throws {
+  enum Change: CaseIterable {
+    case branch, folder, closedMission
+  }
+
+  @Test(.dependencies, arguments: Change.allCases, [false, true])
+  func aChangeOfTheWorktreeNeedsANewRequest(_ change: Change, delete: Bool) async throws {
     let fixture = try await makeFixture(script: "")
     let topic = try fixture.worktree("topic")
     let store = fixture.store
     _ = try startMission("team", in: topic, of: fixture, outcome: .succeeded)
     store.send(cleanUp(topic, in: fixture, delete: delete))
     let confirmed = try #require(store.state.missionProtection)
-    // A checkout in a terminal. The person agreed to delete the first branch, not this one.
-    store.send(.worktreeBranchNameLoaded(worktreeID: topic.id, name: "changed"))
+    switch change {
+    case .branch:
+      // A checkout in a terminal. The person agreed to delete the first branch, not this one.
+      store.send(.worktreeBranchNameLoaded(worktreeID: topic.id, name: "changed"))
+    case .folder:
+      // Another folder at the same path. The list of the app does not know it.
+      try fileManager.moveItem(atPath: topic.location.path, toPath: "\(home)/moved")
+      try fileManager.copyItem(atPath: "\(home)/moved", toPath: topic.location.path)
+      try fileManager.setAttributes([.creationDate: Date()], ofItemAtPath: topic.location.path)
+    case .closedMission:
+      // `prowl mission close` in a terminal, then a command in the worktree.
+      try fixture.coordination.closeMissions(["team"], actor: "person")
+      fixture.protectedPanes.setValue([topic.id: [Self.busyTerminal]])
+    }
     await store.send(.worktreeLifecycle(.closeWorktreeMissions(confirmed))).finish()
     #expect(store.state.missionProtection?.error != nil)
     #expect(fixture.closedPanes.value.isEmpty)
-    #expect(try fixture.coordination.openMissions().count == 1)
+    #expect(try fixture.coordination.openMissions().count == (change == .closedMission ? 0 : 1))
     #expect(!store.state.isWorktreeArchived(topic.id))
     #expect(fileManager.fileExists(atPath: topic.location.path))
   }
