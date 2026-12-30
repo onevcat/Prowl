@@ -688,7 +688,8 @@ nonisolated enum AgentProfileLaunchPlanner {
     intent: AgentStartIntent = .interactive,
     homeBaseDirectory: URL,
     dispatchID: String? = nil,
-    systemPromptFile: URL? = nil
+    systemPromptFile: URL? = nil,
+    allowedCommands: [String] = []
   ) throws -> AgentProfileLaunchPlan {
     guard let adapter = AgentRuntimeAdapterRegistry.profileAdapter(for: profile.runtime) else {
       throw AgentProfileLaunchPlanError.runtimeUnavailable(profile.runtime)
@@ -746,7 +747,8 @@ nonisolated enum AgentProfileLaunchPlanner {
         intent: effectiveIntent,
         configuration: configuration,
         dedicatedHome: dedicatedHome,
-        systemPromptFile: systemPromptFile
+        systemPromptFile: systemPromptFile,
+        allowedCommands: allowedCommands
       )
     )
     if let prompt = effectiveIntent.promptText {

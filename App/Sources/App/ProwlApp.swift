@@ -2183,7 +2183,8 @@ struct ProwlApp: App {
         for: request.profile,
         intent: intent,
         homeBaseDirectory: ProwlPaths.agentProfileHomesDirectory,
-        systemPromptFile: request.systemPromptFile
+        systemPromptFile: request.systemPromptFile,
+        allowedCommands: request.allowedCommands
       )
       plan = request.startsMember ? planned.attachingMember() : planned
     } catch {

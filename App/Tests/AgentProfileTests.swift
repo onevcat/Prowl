@@ -283,6 +283,32 @@ struct AgentProfileTests {
     #expect(!other.invocation.arguments.contains("/base/card.md"))
   }
 
+  @Test(arguments: [AgentStartIntent.prompt("Go"), .resume(sessionID: "s1"), .interactive])
+  func onlyClaudeCodeGetsTheAllowedCommands(_ intent: AgentStartIntent) throws {
+    let base = URL(fileURLWithPath: "/base", isDirectory: true)
+    let rule = "--allowedTools=Bash(prowl mission:*),Bash(prowl task:*),Bash(prowl inbox:*),Bash(prowl message:*)"
+    var claude = AgentProfile(name: "Claude", runtime: .claude)
+    // The option of the person takes many values. The rule after it ends them.
+    claude.extraArguments = "--allowedTools 'Bash(git log:*)' Edit"
+    let allowed = try AgentProfileLaunchPlanner.plan(
+      for: claude, intent: intent, homeBaseDirectory: base, allowedCommands: MissionLauncher.allowedCommands)
+    let last: [String] =
+      switch intent {
+      case .prompt(let text): [text]
+      case .resume(let id): ["--resume", id]
+      default: []
+      }
+    #expect(allowed.invocation.arguments == ["--allowedTools", "Bash(git log:*)", "Edit", rule] + last)
+    let plain = try AgentProfileLaunchPlanner.plan(for: claude, intent: intent, homeBaseDirectory: base)
+    #expect(plain.invocation.arguments == ["--allowedTools", "Bash(git log:*)", "Edit"] + last)
+
+    let codex = AgentProfile(name: "Codex", runtime: .codex)
+    #expect(
+      try AgentProfileLaunchPlanner.plan(
+        for: codex, intent: intent, homeBaseDirectory: base, allowedCommands: MissionLauncher.allowedCommands)
+        == AgentProfileLaunchPlanner.plan(for: codex, intent: intent, homeBaseDirectory: base))
+  }
+
   @Test(arguments: [
     "--append-system-prompt 'Be brief'", "--append-system-prompt=x", "--append-system-prompt-file a.md",
   ])
