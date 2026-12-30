@@ -226,7 +226,8 @@ struct NewMissionFeatureTests {
     #expect(form.request == nil && form.canStart && form.codexProfiles.isEmpty)
     #expect(form.lead == .init(text: form.text, profileID: other.id.uuidString, worktreeID: "/a/w/"))
     #expect(form.lead?.name == "Fix it")
-    let long = NewMissionWorktree(id: "", name: "feature/" + String(repeating: "x", count: 60) + "-2", path: "", root: "")
+    let branch = "feature/" + String(repeating: "x", count: 60) + "-2"
+    let long = NewMissionWorktree(id: "", name: branch, path: "", root: "")
     #expect(long.shortName.count <= 40 && long.shortName.hasPrefix("feature/") && long.shortName.hasSuffix("-2"))
     #expect(Self.worktree.shortName == "fix")
     // The repositories are the limit of a coordinator.
