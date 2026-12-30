@@ -30,6 +30,8 @@ nonisolated enum MissionCard {
       "- Use no other prowl command on other panes. Do not start, type into, or close them.",
       "- Do not poll and do not wait in a loop. When you have nothing to do, end your turn. Prowl types a line "
         + "into your pane when something needs you.",
+      "- Run each prowl command alone, not after `cd`, `&&` or a pipe. For a text on stdin, use a heredoc of the "
+        + "command: `--text - <<'EOF'`. Otherwise your runtime can stop and ask the person.",
       "- A line that starts with [Prowl] names the next command. Run it.",
       "- Show this text again with: \(command)",
     ]
@@ -69,7 +71,7 @@ nonisolated enum MissionCard {
     let version = "<id> --assignment <n> --submission <n>"
     return
       "The person decides about the result, in the app or with a message to you here. When they clearly accept it, run "
-      + "`prowl task accept \(version) --from-person`. When they want changes, first pipe their words to "
+      + "`prowl task accept \(version) --from-person`. When they want changes, first give their words on stdin to "
       + "`prowl task return \(version) --reason - --from-person`. Then do the brief again and send a new result. "
       + "When their answer is not clear, ask them. Never decide for them."
   }
@@ -79,7 +81,7 @@ nonisolated enum MissionCard {
       "The person approves only in the app: when they approve here, ask them to do it in the bell menu of Prowl."
     guard parent == .person else { return approval }
     return
-      "The person can also answer your question here. Then first pipe their exact words, all of them, to "
+      "The person can also answer your question here. Then first give their exact words, all of them, on stdin to "
       + "`prowl mission reply <question-id> --text - --from-person`. When the answer is not clear, ask them. "
       + approval
   }

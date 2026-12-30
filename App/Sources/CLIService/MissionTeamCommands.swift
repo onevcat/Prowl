@@ -493,8 +493,9 @@ final class MissionTeamCommands {
     return CommandFailure(
       CLIErrorCode.dispatchAlreadyCompleted,
       "A different result of this brief waits for the decision of the person. When they asked here for changes, first "
-        + "pipe their words to `prowl task return \(id) --assignment \(task.assignment) --submission \(submission) "
-        + "--reason - --from-person`. Then send the new result with the new assignment number.")
+        + "give their words on stdin to `prowl task return \(id) --assignment \(task.assignment) "
+        + "--submission \(submission) --reason - --from-person`. Then send the new result with the new assignment "
+        + "number.")
   }
 
   // MARK: - Close

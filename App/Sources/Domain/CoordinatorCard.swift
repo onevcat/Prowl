@@ -27,10 +27,11 @@ nonisolated enum CoordinatorCard {
       "2. Profiles: run `prowl profiles list`, and use the names exactly as it shows them.",
       "3. For each separate piece of work run `prowl mission start --adhoc --seat \"lead=<profile>\" "
         + "--seat \"<name>=<profile>\" --new-worktree <repository> --branch <name> --name \"<short name>\" --brief -` "
-        + "with the brief on stdin. Give a team more than the lead when the work has parts, or needs a review by a "
-        + "different model. The brief says the goal, the limits, and what to check. It also says to commit the work "
-        + "on the branch, and when a commit is not possible, to leave the changes in the worktree and to say so in "
-        + "the result.",
+        + "with the brief in a heredoc (`<<'EOF'`). Run each `prowl` command alone, not after `cd`, `&&` or a pipe, "
+        + "or your runtime can stop and ask the person. Give a team more than the lead when the work has parts, or "
+        + "needs a review by a different model. The brief says the goal, the limits, and what to check. It also says "
+        + "to commit the work on the branch, and when a commit is not possible, to leave the changes in the worktree "
+        + "and to say so in the result.",
       "4. Then tell the person in a few lines what you started and what starts later, and end your turn. Never poll "
         + "or wait in a loop. Prowl types a line into your pane when a Mission has a result or a question.",
       "5. Check each result yourself, then accept it or return it with a reason. Changes with no commit are no "

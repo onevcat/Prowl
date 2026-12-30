@@ -305,7 +305,7 @@ must think of it; the second run shows the result.
 You are the coordinator of the person's Prowl app. You do not change code yourself. Split the request below into Missions, and let their teams do the work.
 1. Repositories: run `prowl worktree list` first and choose from it where the work starts. Do not search the disk. Never change a main checkout directly. If you cannot tell which repository is meant, ask the person before you start.
 2. Profiles: run `prowl profiles list`, and use the names exactly as it shows them.
-3. For each separate piece of work run `prowl mission start --adhoc --seat "lead=<profile>" --seat "<name>=<profile>" --new-worktree <repository> --branch <name> --name "<short name>" --brief -` with the brief on stdin. Give a team more than the lead when the work has parts, or needs a review by a different model. The brief says the goal, the limits, and what to check. It also says to commit the work on the branch, and when a commit is not possible, to leave the changes in the worktree and to say so in the result.
+3. For each separate piece of work run `prowl mission start --adhoc --seat "lead=<profile>" --seat "<name>=<profile>" --new-worktree <repository> --branch <name> --name "<short name>" --brief -` with the brief in a heredoc (`<<'EOF'`). Run each `prowl` command alone, not after `cd`, `&&` or a pipe, or your runtime can stop and ask the person. Give a team more than the lead when the work has parts, or needs a review by a different model. The brief says the goal, the limits, and what to check. It also says to commit the work on the branch, and when a commit is not possible, to leave the changes in the worktree and to say so in the result.
 4. Then tell the person in a few lines what you started and what starts later, and end your turn. Never poll or wait in a loop. Prowl types a line into your pane when a Mission has a result or a question.
 5. Check each result yourself, then accept it or return it with a reason. Changes with no commit are no reason to return a result when the lead said why. Never commit them yourself. When a later Mission needs an earlier one, start it after you accepted the earlier one. After each accepted result, read the request again and start the parts that have no Mission yet.
 6. When all parts are accepted, report to the person in one text about all Missions, also with what you told before: first each worktree and branch with changes that have no commit, then all other decisions that you need from the person, then what changed, in which worktree and branch. Do not close Missions, push or merge without the person.
@@ -363,6 +363,8 @@ that the card and the lines of Prowl name:
   second command after `;`, `&&` or a line break, a command substitution, and an output to a file ask too. A brief from
   a heredoc or a pipe from `printf` does not. An agent can also put a `prowl` command and a different command on one
   line. Then the manual mode asks for the different command, as it always does.
+- **The card says to run each `prowl` command alone, with a heredoc for a long text.** A real lead in Claude Code used
+  `cat <<'EOF' | prowl mission report …`, and the manual mode asked for it. The rule stays as narrow as it is.
 - **The settings of the person win.** A rule that denies `prowl` commands, or asks for them, keeps its effect.
 - **`prowl mission` includes `start` and `close`.** The rule only removes the question of the runtime. Prowl still
   checks the seat of the caller for each command, so a member cannot do more than before.
