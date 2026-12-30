@@ -114,7 +114,8 @@ happen, the line says what stops it. The data comes with the automatic close (B3
 ### Recently Closed
 
 A section at the end of the list, closed at first. It reads the history of
-[043](043-recently-closed-missions.md) only when it opens, so its title has no number: the mock shows one, but a count of all closed Missions says nothing.
+[043](043-recently-closed-missions.md) only when it opens, so its title has no number: the mock shows one, but a count
+of all closed Missions says nothing.
 
 - A row has the name, the time of the close, the reason, the repository and the worktree. The section shows 20 teams and
   **Show More**.
