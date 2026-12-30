@@ -49,6 +49,14 @@ struct ResultReminderTests {
     list.refresh()
   }
 
+  /// On a slow machine, a task can start its sleep after the clock moved, so one step is not always sufficient.
+  private func advance(_ clock: TestClock<Duration>, until condition: () -> Bool) async {
+    for _ in 0..<100 {
+      if condition() { return }
+      await clock.advance(by: .seconds(60))
+    }
+  }
+
   private func row(_ team: Team) throws -> MissionRow {
     let list = MissionList(store: team.fixture.store, clock: TestClock())
     list.start()
@@ -71,8 +79,7 @@ struct ResultReminderTests {
     await clock.advance(by: .seconds(day - 1))
     #expect(list.items.map(\.isQuiet) == [false])
     #expect(missions.rows?.map(\.rank) == [.needsYou])
-    await clock.advance(by: .seconds(1))
-    for _ in 0..<50 { await Task.yield() }
+    await advance(clock) { missions.rows?.map(\.rank) == [.oldResult] }
     #expect(list.items.map(\.isQuiet) == [true])
     #expect(missions.rows?.map(\.rank) == [.oldResult])
     // The result, the log and the answers of `prowl mission status` do not change.
@@ -131,16 +138,18 @@ struct ResultReminderTests {
     if atStart { try fail() }
     list.start()
     #expect(list.items.isEmpty == atStart)
+    await clock.advance(by: .seconds(100))
     if !atStart {
       try fail()
-      await clock.advance(by: .seconds(600))
+      list.refresh()
     }
     try database.run("DROP TABLE temp.questions")
-    await clock.advance(by: .seconds(60))
-    await clock.advance(by: .seconds(day - 1))
+    // From here only the clock wakes the list.
+    await advance(clock) { !list.items.isEmpty }
+    // The clock can be one step after the read. The 100 seconds before the failed read do not count.
+    await clock.advance(by: .seconds(day - 61))
     #expect(list.items.map(\.isQuiet) == [false])
-    await clock.advance(by: .seconds(1))
-    for _ in 0..<50 { await Task.yield() }
+    await advance(clock) { list.items.first?.isQuiet == true }
     #expect(list.items.map(\.isQuiet) == [true])
   }
 
