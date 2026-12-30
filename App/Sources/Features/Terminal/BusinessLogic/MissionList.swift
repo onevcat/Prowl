@@ -19,6 +19,8 @@ final class MissionList {
   private var isScheduled = false
   private var launchEnd: Task<Void, Never>?
   private var watch: Task<Void, Never>?
+  private var timerWake: Task<Void, Never>?
+  let timers = MissionCloseTimers()
 
   var changed: ([MissionRow]) -> Void = { _ in }
   /// A pane of a Mission shows a prompt. Each read reports it, because an answer and the next prompt can come between
@@ -42,11 +44,13 @@ final class MissionList {
   deinit {
     launchEnd?.cancel()
     watch?.cancel()
+    timerWake?.cancel()
   }
 
-  func start() {
+  func start(offersCloseNotices: Bool = false) {
     guard !isStarted, let store else { return }
     isStarted = true
+    timers.offersNotices = offersCloseNotices
     store.database.didCommit.append { [weak self] in self?.schedule() }
     refresh()
   }
@@ -70,11 +74,13 @@ final class MissionList {
         (mission, try store.missionFacts(of: mission, needsYou: store.needsYouWithoutText(in: mission.id)))
       }
       let needed = missions.filter(\.1.needsParent).map(\.0.parent)
+      timers.beginRead(missions.map(\.0))
       let current = try missions.compactMap { mission, facts in
         // An agent that one of its Missions needs does not wait, also when a different one still runs.
         try row(for: mission, facts, waitingParent: needed.contains(mission.parent) ? nil : mission.parent, in: store)
       }
       let parents = try coordinators(of: missions.map(\.0), in: store)
+      scheduleCloseTimers()
       let isChanged = current != rows || parents != coordinators
       rows = current
       coordinators = parents
@@ -88,7 +94,39 @@ final class MissionList {
       changed(current)
       watchForLook()
     } catch {
+      timers.readFailed()
+      scheduleCloseTimers()
       missionListLogger.warning("Could not read the Missions for the sidebar.", error: error)
+    }
+  }
+
+  private func scheduleCloseTimers() {
+    timerWake?.cancel()
+    guard let delay = timers.wakeIn else { return }
+    timerWake = Task { [weak self, clock] in
+      guard (try? await clock.sleep(for: .seconds(delay))) != nil, !Task.isCancelled else { return }
+      self?.refresh()
+    }
+  }
+
+  func saveCloseTimers() {
+    guard isStarted, let store else { return }
+    do {
+      try timers.save(in: store)
+    } catch {
+      missionListLogger.warning("Could not save the close timers.", error: error)
+    }
+  }
+
+  func keepOpen(_ id: String, notice: MissionCloseNotice) -> MissionKeepOpenResult {
+    guard isStarted, let store else { return .stale }
+    do {
+      let result = try timers.keepOpen(id, notice: notice, in: store)
+      if result != .retry { refresh() }
+      return result
+    } catch {
+      missionListLogger.warning("Could not postpone the close of a Mission.", error: error)
+      return .retry
     }
   }
 
@@ -183,6 +221,14 @@ final class MissionList {
     }
     // A file that cannot be read must not hide the Mission.
     let text = summary.questionID.flatMap { try? store.questionText(id: $0) }
+    let notice: MissionCloseNotice?
+    do {
+      notice = try timers.notice(for: mission.id, facts: facts, in: store)
+    } catch {
+      timers.retry(mission.id)
+      notice = nil
+      missionListLogger.warning("Could not update the close timer of a Mission.", error: error)
+    }
     return MissionRow(
       id: mission.id, name: mission.name, worktreeID: mission.worktree.id, summary: summary,
       question: text.flatMap(MissionRow.firstLine), leadPane: members.first(where: \.isLead)?.pane.flatMap(pane),
@@ -191,7 +237,8 @@ final class MissionList {
         ? coordinator(waitingParent, of: mission, pause: facts.pause, in: store) : nil,
       recoveries: facts.recoveries, isParentGone: facts.isParentGone && mission.state != .starting,
       parentID: mission.parentMissionID, lastEvent: lastEvents[mission.id],
-      isLeadWorking: facts.members.first { $0.party == .lead }?.activity.isWorking == true)
+      isLeadWorking: facts.members.first { $0.party == .lead }?.activity.isWorking == true,
+      closeNotice: notice)
   }
 
   /// The pane of an agent that ended can have a different agent now, so only a live one counts.
