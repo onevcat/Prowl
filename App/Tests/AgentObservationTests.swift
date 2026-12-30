@@ -750,8 +750,8 @@ struct AgentObservationTests {
     #expect(fixture.manager.recordAgentNativeHook(input, caller: caller) == .unbound)
   }
 
-  /// An agent that ends before a probe sees it has no entry whose removal would revoke the hook. An agent that the
-  /// pane shows is the successor, and keeps its own hook.
+  /// An agent that ends before a probe sees it has no entry whose removal would revoke the hook. The
+  /// replacement of an agent that a probe saw manages the hooks itself.
   @Test(arguments: [false, true]) func theEndOfAnUnseenLaunchRevokesItsHook(isSeen: Bool) throws {
     let fixture = makeFixture()
     let table = AgentNativeHookDecoder.nativeEvents(for: .omp)

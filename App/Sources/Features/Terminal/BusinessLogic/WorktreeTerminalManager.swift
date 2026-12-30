@@ -1380,7 +1380,8 @@ final class WorktreeTerminalManager {
     }
     state.onLaunchedAgentEnded = { [weak self, weak state] surfaceID in
       guard let self else { return }
-      // No probe saw the agent, so no entry goes away and revokes its hook. An agent that is there is its successor.
+      // No probe saw the agent, so no entry goes away and revokes its hook. The replacement of an agent that Prowl saw
+      // manages the hooks itself.
       if state?.surfaceAgentStates[surfaceID]?.detectedAgent == nil {
         revokeManagedHook(surfaceID: surfaceID, state: state)
       }
