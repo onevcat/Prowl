@@ -142,7 +142,10 @@ nonisolated enum MissionSpeakerPolicy {
     case .report where !(isItself && isLead(sender, target)):
       .init(message: "Only the lead of a Mission reports to its parent, from its own pane.")
     case .reply where !(isItself && isParent(sender, target)):
-      .init(message: "Only the parent of a Mission replies to its lead, from its own pane.")
+      .init(
+        message: "Only the parent of a Mission replies to its lead, from its own pane."
+          + (isLead(sender, target)
+            ? " When you asked the person and they answered in this pane, add --from-person." : ""))
     case .cancelTask where !(isItself && isGiver(sender, target)):
       .init(message: "Only the agent that gave this task, or the person, cancels it.")
     default:

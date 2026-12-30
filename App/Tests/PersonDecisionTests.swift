@@ -50,6 +50,8 @@ struct PersonDecisionTests {
     let accepted = try await decide(.accept).get(TaskReadPayload.self)
     #expect(accepted.decision == .accepted && accepted.viewer == .holder)
     #expect(try team.store.mission(id: mission)?.state == .completed)
+    // The person that decided knows the end.
+    #expect(try team.store.mission(id: mission)?.isSeen == true)
     #expect(try team.store.needsYou().isEmpty)
     #expect(try actors(of: "dispatch.accepted") == ["person via pane:\(lead.uuidString)"])
     #expect(try actors(of: "mission.completed") == ["person via pane:\(lead.uuidString)"])
@@ -135,7 +137,11 @@ struct PersonDecisionTests {
     let task = try #require(child.brief)
     #expect(try await team.report("Part done", from: childLead).personDecides == nil)
     team.personText[childLead] = .now
-    try expectOpen(await decide(.accept, task: task, pane: childLead), PersonDecisionRefusal.agentGiver)
+    let name = try #require(try team.store.mission(id: mission)?.name)
+    let message = PersonDecisionRefusal.agentGiver("The lead of the Mission “\(name)”")
+    try expectOpen(await decide(.accept, task: task, pane: childLead), message)
+    let noFlag = await decide(.accept, task: task, fromPerson: nil, pane: childLead).error
+    #expect(noFlag?.code == CLIErrorCode.dispatchSourceMismatch && noFlag?.message == message)
     #expect(await decide(.accept, task: task, fromPerson: nil, pane: lead).ok)
   }
 
@@ -172,6 +178,6 @@ struct PersonDecisionTests {
     let child = try await team.start(from: lead, place: .new(.init(repository: "repo")), brief: "Part")
     let childLead = try team.pane(of: "lead", in: child.mission.id)
     let childText = try await team.run(.card, from: childLead).get(MissionCardPayload.self).text
-    #expect(childText.contains("Your parent accepts the result") && !childText.contains("--from-person"))
+    #expect(childText.contains("tell them that your parent decides") && !childText.contains("--from-person"))
   }
 }

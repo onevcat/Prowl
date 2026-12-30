@@ -711,14 +711,29 @@ public struct MissionResumePayload: Codable, Sendable, Equatable {
 
 /// The answer to a `mission report` that is not a result.
 public struct MissionMessagePayload: Codable, Sendable, Equatable {
+  /// Where the person can answer.
+  public enum PersonPlace: String, Codable, Sendable {
+    case app
+    /// In the app, or with text in the pane of the lead.
+    case pane
+  }
+
   public let mission: String
   public let kind: MissionMessageInput.Kind
   /// Only for a question.
   public let question: QuestionReceipt?
+  /// Only for a question to the person.
+  public let personAnswersIn: PersonPlace?
 
-  public init(mission: String, question: QuestionReceipt? = nil) {
+  enum CodingKeys: String, CodingKey {
+    case mission, kind, question
+    case personAnswersIn = "person_answers_in"
+  }
+
+  public init(mission: String, question: QuestionReceipt? = nil, personAnswersIn: PersonPlace? = nil) {
     self.mission = mission
     kind = question == nil ? .progress : .question
     self.question = question
+    self.personAnswersIn = personAnswersIn
   }
 }
