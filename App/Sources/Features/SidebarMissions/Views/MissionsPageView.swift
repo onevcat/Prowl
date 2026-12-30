@@ -75,7 +75,7 @@ struct MissionsPageView: View {
     Button {
       store.send(.missions(.newMissionTapped))
     } label: {
-      Label("New Mission", systemImage: "plus")
+      Label("New Mission…", systemImage: "plus")
         .frame(maxWidth: .infinity)
     }
     .help("Describe work, and a coordinator splits it into Missions")
