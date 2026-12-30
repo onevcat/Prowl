@@ -557,10 +557,10 @@ struct SidebarMissionsFeatureTests {
           id: "t", kind: kind, time: .now, missionID: "a", agentID: "lead", task: nil, text: "Text", missionName: "a",
           outcome: .succeeded))
     }
-    #expect(try answers(.result(.succeeded), blocker: nil) == [.return, .accept])
+    #expect(try answers(.result(.succeeded), blocker: nil) == [.accept, .return])
     #expect(try answers(.result(.succeeded), blocker: "Tests run") == [.return])
-    #expect(try answers(.result(.failed), blocker: nil) == [.cancel, .return])
+    #expect(try answers(.result(.failed), blocker: nil) == [.return, .cancel])
     // The question about a review is not the one about the result.
-    #expect(try answers(.question(.returnLimit), blocker: "Tests run") == [.cancel, .return, .accept])
+    #expect(try answers(.question(.returnLimit), blocker: "Tests run") == [.accept, .return, .cancel])
   }
 }

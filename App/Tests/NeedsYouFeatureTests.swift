@@ -400,9 +400,21 @@ struct NeedsYouFeatureTests {
     item.attempt = 1
     let version = item.version
     let store = makeStore([item], failure: .gateReason(.notClean))
+    // The popover has its own field. A field that opens in the row would take the focus of the window.
     await store.send(.answerTapped(.accept, version: version)) { $0.sending = [version] }
     await store.receive(.answerFinished(version: version, .gateReason(.notClean))) {
       $0.sending = []
+      $0.failures = [version: .gateReason(.notClean)]
+    }
+
+    await store.send(.rowAnswerTapped(.accept, version: version)) { $0.answeredInRow = [version] }
+    await store.receive(.answerTapped(.accept, version: version)) {
+      $0.sending = [version]
+      $0.failures = [:]
+    }
+    await store.receive(.answerFinished(version: version, .gateReason(.notClean))) {
+      $0.sending = []
+      $0.answeredInRow = []
       $0.failures = [version: .gateReason(.notClean)]
       $0.writing = [version]
     }

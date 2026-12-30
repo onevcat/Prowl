@@ -30,6 +30,7 @@ struct NeedsYouSection: View {
           isRenewed: store.renewed.contains(item.version),
           isConfirming: store.confirming.contains(item.version),
           isPinned: isPinned,
+          isShown: store.shown == item.version,
           onEdit: onEdit,
           canSend: { store.state.canSend($0, to: item) },
           onAnswer: { answer in
@@ -56,6 +57,8 @@ private struct NeedsYouRow: View {
   /// The person clicked "Cancel Task", and the row asks again.
   let isConfirming: Bool
   let isPinned: Bool
+  /// The person asked for this item in the Missions page, so the text must not go to the first one.
+  let isShown: Bool
   let onEdit: () -> Void
   let canSend: (NeedsYouAnswer) -> Bool
   let onAnswer: (NeedsYouAnswer) -> Void
@@ -121,6 +124,7 @@ private struct NeedsYouRow: View {
             .accessibilityHidden(true)
         }
       }
+      .onChange(of: isShown && isPinned, initial: true) { if $1 { write() } }
       .accessibilityIdentifier("needs-you-text")
   }
 
@@ -179,7 +183,6 @@ private struct NeedsYouRow: View {
     // The field accepts the focus only after the update that enables it.
     Task { isWriting = true }
   }
-
 }
 
 struct NeedsYouWarning: View {

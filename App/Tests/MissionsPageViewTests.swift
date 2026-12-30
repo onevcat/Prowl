@@ -65,11 +65,13 @@ struct MissionsPageViewTests {
     #expect(await eventually { height() == closed })
   }
 
-  private func result(in missionID: String) -> NeedsYouItem {
+  private func result(
+    in missionID: String, _ outcome: DispatchCompletionOutcome = .succeeded, id: String = "t"
+  ) -> NeedsYouItem {
     NeedsYouItem(
-      id: "t", kind: .result(.succeeded), time: Date(timeIntervalSinceReferenceDate: 0), missionID: missionID,
-      agentID: "lead", task: .init(id: "t", assignment: 1, submission: 1), text: "Text", missionName: missionID,
-      outcome: .succeeded)
+      id: id, kind: .result(outcome), time: Date(timeIntervalSinceReferenceDate: 0), missionID: missionID,
+      agentID: "lead", task: .init(id: id, assignment: 1, submission: 1), text: "Text", missionName: missionID,
+      outcome: outcome)
   }
 
   private func makeNeedsYou(_ items: [NeedsYouItem]) -> StoreOf<NeedsYouFeature> {
@@ -102,6 +104,40 @@ struct MissionsPageViewTests {
     if end == "escape" { #expect(await eventually { needsYou.writing.isEmpty }) }
     // The text is never lost.
     #expect(needsYou.drafts[item.version] == "Add a test")
+  }
+
+  /// The second step of "Cancel Task" stays until the person answers it or closes the row.
+  @Test func theRowAsksAgainBeforeItCancelsTheTask() async throws {
+    let item = result(in: "a", .failed)
+    let (store, needsYou) = (try makeStore(missions: ["a", "b"]), makeNeedsYou([item]))
+    let window = makeWindow(page(store).environment(needsYou))
+    func height() -> CGFloat { scrollView(in: window.contentView)?.documentView?.frame.height ?? 0 }
+    store.send(.missions(.chevronTapped("a")))
+    #expect(await eventually { height() > 0 })
+    try await Task.sleep(for: .milliseconds(100))
+    let before = height()
+    needsYou.send(.rowAnswerTapped(.cancel, version: item.version))
+    #expect(await eventually { height() > before })
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(needsYou.confirming == [item.version])
+    store.send(.missions(.chevronTapped("a")))
+    #expect(await eventually { needsYou.confirming.isEmpty })
+  }
+
+  /// The popover gives the focus to its first field, so the answer to a later item would go to a different Mission.
+  @Test func anAnswerFromTheRowGoesToItsItem() async throws {
+    let items = [result(in: "a"), result(in: "b", id: "u")]
+    let needsYou = makeNeedsYou(items)
+    let window = makeWindow(
+      ToolbarNotificationsPopoverView(
+        groups: [], needsYou: needsYou, isPinned: true, onEdit: {}, onSelectNotification: { _, _ in },
+        onDismissAll: {}))
+    #expect(await eventually { scrollView(in: window.contentView) != nil })
+    needsYou.send(.showTapped(version: items[1].version))
+    #expect(await eventually { needsYou.shown == nil && window.firstResponder is NSTextView })
+    (window.firstResponder as? NSTextView)?
+      .insertText("Add a test", replacementRange: NSRange(location: NSNotFound, length: 0))
+    #expect(await eventually { needsYou.drafts == [items[1].version: "Add a test"] })
   }
 
   /// The text of the empty list is above the scroll view, and has the width of it.

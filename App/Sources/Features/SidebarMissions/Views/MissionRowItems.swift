@@ -23,9 +23,10 @@ struct MissionRowItems: View {
 }
 
 extension MissionRow {
-  /// Open work stops the accept of a result, so the row does not offer it.
+  /// Open work stops the accept of a result, so the row does not offer it. The usual answer is the first, because the
+  /// buttons of the row start at its leading edge.
   func answers(to item: NeedsYouItem) -> [NeedsYouAnswer] {
-    item.answers.filter { $0 != .accept || !item.isResult || resultBlocker == nil }
+    item.answers.filter { $0 != .accept || !item.isResult || resultBlocker == nil }.reversed()
   }
 
   /// Then the reason names the open work too.
@@ -144,11 +145,11 @@ private struct MissionRowItem: View {
 
   @ViewBuilder
   private var writingButtons: some View {
+    // A gate that did not check this version makes the reason of an accept necessary too.
+    ForEach(answers.filter { $0 == .return || $0 == .accept && item.attempt != nil }, id: \.self) { button($0) }
     Button("Cancel") { stopWriting() }
       .help("Close the text field and keep its text")
       .accessibilityIdentifier("mission-return-cancel")
-    // A gate that did not check this version makes the reason of an accept necessary too.
-    ForEach(answers.filter { $0 == .return || $0 == .accept && item.attempt != nil }, id: \.self) { button($0) }
   }
 
   @ViewBuilder
@@ -168,7 +169,7 @@ private struct MissionRowItem: View {
   }
 
   private func send(_ answer: NeedsYouAnswer) {
-    store.send(.answerTapped(answer, version: item.version))
+    store.send(.rowAnswerTapped(answer, version: item.version))
   }
 
   private var field: some View {

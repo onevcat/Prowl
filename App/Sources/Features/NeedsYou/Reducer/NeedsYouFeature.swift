@@ -21,6 +21,8 @@ struct NeedsYouFeature {
     /// The items with an open text field in a row of the Missions page (docs-ai 103.045). In the popover each field
     /// is open.
     var writing: Set<String> = []
+    /// The answers on their way from such a row. Only there a refusal opens the field, because it takes the focus.
+    var answeredInRow: Set<String> = []
     /// The item that the popover must show. It stays until a popover has it.
     var shown: String?
 
@@ -42,6 +44,7 @@ struct NeedsYouFeature {
       confirming.remove(version)
       renewed.remove(version)
       writing.remove(version)
+      answeredInRow.remove(version)
       if shown == version { shown = nil }
     }
 
@@ -62,6 +65,7 @@ struct NeedsYouFeature {
     case itemsChanged([NeedsYouItem])
     case draftChanged(version: String, String)
     case answerTapped(NeedsYouAnswer, version: String)
+    case rowAnswerTapped(NeedsYouAnswer, version: String)
     case cancelConfirmed(version: String)
     case cancelKept(version: String)
     case answerFinished(version: String, NeedsYouFailure?)
@@ -110,6 +114,13 @@ struct NeedsYouFeature {
         state.drafts[version] = text.isEmpty ? nil : text
         return .none
 
+      case .rowAnswerTapped(let answer, let version):
+        guard let item = state.items.first(where: { $0.version == version }), state.canSend(answer, to: item)
+        else { return .none }
+        // "Cancel Task" sends nothing before its second step.
+        if answer != .cancel { state.answeredInRow.insert(version) }
+        return .send(.answerTapped(answer, version: version))
+
       case .answerTapped(.cancel, let version):
         guard let item = state.items.first(where: { $0.version == version }), state.canSend(.cancel, to: item)
         else { return .none }
@@ -129,10 +140,11 @@ struct NeedsYouFeature {
 
       case .answerFinished(let version, let failure):
         state.sending.remove(version)
+        let isFromRow = state.answeredInRow.remove(version) != nil
         guard state.items.contains(where: { $0.version == version }) else { return .none }
         if let failure {
           state.failures[version] = failure
-          if case .gateReason = failure { state.writing.insert(version) }
+          if isFromRow, case .gateReason = failure { state.writing.insert(version) }
           // The new version came while the answer was on its way.
           if let item = state.items.first(where: { $0.version == version }), state.ended.contains(version),
             let new = state.items.first(where: { $0.id == item.id && !state.ended.contains($0.version) })
