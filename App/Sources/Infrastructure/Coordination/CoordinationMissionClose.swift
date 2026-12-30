@@ -68,8 +68,6 @@ extension CoordinationStore {
             "UPDATE gate_attempts SET state = 'cancelled' WHERE task = ? AND submission = ? AND attempt = ?", gate.key)
           try event("gate.cancelled", id: gate.task, actor: actor)
         }
-        // A member still starting could have been dismissed before this launch.
-        try saveMembersAtClose(team.filter { $0.state == .live }.map(\.id), of: id)
         if case .agent(let agentID) = mission.parent, mission.parent != closer { parents.append((agentID, id)) }
         // One withdrawal can end more than one of these questions.
         for question in try openQuestions(of: id) {
@@ -81,6 +79,11 @@ extension CoordinationStore {
         try database.run("UPDATE mission_panes SET state = 'ended' WHERE mission_id = ?", [id])
         if pauses.automatic.contains(id) { try retirePauseNotice(of: id) }
         try setState(state, of: id, actor: actor)
+        let source = closer == .person ? (actor == TaskParty.person.stored ? "manual" : "command") : "parent"
+        // A member still starting could have been dismissed before this launch.
+        try saveClose(
+          of: id, sequence: lastEvent(), members: team.filter { $0.state == .live }.map(\.id),
+          reason: MissionCloseReason(kind: source))
       }
       for (agentID, id) in parents where !members.contains(agentID) {
         var item = InboxItem(id: UUID().uuidString, kind: .missionClosed, sender: "Prowl", wake: true)

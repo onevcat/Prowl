@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | In progress. Release 1 shipped in v2026.12.27 and is accepted (G1). Releases 2 to 5 are planned; the next slice is B1a |
 | **Anchor date** | 2026-12-20 |
-| **Primary PRs** | #1251 (this plan), #1256 (a team as a lasting place). See also #1336 [coordination receipts](033-coordination-receipts.md). The PRs of each slice are in the **Status** column of [slices.md](slices.md) |
+| **Primary PRs** | #1251 (this plan), #1256 (a team as a lasting place). See also #1336 [coordination receipts](033-coordination-receipts.md) and [recently closed Missions](043-recently-closed-missions.md). The PRs of each slice are in the **Status** column of [slices.md](slices.md) |
 | **Related** | [053-agent-profiles](../053-agent-profiles/000-plan.md), [063-agent-workflows](../063-agent-workflows/000-plan.md), [064-agent-completion-signals](../064-agent-completion-signals/000-plan.md), [090-agent-composer-adapters](../090-agent-composer-adapters/000-plan.md), [100-merged-worktree-cleanup](../100-merged-worktree-cleanup/000-plan.md), [101-portable-config-directory](../101-portable-config-directory/000-plan.md), [102-config-sync-command](../102-config-sync-command/000-plan.md), `docs/components/cli.md`, `docs/components/workflows.md` |
 
 This entry has four more files:
@@ -1026,3 +1026,4 @@ Mission runs normally; a drill-down does not leave the view.
   See [005-worktree-archive.md](005-worktree-archive.md).
 - Updated 2026-12-29: C3b maps Review Loop verdicts for ad hoc teams. See [041-gate-verdicts.md](041-gate-verdicts.md).
 - Updated 2026-12-29: C3a records and runs submit gates. See [040-gate-attempts.md](040-gate-attempts.md).
+- Updated 2026-12-30: Store close reasons and prepare paged history and reopening for the Missions sidebar. See [043](043-recently-closed-missions.md).
