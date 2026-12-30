@@ -41,7 +41,9 @@ line cannot start a check. The private Debug fixture can enable the line data wi
 2. Use the same standard as the [cleanup check](../100-merged-worktree-cleanup/000-plan.md): **any** remote-tracking
    branch that contains HEAD is enough. For example, after a merge the topic branch can be gone and `origin/main`
    can still contain its tip. No configured upstream is necessary. An idle timer has no verified merge to exempt
-   a squash. It never fetches, even for submodules. Stale local refs can delay a close.
+   a squash. It never fetches, even for submodules. Stale local refs can delay a close. Set `GIT_NO_LAZY_FETCH=1`
+   for these checks instead of the Git 2.45 command-line option. Also set `GIT_ALLOW_PROTOCOL` to the empty
+   string: on older Git a partial clone must not contact a remote to get a missing object.
 3. On the main actor use [the shared close](048-mission-close-after-merge.md) without an exemption, a wait or a
    forced close. The last synchronous check reads the plan again. The same ID, activity version, both time limits,
    retry date and idle facts must still hold. **Keep Open 3 Days** changes the ID but need not change the activity
@@ -66,5 +68,6 @@ the Mission open. None of these checks requires the PR service.
 
 `MissionTimerTests` drives the two clocks independently. `MissionIdleCloseTests` changes the plan, activity,
 work and checkout during inspection. `GitRemovalRisksIntegrationTests` uses local bare repositories and a
-submodule. The private `timers` scenario postpones once, observes a missing remote with no change in attention,
+submodule. A Git wrapper simulates an older client with a complete repository and a partial clone.
+The private `timers` scenario postpones once, observes a missing remote with no change in attention,
 pushes to another branch, advances to the next check and verifies one close, its reason and a reopen.

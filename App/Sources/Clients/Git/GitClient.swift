@@ -1609,10 +1609,9 @@ struct GitClient {
     arguments: [String]
   ) async throws -> String {
     let git = try await resolveGit(false)
-    let arguments = localRefsOnly ? ["--no-lazy-fetch", "--no-optional-locks"] + arguments : arguments
     let command = ([git.url.path(percentEncoded: false)] + arguments).joined(separator: " ")
     do {
-      return try await git.run(arguments, shell: shell).stdout
+      return try await git.run(arguments, localRefsOnly: localRefsOnly, shell: shell).stdout
     } catch let error as RemoteRepositoryHostError {
       // A remote host that cannot be reached is not a git failure (docs-ai 084 B3b).
       throw error
