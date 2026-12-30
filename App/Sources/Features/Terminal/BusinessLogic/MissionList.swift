@@ -140,6 +140,8 @@ final class MissionList {
   private func readEvents(in store: CoordinationStore) throws {
     let last = try store.lastEvent()
     guard last > lastSequence else { return }
+    // The time of a Mission goes back to the event before the removed task.
+    if try store.hasRemovedTask(after: lastSequence) { (lastEvents, lastSequence) = ([:], 0) }
     lastEvents.merge(try store.lastMissionEvents(after: lastSequence)) { $1 }
     lastSequence = last
   }

@@ -466,6 +466,27 @@ struct MissionListTests {
     #expect(now.sequence > before.sequence)
   }
 
+  /// The list can read the task before its delivery fails.
+  @Test func aTaskThatDidNotReachItsMemberIsNoEvent() async throws {
+    let fixture = try MissionTeamFixture()
+    let team = try await makeTeam(fixture)
+    _ = try await fixture.assign("dev", "Write it", from: team.lead)
+    let other = try await fixture.start(from: fixture.person, place: .new(.init(repository: "repo"))).mission.id
+    team.list.start()
+    let before = try #require(team.list.rows).map(\.lastEvent)
+    func order() -> [String] { MissionPage(missions: team.list.rows ?? []).groups.map(\.id) }
+    #expect(order() == [other, team.mission])
+    let task = try await fixture.assignTask("dev-1", "Test it", from: team.lead)
+    team.list.refresh()
+    #expect(order() == [team.mission, other])
+    fixture.dispatches.cancelIssuance(dispatchID: task)
+    team.list.refresh()
+    #expect(order() == [other, team.mission] && team.list.rows?.map(\.lastEvent) == before)
+    let next = MissionList(store: fixture.store)
+    next.start()
+    #expect(next.rows?.map(\.lastEvent) == before)
+  }
+
   @Test func aCoordinatorOfTodayIsTheRootOfItsMissions() async throws {
     let fixture = try MissionTeamFixture()
     let root = try fixture.openAgent("root")

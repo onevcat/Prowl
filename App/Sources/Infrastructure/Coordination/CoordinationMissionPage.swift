@@ -49,4 +49,15 @@ extension CoordinationStore {
       events[row[2]] = MissionLastEvent(sequence: sequence, time: Date(timeIntervalSinceReferenceDate: time))
     }
   }
+
+  /// A task that did not reach its member has no row any more, so its older events belong to no Mission now. A task
+  /// that somebody cancelled keeps its row.
+  func hasRemovedTask(after sequence: Int) throws -> Bool {
+    try !database.run(
+      """
+      SELECT 1 FROM events e WHERE e.sequence > CAST(? AS INTEGER) AND e.kind = 'dispatch.cancelled'
+        AND NOT EXISTS (SELECT 1 FROM dispatches d WHERE d.id = e.record_id) LIMIT 1
+      """, [String(sequence)]
+    ).isEmpty
+  }
 }
