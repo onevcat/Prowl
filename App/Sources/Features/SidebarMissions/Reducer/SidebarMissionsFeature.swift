@@ -123,7 +123,7 @@ struct SidebarMissionsFeature {
   private nonisolated enum CancelID { case highlight }
 
   @Dependency(TerminalClient.self) var terminalClient
-  @Dependency(\.continuousClock) private var clock
+  @Dependency(\.continuousClock) var clock
 
   var body: some Reducer<State, Action> {
     Reduce { state, action in

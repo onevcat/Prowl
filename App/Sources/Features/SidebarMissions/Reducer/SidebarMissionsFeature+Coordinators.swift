@@ -48,6 +48,8 @@ extension SidebarMissionsFeature {
         case .refused(let message, let needsProfile):
           await send(.newMission(.presented(.refused(message, needsProfile: needsProfile))))
         case .saved(let launch):
+          // The second Command-Return of a quick double press must reach the form, not the terminal behind it.
+          try? await clock.sleep(for: .milliseconds(300))
           await send(.newMissionSaved(request, retrying: retryID, start: start))
           guard let pane = await launch() else { return }
           await send(.delegate(.newMissionOpened(pane, start: start)))
@@ -160,10 +162,21 @@ extension AgentResumeFailure {
   }
 }
 
+extension String {
+  /// The first line of a request can be a full paragraph.
+  fileprivate var shortened: String {
+    count > 60 ? prefix(60).trimmingCharacters(in: .whitespaces) + "…" : self
+  }
+}
+
 extension AlertState where Action == SidebarMissionsFeature.RemovalAlert {
   static func removal(of row: MissionCoordinator) -> Self {
     AlertState {
-      if let title = row.title { TextState("Remove “\(title)”?") } else { TextState("Remove this coordinator?") }
+      if let title = row.title?.shortened {
+        TextState("Remove “\(title)”?")
+      } else {
+        TextState("Remove this coordinator?")
+      }
     } actions: {
       ButtonState(role: .destructive, action: .confirmed(row.id)) { TextState("Remove") }
       ButtonState(role: .cancel) { TextState("Cancel") }

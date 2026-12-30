@@ -32,6 +32,7 @@ struct NewMissionFeatureTests {
     let store = TestStore(initialState: state) {
       SidebarMissionsFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       client(&$0[TerminalClient.self])
     }
     store.exhaustivity = .off
@@ -322,6 +323,10 @@ struct NewMissionFeatureTests {
     }
     await store.send(.coordinatorActTapped("c", .remove))
     #expect(store.state.removal != nil && removed.value.isEmpty)
+    var long = row
+    long.title = String(repeating: "word ", count: 40)
+    let title = AlertState.removal(of: long).title
+    #expect(String(state: title).count < 80 && String(state: title).contains("…"))
     await store.send(.removal(.presented(.confirmed("c"))))
     await store.receive(\.coordinatorActFinished)
     #expect(removed.value == ["c"])
