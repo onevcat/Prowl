@@ -115,7 +115,7 @@ extension CoordinationStore {
     return closure
   }
 
-  /// Each Mission of the agent is closed, or the person removed it as a coordinator. False for an agent with no Mission.
+  /// Each Mission of the agent is closed, or the person removed it as a coordinator. False when it has no Mission.
   func isReleased(agentID: String) throws -> Bool {
     try database.run(
       """
