@@ -1048,3 +1048,5 @@ Mission runs normally; a drill-down does not leave the view.
   [049](049-automatic-worktree-cleanup.md).
 - Updated 2026-12-30: The reminder of a result ends after 24 hours of Prowl. The result stays open in the bell and on
   the Missions page. See [050](050-old-results.md).
+- Updated 2026-12-30: One button ends a Mission with only a finished result and continues the archive or the delete. See
+  [050](050-old-results.md).

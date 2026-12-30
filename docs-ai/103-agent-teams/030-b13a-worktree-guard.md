@@ -9,7 +9,8 @@ selection time is not enough: a Mission can start while the person reads a confi
 - When the pull request merges, skip the automatic action. Do not save a request to run later.
 - For a manual operation, show the Missions and their open children. The person can close them
   from the app, children first. This closes their panes, not the worktree. To archive or delete
-  the worktree, the person must make a new request. The dialog and its close are in [035](035-close-and-reopen.md).
+  the worktree, the person must make a new request. Only when no work is open except finished results does the
+  same button continue ([050](050-old-results.md)). The dialog and its close are in [035](035-close-and-reopen.md).
 - `worktree archive` reports `WORKTREE_BUSY` with `reason: mission` and the Mission IDs, even
   with `--force`. That flag can override a terminal warning, not the worktree guard. No command
   closes a Mission that has open work.

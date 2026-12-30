@@ -26,9 +26,16 @@ struct MissionProtectionSheet: ViewModifier {
             Button("Cancel") { store.send(.worktreeLifecycle(.dismissMissionProtection)) }
               .keyboardShortcut(.cancelAction)
             if protection.error == nil {
-              Button("Close Missions", role: .destructive) {
+              Button(role: .destructive) {
                 store.send(.worktreeLifecycle(.closeWorktreeMissions(protection)))
+              } label: {
+                switch protection.nextCleanups.first?.isDelete {
+                case nil: Text("Close Missions")
+                case false?: Text("End and Archive")
+                case true?: Text("End and Delete")
+                }
               }
+              .help(protection.nextCleanups.isEmpty ? "Close these Missions" : "Close these Missions, then continue")
             }
           }
         }
@@ -59,15 +66,20 @@ struct MissionProtectionSheet: ViewModifier {
         ForEach(protection.missions, id: \.id) { mission in
           MissionProtectionRow(
             mission: mission, panes: protection.panes[mission.id, default: []],
-            openWork: protection.openWork[mission.id, default: []])
+            openWork: protection.openWork[mission.id, default: []], result: protection.results[mission.id])
         }
       }.frame(maxWidth: .infinity, alignment: .leading)
     }.textSelection(.enabled)
-    Text(
-      protection.isRequested
-        ? "The worktrees will stay." : "The worktrees will stay. To archive or delete them, make a new request."
-    )
-    .fixedSize(horizontal: false, vertical: true)
+    Text(outcome(of: protection)).fixedSize(horizontal: false, vertical: true)
+  }
+
+  private func outcome(of protection: MissionProtection) -> LocalizedStringKey {
+    switch protection.nextCleanups.first?.isDelete {
+    case nil where protection.isRequested: "The worktrees will stay."
+    case nil: "The worktrees will stay. To archive or delete them, make a new request."
+    case false?: "Prowl closes the Missions, then archives the worktrees. It accepts no result for you."
+    case true?: "Prowl closes the Missions, then deletes the worktrees. It accepts no result for you."
+    }
   }
 }
 
@@ -75,10 +87,15 @@ private struct MissionProtectionRow: View {
   let mission: MissionRecord
   let panes: [MissionProtection.Pane]
   let openWork: [MissionOpenWorkItem]
+  let result: NeedsYouItem?
 
   var body: some View {
     VStack(alignment: .leading) {
       Text(verbatim: mission.name).bold()
+      if let result {
+        Label("Finished, with a result that you did not accept", systemImage: "exclamationmark.bubble")
+        Text(verbatim: result.text).lineLimit(3).foregroundStyle(.secondary)
+      }
       if panes.isEmpty {
         Text("No open panes. Other terminals in the worktree stay open.")
       } else {
@@ -127,7 +144,7 @@ private struct MissionProtectionRow: View {
   private var cancelled: String? {
     func count(_ kind: MissionOpenWorkItem.Kind) -> Int { openWork.filter { $0.kind == kind }.count }
     let parts = [
-      (count(.task), String(localized: "tasks")), (count(.question), String(localized: "questions")),
+      (openWork.count { $0.kind == .task && $0.id != result?.id }, String(localized: "tasks")), (count(.question), String(localized: "questions")),
       (count(.workflow), String(localized: "workflow runs")),
     ].filter { $0.0 > 0 }.map { "\($0.1): \($0.0)" }
     guard !parts.isEmpty else { return nil }
