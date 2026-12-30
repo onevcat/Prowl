@@ -379,7 +379,7 @@ struct AgentDispatchCommandHandlerTests {
         return .failure(.surfacePending)
       },
       deliverPrompt: { _, text, _, origin in
-        #expect(origin == .interactive)
+        #expect(origin == .targeted)
         delivered.append(text)
         return .submitted(replacedDraft: nil)
       }
