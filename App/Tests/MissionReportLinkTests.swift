@@ -22,15 +22,23 @@ struct MissionReportLinkTests {
       let page = """
         {"data":{"target":{"path":"org/app","requests":{"nodes":[\(node)],"pageInfo":{"hasNextPage":false}}}}}
         """
-      func match(_ output: String) -> MissionPullRequest? {
+      func match(_ output: String, forks: [GithubRemoteInfo] = []) -> MissionPullRequest? {
         try? MissionPullRequest.match(
-          output, platform: platform, target: remote, sources: [remote],
+          output, platform: platform, target: remote, sources: [remote] + forks,
           version: (branch: "work", head: head))
       }
       #expect(match(page)?.number == 12)
+      let forkPage = page.replacingOccurrences(
+        of: #""source":{"path":"org/app"}"#, with: #""source":{"path":"fork/app"}"#)
+      let fork = GithubRemoteInfo(host: remote.host, owner: "fork", repo: "app")
+      let otherHost = GithubRemoteInfo(host: "example.com", owner: "fork", repo: "app")
+      #expect(match(forkPage) == nil)
+      #expect(match(forkPage, forks: [otherHost]) == nil)
+      let linked = try #require(match(forkPage, forks: [fork]))
+      #expect(linked.target == "org/app" && linked.source == "fork/app")
       for (original, replacement) in [
         ("false", "true"), (node, node + "," + node), (head, "abc"), ("work", "other"),
-        (state, "CLOSED"), ("org/app", "fork/app"), ("\"data\":", "\"errors\":[{}],\"data\":"),
+        (state, "CLOSED"), ("\"data\":", "\"errors\":[{}],\"data\":"),
         ("\"source\":", "\"unknown\":"), ("https://github.com", "https://example.com"),
       ] {
         #expect(match(page.replacingOccurrences(of: original, with: replacement)) == nil)
