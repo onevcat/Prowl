@@ -849,8 +849,8 @@ Added on 2026-12-30 from the acceptance of release 2 by onevcat. The design is
 | B15 | The Missions page: list, order, marks | M–L | B5 | Done |
 | B16 | Buttons in the open row | M | B15 | In review |
 | B17 | Recently Closed | S–M | B15, [043](043-recently-closed-missions.md) | Planned |
-| B18a | The folder of the coordinators | S | — | In review |
-| B18b | The coordinator: record, start, card | M | B12, B18a | Planned |
+| B18a | The folder of the coordinators | S | — | Merged |
+| B18b | The coordinator: record, start, card | M | B12, B18a | In review |
 | B19 | New Mission: the sheet and the states after the start | M | B15, B18b | Planned |
 | B20 | The coordinator asks the person | S–M | B18b | Planned |
 

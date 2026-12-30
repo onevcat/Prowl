@@ -489,6 +489,11 @@ final class HeldMessageQueue {
     case .settled: break
     }
     guard let owner = inboxOwner(target), let pane = UUID(uuidString: target), !awaitingRecovery(pane) else { return }
+    if let store, end == .finished || end == .failed {
+      pendingWrites.save(id: "coordinator-turn:" + owner, onFailure: "Could not record the turn of a coordinator.") {
+        try store.coordinatorTurnEnded(agentID: owner)
+      }
+    }
     reclaimSpace(target)
     // A held child must not make every turn of the parent stop counting. A line from another
     // child that is on its way still starts one more turn, and only that turn counts.

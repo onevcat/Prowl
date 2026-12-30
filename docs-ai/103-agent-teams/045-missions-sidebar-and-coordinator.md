@@ -59,7 +59,8 @@ main item of the page, with one sentence that says what a coordinator does.
 - The time is the last event of the Mission in the log, such as a task, a report, a question or an accept. The turn of a
   member is no event, so a Mission that works does not change its place each minute. The events that Prowl writes for a
   quit, and a reminder about an open question, do not count: a restart keeps the times and the order. A coordinator has
-  the time of the latest of its Missions.
+  the time of the latest one of its Missions and of its own events: the submit, the start, a start that failed, and a
+  turn that ended while no Mission of it runs.
 - The row of the Mission whose pane has the focus is selected. On the canvas, this is the pane of the card with the
   focus.
 - **A click opens the pane of the lead.** If the lead is gone, the click opens the row, because the buttons that bring
@@ -272,13 +273,14 @@ its Missions. Until now a coordinator had no state for a surface ([036](036-miss
 | --- | --- |
 | Needs you | Its pane shows a prompt: folder trust or a permission |
 | Problem | It did not start, or it is gone before it started a Mission or while one is not completed |
-| Running | It starts, or its turn runs |
+| Problem | Prowl has not detected its agent, or its last turn ended with an error of the runtime |
+| Running | It starts, or its turn or its background work runs |
 | Waiting | Its turn ended, and it has a Mission that is not completed or an item to read |
 | Needs you | Its turn ended, and it never started a Mission: it asks for something, or it did not split the request |
 | Completed | All its Missions are completed or closed. New until the person sees its pane, because its last text is the report |
 
 - **A question is text in the pane, not an item of Needs You.** A coordinator has no command to ask the person, and
-  Prowl does not read the text. Thus the row says "Ended its turn and started no Mission", a click opens the pane, and
+  Prowl does not read the text. Thus the row says "It ended its turn and started no Mission", a click opens the pane, and
   the person answers there. A question while its Missions run shows only as waiting. The card thus tells it to ask
   before it starts.
 - A coordinator that is gone and has only completed Missions is no problem. Its row stays completed and has **Resume**.
@@ -287,7 +289,8 @@ its Missions. Until now a coordinator had no state for a surface ([036](036-miss
 
 - **A coordinator from New Mission stays until the person removes it**, also when all its Missions are closed: this row
   is the only way to its pane. **Remove** closes the pane and the row, and is for the person only. When the person
-  closes the pane and no Mission of the coordinator is open, the row goes away too.
+  closes the pane and no Mission of the coordinator is open, the row goes away too. It comes back when the agent is
+  resumed. The row of a failed start stays without its pane, because it has the only copy of the request.
 - **Prowl refuses Remove while a Mission of the coordinator is open.** A completed Mission is open until it closes.
 - **A different coordinator has a row only while one of its Missions is open.** Its pane belongs to a worktree of the
   person.
