@@ -80,7 +80,8 @@ the number of reports that cannot reach the parent yet. The gate of a member com
 ## The sidebar
 
 **Planned change, 2026-12-30:** [045](045-missions-sidebar-and-coordinator.md) moves the Missions to their own page and
-removes the rows below the worktrees. Until B15 merges, this section is correct.
+removes the rows below the worktrees. It also gives a coordinator a state for its row. Until B15 merges, this
+section is correct.
 
 - **One row for each open Mission, under the row of its worktree.** A folder and a workspace show it under their own row.
   It has the name and the icons of the team, and it is closed at first. A click opens the rows of the members and of the

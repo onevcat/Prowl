@@ -208,6 +208,10 @@ session. The Missions page shows the coordinator from the submit of the form. Th
 - **A failed start keeps the row** with its cause, and has the state `interrupted`. The session decides what the person
   can do: with no session **Edit and Retry** or **Remove**, with a session **Resume**. Retry uses the same row with a
   new agent.
+- **This is the only case in which a coordinator is `interrupted`.** A coordinator that ran before a quit keeps its
+  state, and its agent record says that it is gone, as in [029](029-b1a-mission-core.md).
+- **The first turn is a turn of the person**, because the person sent the request. Prowl must not record it as a
+  delivery, or a question at its end is [quiet](039-mission-reminders.md#a-quiet-turn).
 - **A quit during the start** is a failed start with the cause "Prowl quit before the coordinator started". Today the
   recovery at the start of the app deletes each row that is `starting` and each member with no agent. It must keep
   these.
@@ -221,7 +225,8 @@ The columns of `missions` are sufficient. The database keeps its version.
 ### The state of the row
 
 The first line that applies gives the state. It is the state of the coordinator itself; the order of the group also uses
-its Missions.
+its Missions. Until now a coordinator had no state for a surface ([036](036-mission-summary.md#the-states)).
+`mission status` does not change.
 
 | State | When |
 | --- | --- |
@@ -318,11 +323,12 @@ Prowl does not write to the trust list of a runtime and does not type the answer
 - **The coordinator is lost.** Its Missions can get a different parent agent today. To give them to the person is not
   decided.
 
-**Planned as B20: the coordinator asks the person with a command**, as a lead does with `mission report --kind question`.
-The question is then an item of Needs You, also while its Missions run. Until B20, the reminder of its turn end is the
+**Planned as B20: the coordinator asks the person with a command**, as a lead does with
+`mission report --kind question`. The question is then an item of Needs You, also while its Missions run. Until B20, the reminder of its turn end is the
 only sign, by the rules of [039](039-mission-reminders.md#a-quiet-turn):
 
-- A turn that the person started makes the usual reminder, also while its Missions run.
+- A turn that the person started makes the usual reminder, also while its Missions run. The first turn of New Mission
+  counts as one.
 - **A turn that a delivery started is quiet while the coordinator still waits for a Mission.** An example is a question
   after the result of the first of two Missions. The row says only "waiting", and the person gets nothing.
 - After its last Mission ended, or while a Mission needs its decision, the usual reminder comes.

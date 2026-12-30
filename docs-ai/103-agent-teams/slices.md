@@ -852,12 +852,12 @@ Added on 2026-12-30 from the acceptance of release 2 by onevcat. The design is
 | B18a | The folder of the coordinators | S | — | Planned |
 | B18b | The coordinator: record, start, card | M | B12, B18a | Planned |
 | B19 | New Mission: the sheet and the states after the start | M | B15, B18b | Planned |
-| B20 | The coordinator asks the person | S–M | B19 | Planned |
+| B20 | The coordinator asks the person | S–M | B18b | Planned |
 
 **Order.** B15 and B18a start at the same time. B16, B17 and B19 come after B15 and are free of each other; B19 also
-needs B18b. The planned close in a row waits for the automatic close (the early part of B3b, which uses
-`044-mission-activity.md`). The reason "Closed when the pull request merged" waits for the close after a merge.
-Neither holds a slice: B16 and B17 show what the store has.
+needs B18b, and B20 comes after B19. The planned close in a row waits for the automatic close (the early part of B3b,
+which uses `044-mission-activity.md`). The reason "Closed when the pull request merged" waits for the close after a
+merge. Neither holds a slice: B16 and B17 show what the store has.
 
 #### B15 — The Missions page: list, order, marks
 
@@ -908,11 +908,12 @@ Neither holds a slice: B16 and B17 show what the store has.
   of the row. No form: the scenarios start it through the app command.
 - **Verify.** *First, before the code:* a real run with Codex as the coordinator, because its sandbox can stop
   `prowl`, and a real resume of a coordinator after a restart. A result that changes the design goes back to 045. Unit
-  tests: one coordinator row when the agent starts a Mission in its first turn; no Mission without a session; a failed
-  launch and a quit at each step keep the request; each line of the table of states; a failed first Mission does not
-  remove the row; the limit of repositories holds for a Mission two levels down. A scenario with stub agents: request,
-  two Missions in two repositories, accept, report, restart, resume. A live run at the lowest level with the final
-  card: the two repositories are correct, no main checkout changed, the report is in the language of the request.
+  tests: one coordinator row when the agent starts a Mission in its first turn; the end of the first turn makes the
+  usual reminder; no Mission without a session; a failed launch and a quit at each step keep the request; each line of
+  the table of states; a failed first Mission does not remove the row; the limit of repositories holds for a Mission
+  two levels down. A scenario with stub agents: request, two Missions in two repositories, accept, report, restart,
+  resume. A live run at the lowest level with the final card: the two repositories are correct, no main checkout
+  changed, the report is in the language of the request.
 
 #### B19 — New Mission: the sheet and the states after the start
 
@@ -927,16 +928,17 @@ Neither holds a slice: B16 and B17 show what the store has.
 
 #### B20 — The coordinator asks the person
 
-The next slice after B19. Without it, a question of the coordinator while its Missions run can have no sign.
+It comes right after B19, but needs only B18b. Without it, a question of the coordinator while its Missions run can
+have no sign.
 
 - **Scope.** A coordinator uses `prowl mission report --kind question --text -`, and the person is its receiver. The
   question is an item of Needs You with its notification, and the row of the coordinator is "needs you" with the first
   line of the question. The answer goes to the pane of the coordinator, from Needs You, `prowl mission reply` or the
   pane itself. The card gets one rule: ask with this command. The question holds no Mission.
 - **Verify.** Unit tests: a question while a Mission runs, two questions, an answer in each of the three places, a
-  coordinator that is gone before the answer, and a restart with an open question. A scenario with stub agents: the first
-  of two Missions ends, the coordinator asks, and the person gets one notification. A live run in which the request has a
-  choice that only the person can make.
+  coordinator that is gone before the answer, and a restart with an open question. A scenario with stub agents: the
+  first of two Missions ends, the coordinator asks, and the person gets one notification. A live run in which the
+  request has a choice that only the person can make.
 
 ## Release 3 — Teams that learn
 
