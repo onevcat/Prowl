@@ -428,10 +428,10 @@ Know these effects:
   a Mission does not run at all in these settings, and to open the network is the decision of the person.
 - **The card says it.** Only a session with these values reads: it has no network, and it must report a step that fails
   for this reason to its lead or its parent, not skip it. A resumed session sees it with `prowl mission card`.
-- **Codex cannot write the Git data of a worktree.** It is in the main repository, outside the folder that
-  `workspace-write` permits, with and without the values. `git switch -c` and `git commit` then need an approval. In a
-  live test one lead asked for it and committed. The other lead did not ask, and reported that the commit failed. The card
-  now tells each lead and member to ask first when the sandbox blocks a command that the task needs. The coordinator no
+- **A blocked command needs an approval.** Without the Git data of the next part, `git switch -c` and `git commit` are
+  such commands. In a live test one lead asked for it and committed. The other lead did not ask, and reported that the
+  commit failed. The card now tells each lead and member to ask first when the sandbox blocks a command that the task
+  needs. The coordinator no
   longer writes in its briefs what to do when a commit fails: in one of two more runs, both leads followed that sentence
   and did not ask.
 - **The fix for the network is a setting of the person:** permit the network in Codex (`network_access = true` in
@@ -446,7 +446,7 @@ list of the person, so it starts with all folders of that list.
 
 | Place | What becomes writable | What still fails or asks |
 |---|---|---|
-| A linked worktree | Its own Git folder. In the common folder: `objects`, `refs`, `logs` and `packed-refs` with its two temporary files | A change of the hooks or the configuration, `git gc`, and a branch that tracks a remote one: use `git switch --no-track -c` |
+| A linked worktree | Its own Git folder. In the common folder: `objects`, `refs`, `logs` and `packed-refs` with its two temporary files | A change of the hooks or the configuration, `git gc`, and a branch that tracks a remote one. The card says to use `git switch --no-track -c`, or to ask |
 | The main checkout | The full `.git` folder | Nothing in this folder |
 
 The main checkout has its index and `HEAD` beside the hooks and the configuration, and Git makes a lock file for each of

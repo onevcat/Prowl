@@ -32,11 +32,13 @@ nonisolated enum MissionCard {
         + "into your pane when something needs you.",
       "- Run each prowl command alone, not after `cd`, `&&` or a pipe. For a text on stdin, use a heredoc of the "
         + "command: `--text - <<'EOF'`. Otherwise your runtime can stop and ask the person.",
-      // Codex cannot write the Git data of a worktree without an approval, and some sessions did not ask for one.
+      // Some sessions of Codex did not ask, and reported a command that failed.
       "- When the sandbox of your runtime blocks a command that the task needs, for example `git commit`, run it again "
         + "with a request for approval. Do not work around the sandbox. When the approval is refused or not possible, "
         + "do the rest of the work, leave the changes in the worktree, and name the command and its error in "
         + "your result.",
+      // The branch would write its remote into the configuration, which stays closed (docs-ai 103.045).
+      "- Make a branch from a remote one with `git switch --no-track -c`, or a sandbox can block it.",
       "- A line that starts with [Prowl] names the next command. Run it.",
       "- Show this text again with: \(command)",
     ]
