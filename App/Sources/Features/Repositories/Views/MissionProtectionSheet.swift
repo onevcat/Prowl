@@ -77,8 +77,8 @@ struct MissionProtectionSheet: ViewModifier {
     switch protection.nextCleanups.first?.isDelete {
     case nil where protection.isRequested: "The worktrees will stay."
     case nil: "The worktrees will stay. To archive or delete them, make a new request."
-    case false?: "Prowl closes the Missions, then archives the worktrees. It accepts no result for you."
-    case true?: "Prowl closes the Missions, then deletes the worktrees. It accepts no result for you."
+    case false?: "Prowl closes the Missions, then archives the worktrees. This does not accept the results."
+    case true?: "Prowl closes the Missions, then deletes the worktrees. This does not accept the results."
     }
   }
 }
@@ -93,7 +93,7 @@ private struct MissionProtectionRow: View {
     VStack(alignment: .leading) {
       Text(verbatim: mission.name).bold()
       if let result {
-        Label("Finished, with a result that you did not accept", systemImage: "exclamationmark.bubble")
+        Label("You did not accept this result:", systemImage: "exclamationmark.bubble")
         Text(verbatim: result.text).lineLimit(3).foregroundStyle(.secondary)
       }
       if panes.isEmpty {
@@ -144,7 +144,8 @@ private struct MissionProtectionRow: View {
   private var cancelled: String? {
     func count(_ kind: MissionOpenWorkItem.Kind) -> Int { openWork.filter { $0.kind == kind }.count }
     let parts = [
-      (openWork.count { $0.kind == .task && $0.id != result?.id }, String(localized: "tasks")), (count(.question), String(localized: "questions")),
+      (openWork.count { $0.kind == .task && $0.id != result?.id }, String(localized: "tasks")),
+      (count(.question), String(localized: "questions")),
       (count(.workflow), String(localized: "workflow runs")),
     ].filter { $0.0 > 0 }.map { "\($0.1): \($0.0)" }
     guard !parts.isEmpty else { return nil }

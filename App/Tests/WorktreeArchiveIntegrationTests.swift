@@ -584,7 +584,9 @@ struct WorktreeArchiveIntegrationTests {
       pane: .init(id: lead.uuidString, title: "Pane", cwd: "/w", focused: true))
     try tasks.bind(dispatchID: brief, binding: .init(surfaceID: lead, target: target, evidenceEpoch: UUID()))
     if let outcome {
-      _ = try tasks.complete(dispatchID: brief, outcome: outcome, summary: "Shipped", callerSurfaceID: lead)
+      _ = try tasks.answerTask(
+        id: brief, submitter: tasks.submitter(in: lead), assignment: 1, outcome: outcome, summary: "Shipped",
+        isReport: true)
     }
     return (lead, brief)
   }
@@ -625,11 +627,11 @@ struct WorktreeArchiveIntegrationTests {
     }
     #expect(try fixture.coordination.openMissions().isEmpty)
     // The person did not accept it.
-    #expect(try fixture.coordination.dispatch(id: first.brief)?.record.state == .abandoned)
+    #expect(try fixture.coordination.dispatch(id: first.brief)?.binding?.task?.decision == .cancelled)
   }
 
   enum OpenWork: CaseIterable {
-    case failedResult, noResult, protectedPane, question, child, otherCleanup, onlyTheClose
+    case failedResult, noResult, protectedPane, question, child, otherCleanup, otherClose, onlyTheClose
   }
 
   @Test(.dependencies, arguments: OpenWork.allCases)
@@ -660,6 +662,9 @@ struct WorktreeArchiveIntegrationTests {
     case .otherCleanup:
       _ = try startMission("other", in: other, of: fixture, outcome: .succeeded)
       store.send(cleanUp(other, in: fixture, delete: true))
+    case .otherClose:
+      _ = try startMission("other", in: other, of: fixture, outcome: .succeeded)
+      store.send(.worktreeLifecycle(.requestCloseWorktreeMissions([other.id])))
     case .failedResult, .noResult, .onlyTheClose: break
     }
     if work == .onlyTheClose {
