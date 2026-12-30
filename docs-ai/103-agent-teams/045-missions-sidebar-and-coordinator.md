@@ -139,7 +139,8 @@ with a result and no lead has the buttons for the result, for the lead and for t
 
 A team Mission must have an accepted brief and no work in progress. An accept by the parent agent counts too.
 Neither the seen mark nor the position of the row enters the decision. Work or input in a member pane cancels the
-plan ([044](044-mission-activity.md)). When work stops, a new three-day interval starts. An older installation
+plan ([044](044-mission-activity.md)). When work stops, a new three-day interval starts. A pause of the
+Mission or of all Missions does the same: the interval starts again when the pause ends. An older installation
 without a timer starts that interval on the first observation, not on the date of the last event.
 
 After 48 hours the reason line of the completed row shows the planned date first ("Closes on Dec 31."). It is no

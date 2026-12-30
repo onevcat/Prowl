@@ -56,9 +56,12 @@ line cannot start a check. The private Debug fixture can enable the line data wi
 
 ## Why a Mission stays open
 
-Work or input invalidates the interval. A pause, interruption or unaccepted result prevents a close. A failed
-read or a pending write is never proof of safety. The shared check also protects members that are starting,
-workflows, child Missions, tasks, questions, gates and protected panes, including recent input.
+Work or input invalidates the interval. A pause, interruption or unaccepted result prevents a close. A pause of
+the Mission or of all Missions also removes its timer, with the reason of the last check: the person did
+something, so the three days start again when the pause ends. This is different from the setting of the sidebar,
+which keeps the time already counted. A failed read or a pending write is never proof of safety. The shared check
+also protects members that are starting, workflows, child Missions, tasks, questions, gates and protected panes,
+including recent input.
 
 For a plan that is still due, keep the reason and the next check together in the timer. The next check is
 24 hours later, even across a restart. The row can show `blockedReason` and still offer postponement. Do not
