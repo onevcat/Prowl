@@ -315,6 +315,16 @@ final class MissionCommandTests: XCTestCase {
       "error [X]: No lead.\n" + OutputRenderer.missionResumeText(resumedTree))
   }
 
+  func testMergeReasonInStatusTextAndJSON() throws {
+    let reason = "Review this result manually."
+    let value = mission(parent: nil, mergeReason: reason)
+    let output = OutputRenderer.missionStatusText(.init(missions: [value]))
+    XCTAssertTrue(output.contains(reason))
+    let json = try JSONEncoder().encode(value)
+    XCTAssertTrue(String(decoding: json, as: UTF8.self).contains("merge_close_reason"))
+    XCTAssertEqual(try JSONDecoder().decode(MissionStatus.self, from: json).summary?.mergeCloseReason, reason)
+  }
+
   func testAnInterruptedMissionNamesTheCommand() {
     func text(_ summary: MissionSummaryState, isGone: Bool = false) -> String {
       let mission = mission(parent: "a9", isGone: isGone, state: .interrupted, summary: summary)
@@ -555,7 +565,7 @@ final class MissionCommandTests: XCTestCase {
 
   private func mission(
     parent: String?, isGone: Bool = false, state: MissionState = .running, summary: MissionSummaryState = .needsYou,
-    pause: MissionStatusPause? = nil, decision: TaskGateReview.Decision? = nil
+    pause: MissionStatusPause? = nil, decision: TaskGateReview.Decision? = nil, mergeReason: String? = nil
   ) -> MissionStatus {
     MissionStatus(
       id: "m1", name: "Work\u{1b}", state: state, created: "2026-12-28T00:00:00.000Z",
@@ -579,7 +589,7 @@ final class MissionCommandTests: XCTestCase {
         .init(runID: "r1", role: "reviewer", member: "dev-1", state: .live, paneID: "p2"),
         .init(runID: "r2", role: "reviewer", member: nil, state: .starting, paneID: nil),
       ],
-      summary: .init(state: summary, reason: "The lead asks for your approval."),
+      summary: .init(state: summary, reason: "The lead asks for your approval.", mergeCloseReason: mergeReason),
       needsYou: [.init(kind: .approval, id: "q1", member: "lead", task: "b1", time: "2026-12-28T00:00:00.000Z")], pause: pause)
   }
 

@@ -131,6 +131,44 @@ struct MissionCloser {
     return MissionClosePayload(mission: id, panes: closed.map(\.uuidString), replayed: false)
   }
 
+  /// Both automatic paths recheck live state after the last await. Neither waits or cancels work.
+  func closeIfIdle(
+    _ id: String, activity: UUID, reason: MissionCloseReason, stillDue: () throws -> Bool
+  ) throws {
+    try closeIfIdle(id, activity: activity, cause: .idle(reason), stillDue: stillDue)
+  }
+
+  func closeAfterMerge(_ link: MissionReportLink, activity: UUID) throws {
+    try closeIfIdle(link.report.mission, activity: activity, cause: .merged(link), stillDue: { true })
+  }
+
+  private func closeIfIdle(
+    _ id: String, activity: UUID, cause: MissionAutomaticClose, stillDue: () throws -> Bool
+  ) throws {
+    let store = try store()
+    guard let mission = try store.mission(id: id), mission.state != .closed,
+      try store.missionActivityVersion(of: id) == activity
+    else { throw MissionMergeReason.busy }
+    guard !store.pauses.holds(id) else { throw MissionMergeReason.paused }
+    guard store.worktreeRefusal(mission.worktree) == nil else { throw MissionMergeReason.checkout }
+    let scope = try scope(of: mission)
+    guard scope.runs.isEmpty else { throw MissionMergeReason.work }
+    guard scope.panes.allSatisfy({ $0.pane.reasons.isEmpty }) else { throw MissionMergeReason.protectedPane }
+    let members = try store.missionMembers(of: id)
+    let live = Set(scope.openPanes.map(\.pane.id))
+    for member in members where member.state == .live {
+      let current = store.activity(of: member)
+      guard let pane = member.pane, live.contains(pane), let agent = member.agentID,
+        tasks.liveAgentID(pane) == agent, current.launch == nil, !current.isWorking, !current.isBlocked,
+        !current.hasBackgroundWork, current.heldMessages == 0
+      else { throw MissionMergeReason.busy }
+    }
+    guard try store.openWork(of: id).isEmpty else { throw MissionMergeReason.work }
+    guard try stillDue() else { throw MissionMergeReason.busy }
+    try tasks.closeIdleMission(id, activity: activity, cause: cause)
+    for entry in scope.panes { closePane(entry.pane.id) }
+  }
+
   /// The person closes the Missions with their open work, in the app. The children are before their parents.
   func forceClose(_ missions: [MissionRecord]) throws {
     _ = try end(missions, by: .person, actor: TaskParty.person.stored)

@@ -121,6 +121,8 @@ public struct TaskFacts: Codable, Equatable, Sendable {
 
 public enum TaskDecision: String, Codable, Sendable {
   case accepted, cancelled
+  /// The linked pull request settled the result without a human decision.
+  case merged
 }
 
 public struct TaskReadPayload: Codable, Sendable {

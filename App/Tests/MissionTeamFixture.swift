@@ -25,6 +25,7 @@ final class MissionTeamFixture {
   let person = UUID()
   let clock = TestClock()
   var currentFacts = TaskFacts()
+  var samplesGit = true
   var fault: Fault?
   var trustQuestion: FolderTrustQuestion?
   var undetected: Set<UUID> = []
@@ -367,7 +368,8 @@ final class MissionTeamFixture {
       },
       available: { [unowned self] in agentID($0.surfaceID) != nil },
       facts: { [unowned self] _ in
-        .init(
+        guard samplesGit else { return .init() }
+        return .init(
           facts: currentFacts, branch: worktrees[0].name, worktree: try? CoordinationStore.currentWorktree(worktrees[0])
         )
       },
