@@ -168,6 +168,7 @@ struct MissionReminderTests {
     case .recalled: pane.pressReturn()
     case .phone: pane.view.recordLocalDraft { $0.wrote(Data("Go on\r".utf8)) }
     }
+    #expect((pane.state.turnAuthors[pane.view.id]?.textTime != nil) == (input != .recalled))
     try pane.show(.working)
     pane.pressReturn(origin: .automated)
     try pane.finishTurn()

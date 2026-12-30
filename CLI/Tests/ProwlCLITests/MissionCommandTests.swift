@@ -169,6 +169,34 @@ final class MissionCommandTests: XCTestCase {
     }
   }
 
+  func testTheLeadLearnsHowThePersonDecides() throws {
+    func report(_ outcome: DispatchCompletionOutcome) -> MissionReportPayload {
+      .init(
+        mission: "m1", kind: .result, task: "b1", assignment: 2, submission: 3, outcome: outcome, replayed: false,
+        personDecides: true)
+    }
+    XCTAssertEqual(
+      OutputRenderer.missionReportText(report(.succeeded)),
+      """
+      Sent the result as submission 3 of the brief b1 (assignment 2). The person decides. Tell them that the result is \
+      ready and that they can answer here. Then end your turn.
+      When they clearly accept it: prowl task accept b1 --assignment 2 --submission 3 --from-person
+      When they want changes, first pipe their words to: prowl task return b1 --assignment 2 --submission 3 --reason - \
+      --from-person
+      Then do the work and send a new result.
+      When their answer is not clear, ask them. Do not guess.
+      """)
+    XCTAssertFalse(OutputRenderer.missionReportText(report(.failed)).contains("task accept"))
+    XCTAssertTrue(OutputRenderer.missionReportText(reported).hasSuffix("Your parent decides. End your turn."))
+    let schema = try Schema(instance: XCTUnwrap(String(data: ProwlCLIContractBundle.schemaData, encoding: .utf8)))
+    let response = CommandResponse(
+      ok: true, command: "mission.report", schemaVersion: "prowl.cli.mission.report.v1",
+      data: try RawJSON(encoding: report(.succeeded)))
+    let instance = String(decoding: try JSONEncoder().encode(response), as: UTF8.self)
+    XCTAssertTrue(instance.contains(#""person_decides":true"#))
+    XCTAssertTrue(try schema.validate(instance: instance).isValid, instance)
+  }
+
   func testTheOpenWorkOfACloseIsReadable() throws {
     let items: [MissionOpenWorkItem] = [
       .init(kind: .question, id: "q"), .init(kind: .child, id: "m2"), .init(kind: .workflow, id: "r1"),

@@ -462,13 +462,14 @@ final class HeldMessageQueue {
       failed: failed.contains(target), heldMessages: delivering.contains(target) ? 0 : messages(for: target).count)
   }
 
-  /// The hook of a runtime that names its turns reports the end of one.
-  func hookEndedTurn(_ target: String, turn: AgentTurnTracker.Turn, end: AgentTurnEnd) {
+  /// The hook of a runtime that names its turns reports the end of one. Returns false for a turn that ended before.
+  @discardableResult
+  func hookEndedTurn(_ target: String, turn: AgentTurnTracker.Turn, end: AgentTurnEnd) -> Bool {
     defer { activityChanged() }
     launches[target] = nil
     let owner = inboxOwner(target)
     let waiting = turns[target, default: .init()].hookEnded(turn) { unread($0, for: owner) }
-    guard let waiting else { return }
+    guard let waiting else { return false }
     // The hook can be the only observation of a short turn. The tracker already rejected duplicates.
     if let pane = UUID(uuidString: target) {
       store?.notePaneActivity(pane, person: false, pendingWrites: pendingWrites)
@@ -476,6 +477,7 @@ final class HeldMessageQueue {
     if turn.hasBackgroundWork { background.insert(target) } else { background.remove(target) }
     turnEnded(target, end, hasBackgroundWork: turn.hasBackgroundWork, except: waiting)
     flushSoon(target)
+    return true
   }
 
   private func turnEnded(

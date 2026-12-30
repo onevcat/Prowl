@@ -43,7 +43,7 @@ extension WorktreeTerminalState {
   func notePersonSubmit(hadText: Bool, surfaceID: UUID) {
     let isResting = isAgentResting(surfaceID)
     guard hadText || isResting else { return }
-    turnAuthors[surfaceID, default: .init()].personSubmitted(isResting: isResting)
+    turnAuthors[surfaceID, default: .init()].personSubmitted(isResting: isResting, textTime: hadText ? .now : nil)
   }
 
   func noteDelivery(surfaceID: UUID) {
