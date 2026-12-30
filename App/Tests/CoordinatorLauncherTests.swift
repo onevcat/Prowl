@@ -100,14 +100,14 @@ struct CoordinatorLauncherTests {
     #expect(try #require(team.launches.last?.firstText).contains("permits only these Profiles: Other. Prowl"))
     try team.startSession(in: coordinator)
     let place = MissionStartInput.Place.new(.init(repository: "repo", branch: "fix"))
-    let mixed = team.request(seats: ["lead": "Other", "review": "P"], place: place)
+    let mixed = team.request(place: place, seats: ["lead": "Other", "review": "P"])
     let refusal = await team.run(.start(mixed), from: coordinator).error
     #expect(refusal?.code == CLIErrorCode.missionNotPermitted)
     #expect(refusal?.message.contains("“P” of the seat review") == true)
     #expect(refusal?.message.contains("Permitted: Other.") == true && team.createdWorktrees.isEmpty)
     #expect(try team.store.openMissions().filter { $0.parentMissionID == id }.isEmpty)
 
-    let permitted = team.request(seats: ["lead": "Other"], place: place)
+    let permitted = team.request(place: place, seats: ["lead": "Other"])
     let mission = try await team.run(.start(permitted), from: coordinator).get(MissionStartPayload.self).mission
     let lead = try #require(team.agentID(team.pane(of: "lead", in: mission.id)))
     #expect(try team.store.permittedProfiles(parent: .agent(agentID: lead))?.count == 2)
