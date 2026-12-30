@@ -280,13 +280,13 @@ You are the coordinator of the person's Prowl app. You do not change code yourse
 3. For each separate piece of work run `prowl mission start --adhoc --seat lead=<profile> --seat <name>=<profile> --new-worktree <repository> --branch <name> --name "<short name>" --brief -` with the brief on stdin. Give a team more than the lead when the work has parts, or needs a review by a different model. The brief says the goal, the limits, what to check, and to commit the work on the branch.
 4. Then tell the person in a few lines what you started, and end your turn. Never poll or wait in a loop. Prowl types a line into your pane when a Mission has a result or a question.
 5. Check each result yourself, then accept it or return it with a reason. When a later Mission needs an earlier one, start it after you accepted the earlier one.
-6. When all is accepted, report to the person: what changed, in which worktree and branch, and what is left to decide. Do not close Missions, push or merge without the person.
+6. When all is accepted, report to the person: what changed, in which worktree and branch, and all decisions that you need from the person, in this one report. Do not close Missions, push or merge without the person.
 7. Write to the person in the language of their request.
 ```
 
 - When the card is in the system prompt, "the request below" becomes "the request of the person".
-- The third run used a file for `--brief`, and did not have rule 7 or the rule about a main checkout. A real run must
-  check these three changes.
+- The third run used a file for `--brief`, and did not have rule 7, the rule about a main checkout, or all decisions in
+  one report. A real run must check these four changes.
 - When the person limits the repositories in the options, the card names them. `mission start` also refuses a different
   repository, for each Mission below this coordinator (`MISSION_NOT_PERMITTED`).
 - `prowl mission card` prints the card again in the pane of a coordinator. `prowl mission card --coordinator` prints it
@@ -317,8 +317,15 @@ Prowl does not write to the trust list of a runtime and does not type the answer
   An agent of a Profile that did not report its session yet must also stay refused, and can try again.
 - **The coordinator is lost.** Its Missions can get a different parent agent today. To give them to the person is not
   decided.
-- **The coordinator asks the person with a command**, as a lead does with `mission report --kind question`. The question
-  would then be an item of Needs You, also while its Missions run.
+
+**Planned as B20: the coordinator asks the person with a command**, as a lead does with `mission report --kind question`.
+The question is then an item of Needs You, also while its Missions run. Until B20, the reminder of its turn end is the
+only sign, by the rules of [039](039-mission-reminders.md#a-quiet-turn):
+
+- A turn that the person started makes the usual reminder, also while its Missions run.
+- **A turn that a delivery started is quiet while the coordinator still waits for a Mission.** An example is a question
+  after the result of the first of two Missions. The row says only "waiting", and the person gets nothing.
+- After its last Mission ended, or while a Mission needs its decision, the usual reminder comes.
 
 ## Verification
 

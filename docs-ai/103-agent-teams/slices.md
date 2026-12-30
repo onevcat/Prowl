@@ -852,6 +852,7 @@ Added on 2026-12-30 from the acceptance of release 2 by onevcat. The design is
 | B18a | The folder of the coordinators | S | — | Planned |
 | B18b | The coordinator: record, start, card | M | B12, B18a | Planned |
 | B19 | New Mission: the sheet and the states after the start | M | B15, B18b | Planned |
+| B20 | The coordinator asks the person | S–M | B19 | Planned |
 
 **Order.** B15 and B18a start at the same time. B16, B17 and B19 come after B15 and are free of each other; B19 also
 needs B18b. The planned close in a row waits for the automatic close (the early part of B3b, which uses
@@ -923,6 +924,19 @@ Neither holds a slice: B16 and B17 show what the store has.
   one that ends at once, a worktree that cannot be made, and a trust prompt in the coordinator and in a lead. Each
   failure keeps the text. The focus goes to the pane of the coordinator only when the person did not select something
   different meanwhile. By hand: one text for two real repositories with Claude Code and with Codex.
+
+#### B20 — The coordinator asks the person
+
+The next slice after B19. Without it, a question of the coordinator while its Missions run can have no sign.
+
+- **Scope.** A coordinator uses `prowl mission report --kind question --text -`, and the person is its receiver. The
+  question is an item of Needs You with its notification, and the row of the coordinator is "needs you" with the first
+  line of the question. The answer goes to the pane of the coordinator, from Needs You, `prowl mission reply` or the
+  pane itself. The card gets one rule: ask with this command. The question holds no Mission.
+- **Verify.** Unit tests: a question while a Mission runs, two questions, an answer in each of the three places, a
+  coordinator that is gone before the answer, and a restart with an open question. A scenario with stub agents: the first
+  of two Missions ends, the coordinator asks, and the person gets one notification. A live run in which the request has a
+  choice that only the person can make.
 
 ## Release 3 — Teams that learn
 
