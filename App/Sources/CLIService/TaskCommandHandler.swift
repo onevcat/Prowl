@@ -1,6 +1,23 @@
 import Foundation
 import ProwlCLIShared
 
+/// Why the lead cannot pass on a decision of the person. The lead can repeat the words to the person.
+nonisolated enum PersonDecisionRefusal {
+  static let flag =
+    "The person decides about this result. When the person told you the decision here, after you sent the result, "
+    + "add --from-person to the command and run it again."
+  static let notLead =
+    "Only the lead of a Mission uses --from-person, in its own pane and for the result of its own brief."
+  static let agentGiver =
+    "An agent gave this work, so that agent decides about the result. The person can tell it the decision."
+  static let noText =
+    "The person typed nothing in this turn, so there is no decision to pass on. " + ask
+  static let earlyText =
+    "The person typed the last message before you sent this result, so it cannot be about the result. " + ask
+  private static let ask =
+    "Tell the person that the result is ready. They can answer here, or decide in the bell menu of Prowl."
+}
+
 @MainActor
 final class TaskCommandHandler: CommandHandler {
   private let store: AgentDispatchStore
@@ -13,8 +30,10 @@ final class TaskCommandHandler: CommandHandler {
   private let moveTarget: @MainActor (String) throws -> AgentDispatchBinding
   private let available: @MainActor (AgentDispatchBinding) -> Bool
   private let facts: @MainActor (TabTarget) async -> TaskFacts
-  /// True when the command is an action of the person.
-  private let isPerson: @MainActor (CLICommandContext) -> Bool
+  /// Nil when Prowl cannot read who runs the command.
+  private let missionCaller: @MainActor (CLICommandContext) -> MissionCaller?
+  /// The time of the text of the person that started the present turn of a pane, or that came in it.
+  private let personText: @MainActor (UUID) -> Date?
 
   init(
     store: AgentDispatchStore, resolveCaller: @escaping AgentDispatchCompleteCommandHandler.ResolveCaller,
@@ -26,10 +45,12 @@ final class TaskCommandHandler: CommandHandler {
     available: @escaping @MainActor (AgentDispatchBinding) -> Bool = { _ in false },
     facts: @escaping @MainActor (TabTarget) async -> TaskFacts = { _ in .init() },
     flags: FeatureFlags = .init(environment: [:]),
-    isPerson: @escaping @MainActor (CLICommandContext) -> Bool = { _ in false }
+    missionCaller: @escaping @MainActor (CLICommandContext) -> MissionCaller? = { _ in nil },
+    personText: @escaping @MainActor (UUID) -> Date? = { _ in nil }
   ) {
     self.flags = flags
-    self.isPerson = isPerson
+    self.missionCaller = missionCaller
+    self.personText = personText
     self.senderLabel = senderLabel
     self.queue = queue
     queue.tasks = store
@@ -92,6 +113,11 @@ final class TaskCommandHandler: CommandHandler {
         return failure(
           CLIErrorCode.dispatchSourceMismatch,
           "This pane does not hold the task. It may have moved to another agent. Stop working on it.")
+      }
+      if input.action == .accept || input.action == .return, input.fromPerson != true,
+        let brief = briefOfLead(input.id, context: context), brief.task.giver == TaskParty.person.stored
+      {
+        return failure(CLIErrorCode.dispatchSourceMismatch, PersonDecisionRefusal.flag)
       }
       return failure(CLIErrorCode.dispatchSourceMismatch, callerHint)
     } catch AgentDispatchStoreError.alreadyCompleted {
@@ -236,6 +262,36 @@ final class TaskCommandHandler: CommandHandler {
     }
   }
 
+  private func isPerson(_ context: CLICommandContext) -> Bool { missionCaller(context) == .person }
+
+  /// The caller is the lead that holds this brief. Its pane can be different from the one of the submission.
+  private func briefOfLead(
+    _ id: String, context: CLICommandContext
+  ) -> (record: AgentDispatchRecord, task: AgentDispatchBinding.Assignment)? {
+    guard case .agent(let party, isItself: true) = missionCaller(context), party.membership?.isLead == true,
+      let agent = party.agentID, let item = store.snapshot(dispatchID: id), item.binding?.agentID == agent,
+      let task = item.binding?.task, task.isBrief == true
+    else { return nil }
+    return (item.record, task)
+  }
+
+  /// The person read the result in the pane of the lead and typed there. Prowl does not know what the text means, so
+  /// the lead says it with the flag. But a turn of the person is not sufficient: the person can ask for the work, and
+  /// the lead can finish, submit and accept it in that same turn.
+  private func checkDecisionOfPerson(_ input: TaskInput, at pane: UUID, context: CLICommandContext) throws {
+    func refuse(_ message: String) -> CommandFailure { CommandFailure(CLIErrorCode.missionNotPermitted, message) }
+    guard let (record, task) = briefOfLead(input.id, context: context) else {
+      throw refuse(PersonDecisionRefusal.notLead)
+    }
+    guard task.giver == TaskParty.person.stored else { throw refuse(PersonDecisionRefusal.agentGiver) }
+    // The review itself reports an old version, and it answers a retry of the same decision.
+    guard case .completed(_, _, _, _, let submitted) = record, task.decision == nil,
+      input.assignment == task.assignment, input.submission == task.number
+    else { return }
+    guard let text = personText(pane) else { throw refuse(PersonDecisionRefusal.noText) }
+    guard text > submitted else { throw refuse(PersonDecisionRefusal.earlyText) }
+  }
+
   private func execute(
     _ input: TaskInput, caller pane: CallerPane, context: CLICommandContext
   ) async throws -> RawJSON {
@@ -258,6 +314,13 @@ final class TaskCommandHandler: CommandHandler {
     case .done, .fail:
       return try RawJSON(encoding: await answer(input, pane: pane))
     case .accept, .return, .cancel, .move:
+      if input.fromPerson == true, !isPerson(context) {
+        try checkDecisionOfPerson(input, at: pane.surfaceID, context: context)
+        let result = try await settle(
+          input, caller: .person, sender: TaskParty.person.stored, through: pane.surfaceID)
+        return try read(
+          result.snapshot, viewer: .holder, prompt: result.prompt, reason: result.reason, replayed: result.replayed)
+      }
       let caller = try party(pane, in: input.id, context: context)
       let result = try await settle(input, caller: caller, sender: AgentMessageLine.sender(senderLabel(pane)))
       return try read(
@@ -279,7 +342,8 @@ final class TaskCommandHandler: CommandHandler {
   }
 
   private func settle(
-    _ input: TaskInput, caller: TaskParty, sender: String, inApp subject: NeedsYouDecision.Subject? = nil
+    _ input: TaskInput, caller: TaskParty, sender: String, through lead: UUID? = nil,
+    inApp subject: NeedsYouDecision.Subject? = nil
   ) async throws -> AgentDispatchStore.TaskReviewResult {
     let measured: TaskFacts?
     if input.action == .accept, input.attempt != nil,
@@ -292,7 +356,9 @@ final class TaskCommandHandler: CommandHandler {
     }
     let result = try await queue.afterSubmission(input.id) { [self] in
       try queue.deferringNotices {
-        try decide(input, caller: caller, sender: sender, inApp: subject, measured: measured)
+        try decide(
+          input, caller: caller, author: (sender, lead.map(TaskParty.person(through:))), inApp: subject,
+          measured: measured)
       }
     }
     if !result.replayed, result.snapshot.record.state == .pending, let binding = result.snapshot.binding {
@@ -307,6 +373,15 @@ final class TaskCommandHandler: CommandHandler {
   private func read(
     _ item: AgentDispatchSnapshot, caller: TaskParty, prompt: String, reason: String?, replayed: Bool? = nil,
     question: QuestionReceipt? = nil
+  ) throws -> RawJSON {
+    try read(
+      item, viewer: caller == item.binding.map { .pane($0.surfaceID) } ? .holder : .giver, prompt: prompt,
+      reason: reason, replayed: replayed, question: question)
+  }
+
+  private func read(
+    _ item: AgentDispatchSnapshot, viewer: TaskReadPayload.Viewer, prompt: String, reason: String?,
+    replayed: Bool? = nil, question: QuestionReceipt? = nil
   ) throws -> RawJSON {
     guard let binding = item.binding, let task = binding.task else { throw AgentDispatchStoreError.notFound }
     var payload = TaskReadPayload(
@@ -337,7 +412,7 @@ final class TaskCommandHandler: CommandHandler {
       payload.outcome = outcome
       payload.summary = summary
     }
-    payload.viewer = caller == .pane(binding.surfaceID) ? .holder : .giver
+    payload.viewer = viewer
     if task.mission != nil, let number = payload.submission {
       if let store = store.coordination, let gate = try store.latestGate(item.record.id, submission: number) {
         payload.gate = try store.gatePayload(gate)
@@ -388,11 +463,11 @@ final class TaskCommandHandler: CommandHandler {
   }
 
   private func decide(
-    _ input: TaskInput, caller: TaskParty, sender: String, inApp subject: NeedsYouDecision.Subject?,
-    measured: TaskFacts?
+    _ input: TaskInput, caller: TaskParty, author: (sender: String, actor: String?),
+    inApp subject: NeedsYouDecision.Subject?, measured: TaskFacts?
   ) throws -> AgentDispatchStore.TaskReviewResult {
     let result = try store.reviewTask(
-      input, party: caller, sender: sender, inApp: subject, measured: measured,
+      input, party: caller, sender: author.sender, actor: author.actor, inApp: subject, measured: measured,
       moveTarget: { try destination($0, of: input.id) },
       holderPane: holderPane,
       checkReturn: { binding in

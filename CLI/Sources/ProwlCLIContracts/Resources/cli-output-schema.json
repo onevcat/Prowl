@@ -4917,6 +4917,9 @@
         },
         "open_work": {
           "$ref": "#/$defs/missionOpenWork"
+        },
+        "person_decides": {
+          "const": true
         }
       }
     },

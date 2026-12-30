@@ -527,17 +527,22 @@ public struct MissionReportPayload: Codable, Sendable, Equatable {
   public let replayed: Bool
   /// Only for a forced report.
   public let openWork: [MissionOpenWorkItem]?
+  /// The person decides about this result, and can do it in the pane of the lead.
+  public let personDecides: Bool?
 
   enum CodingKeys: String, CodingKey {
     case mission, kind, task, assignment, submission, outcome, replayed
     case openWork = "open_work"
+    case personDecides = "person_decides"
   }
 
   public init(
     mission: String, kind: MissionReportInput.Kind, task: String, assignment: Int, submission: Int,
-    outcome: DispatchCompletionOutcome, replayed: Bool, openWork: [MissionOpenWorkItem]? = nil
+    outcome: DispatchCompletionOutcome, replayed: Bool, openWork: [MissionOpenWorkItem]? = nil,
+    personDecides: Bool? = nil
   ) {
     self.openWork = openWork
+    self.personDecides = personDecides
     self.mission = mission
     self.kind = kind
     self.task = task

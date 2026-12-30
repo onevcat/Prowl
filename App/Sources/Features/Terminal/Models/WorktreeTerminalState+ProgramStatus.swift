@@ -197,8 +197,9 @@ extension WorktreeTerminalState {
     guard next != previous else { return }
     surfaceAgentStates[surfaceID] = next
     if previous.isBusy, !next.isBusy { turnAuthors[surfaceID]?.turnEnded() }
-    if !previous.isBusy, next.isBusy, turnAuthors[surfaceID]?.isUnknownInNextTurn == true {
-      turnAuthors.removeValue(forKey: surfaceID)
+    if !previous.isBusy, next.isBusy {
+      if turnAuthors[surfaceID]?.isUnknownInNextTurn == true { turnAuthors.removeValue(forKey: surfaceID) }
+      turnAuthors[surfaceID]?.turnStarted()
     }
     if previous.state != .blocked, next.state == .blocked { beginMissionPrompt(surfaceID: surfaceID) }
     if previous.state == .blocked, next.state != .blocked { endMissionPrompt(surfaceID: surfaceID) }
