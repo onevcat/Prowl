@@ -1615,6 +1615,12 @@ struct ProwlApp: App {
         return await taskHandler.decideInApp(input, about: subject)
       }
       terminalManager.needsYou.start()
+      terminalManager.missionList.idleClose = MissionIdleClose(
+        inspect: { try await GitClient.local.idleCloseHold(in: $0) },
+        closer: { [weak terminalManager, weak appStore] in
+          guard let terminalManager, let appStore else { return nil }
+          return makeMissionCloser(terminalManager) { appStore }
+        })
       #if DEBUG
         MissionTimerPlayback.start(terminalManager.missionList)
       #endif

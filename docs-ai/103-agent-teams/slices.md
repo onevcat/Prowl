@@ -1276,7 +1276,7 @@ settings, the phone shows Missions.
 | B7 | Agent Island for Missions | S–M | B6, B10 | Planned |
 | B9 | Mission panel and toolbar status | M–L | B3a, B4a, B5 | Planned |
 | B11 | Tabs, Shelf, Command Palette, keyboard | M | B3a, B4a, B5, B10 | Planned |
-| B3b | Timers and archive | M | B3a, A1b, D11b | [Activity tracking](044-mission-activity.md) and [close timers](046-mission-close-timers.md); notice UI, close and archive planned |
+| B3b | Timers and archive | M | B3a, A1b, D11b | [Activity tracking](044-mission-activity.md) and [idle close](046-mission-close-timers.md); notice UI and archive planned |
 | B4b | Limits as settings; requests | S–M | B4a, B10 | Planned |
 | B13b | Automatic cleanup after the last close | S–M | B3b | Planned |
 | D7 | Missions on the phone | M | B5, B10 | Planned |

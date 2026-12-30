@@ -21,6 +21,7 @@ final class MissionList {
   private var watch: Task<Void, Never>?
   private var timerWake: Task<Void, Never>?
   let timers = MissionCloseTimers()
+  var idleClose: MissionIdleClose?
 
   var changed: ([MissionRow]) -> Void = { _ in }
   /// A pane of a Mission shows a prompt. Each read reports it, because an answer and the next prompt can come between
@@ -89,6 +90,14 @@ final class MissionList {
       // First the notifications, so the number of the Dock does not count a prompt two times for a moment.
       for row in current {
         for prompt in row.prompts where try !store.holdsPromptReminder(in: prompt.surfaceID) { prompted(row, prompt) }
+      }
+      if let idleClose {
+        for row in current where timers.due.contains(row.id) {
+          guard let notice = row.closeNotice else { continue }
+          idleClose.check(row.id, timerID: notice.timerID, in: store, timers: timers) { [weak self] in
+            self?.scheduleCloseTimers()
+          }
+        }
       }
       guard isChanged else { return }
       changed(current)

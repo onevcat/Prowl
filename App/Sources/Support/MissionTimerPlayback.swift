@@ -49,12 +49,25 @@
         read(at: 345_660)
         read(at: 432_059)
         read(at: 432_060)
+        await list.idleClose?.checks[id]?.value
+        list.refresh()
+        guard let kept = list.rows?.first?.closeNotice, kept.blockedReason == MissionIdleHold.noRemote.text else {
+          return
+        }
         do {
           try trace.joined(separator: "\n").write(
             to: root.appending(path: "logs/timers"), atomically: true, encoding: .utf8)
         } catch {
           appLogger.warning("Could not save the close timer trace.", error: error)
+          return
         }
+        let retry = root.appending(path: "retry-timers")
+        while !FileManager.default.fileExists(atPath: retry.path) {
+          guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { return }
+        }
+        read(at: 518_459)
+        guard list.timers.due.isEmpty, list.rows?.first?.closeNotice == kept else { return }
+        read(at: 518_460)
       }
     }
   }

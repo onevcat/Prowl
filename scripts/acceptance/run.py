@@ -2376,6 +2376,18 @@ class MissionReplay(InboxCommands):
         require(after["state"] == "completed" and after["summary"] == before["summary"], after)
         require(not after["needs_you"] and self.log() == log, after)
         require(self.reminders() == reminders, self.reminders())
+        # The first check had no remote refs. Publish to another branch without setting an upstream.
+        remote = self.app.root / "published.git"
+        for command in (["init", "-q", "--bare", remote], ["remote", "add", "origin", remote],
+                        ["push", "-q", "origin", "HEAD:published"]):
+            subprocess.run(["git", "-C", self.repo, *command], check=True, env=self.app.env)
+        (self.app.root / "retry-timers").touch()
+        wait_for("The next day did not close the idle Mission", lambda: self.status()["state"] == "closed")
+        require(self.log() == log + [["mission.closed", "mission"]], self.log())
+        with closing(sqlite3.connect(self.app.data / "state/coordination.sqlite")) as db:
+            body, = db.execute("SELECT body FROM missions WHERE id = ?", [self.mission]).fetchone()
+        require(list(json.loads(body)["closeReasons"].values()) == [{"kind": "inactive"}], "Wrong close reason")
+        require(self.repo.is_dir(), "The timer removed the worktree")
         self.app.env.pop("PROWL_ACCEPTANCE_TIMERS")
 
     def check_reminders(self):
@@ -3185,7 +3197,7 @@ class MissionReplay(InboxCommands):
             merged_worktree.check(self, merge, wait_for, require)
         if paused_loop:
             self.resume_paused_loop()
-        if stop and before["state"] == "closed":
+        if (stop or self.app.label == "timers") and before["state"] == "closed":
             # The parent agent did not survive, so the person opens the Mission again.
             names = [member["name"] for member in after["members"]]
             self.app.person_shell = self.app.run("create", "tab", "--worktree", self.worktree)["target"]["pane"]["id"]
