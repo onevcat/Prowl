@@ -35,6 +35,10 @@ final class MissionLauncher {
     let warnings: [MissionWarning]
   }
 
+  /// The groups that the card and the lines of Prowl tell each member to use. Prowl checks each command by its caller.
+  /// `send` and `key` are not here: they type into other panes (docs-ai 103.045).
+  static let allowedCommands = ["prowl mission", "prowl task", "prowl inbox", "prowl message"]
+
   private let store: CoordinationStore
   private let tasks: AgentDispatchStore
   private let queue: HeldMessageQueue
@@ -83,6 +87,7 @@ final class MissionLauncher {
         prompt: hasFirstText ? Self.placeholder : nil, path: nil, direction: nil, background: true, dispatchID: nil,
         resume: resume)
       launch.startsMember = true
+      launch.allowedCommands = Self.allowedCommands
       launch.restartedAgentID = restartedID
       if isInSystemPrompt {
         launch.systemPromptFile = try store.writeMissionCard(

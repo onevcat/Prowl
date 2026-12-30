@@ -122,6 +122,8 @@ struct MissionSessionTests {
     // The card is in the history of a session that continues.
     #expect((team.launches.last?.firstText == nil) == (session == .resume))
     #expect(team.launches.last?.startsMember == true)
+    // The runtime does not keep the rule of the launch before.
+    #expect(team.launches.last?.allowedCommands == MissionLauncher.allowedCommands)
     // Only the current pane speaks for the member.
     #expect(
       await team.run(TaskInput(action: .done, id: task, assignment: 2, summary: "ok"), from: next).error == nil)
