@@ -26,16 +26,26 @@ nonisolated struct TaskFactReader: Sendable {
   var report: @Sendable (Outcome, Duration) -> Void = TaskFactReader.log
   private let active = LockIsolated(0)
   var timeout: Duration = .milliseconds(220)
-  var measure: @Sendable (URL) async -> TaskFacts = { url in
+  struct Reading: Sendable {
+    var facts = TaskFacts()
+    var branch: String?
+    var worktree: MissionWorktree?
+  }
+
+  var measure: @Sendable (URL) async -> Reading = { url in
     await sample(at: url, using: .local)
   }
 
-  static func sample(at url: URL, using git: GitClient) async -> TaskFacts {
-    guard let sample = try? await git.taskStatus(at: url) else { return TaskFacts() }
-    return TaskFacts(head: sample.head, changedFiles: sample.changedFiles)
+  static func sample(at url: URL, using git: GitClient) async -> Reading {
+    guard let sample = try? await git.taskStatus(at: url) else { return .init() }
+    return Reading(facts: .init(head: sample.head, changedFiles: sample.changedFiles), branch: sample.branch)
   }
 
   func read(_ url: URL) async -> TaskFacts {
+    await reading(url).facts
+  }
+
+  func reading(_ url: URL) async -> Reading {
     let start = ContinuousClock.now
     guard
       active.withValue({ count in
@@ -48,9 +58,9 @@ nonisolated struct TaskFactReader: Sendable {
       return .init()
     }
     // Only report the winning result. A Git command can outlive the deadline.
-    let sample: TaskFacts? = await withCheckedContinuation { continuation in
+    let sample: Reading? = await withCheckedContinuation { continuation in
       let pending = LockIsolated(true)
-      let finish: @Sendable (TaskFacts?) -> Void = { facts in
+      let finish: @Sendable (Reading?) -> Void = { facts in
         if pending.withValue({ flag in
           defer { flag = false }
           return flag
@@ -69,7 +79,7 @@ nonisolated struct TaskFactReader: Sendable {
         finish(facts)
       }
     }
-    report(sample.map(Outcome.sampled) ?? .timeout, start.duration(to: .now))
+    report(sample.map { Outcome.sampled($0.facts) } ?? .timeout, start.duration(to: .now))
     return sample ?? .init()
   }
 }
