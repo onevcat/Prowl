@@ -105,6 +105,7 @@ struct CodexSocketAllowanceTests {
     #expect(plan.invocation.arguments.contains("notify=[]"))
     let sockets = #"features.network_proxy.unix_sockets={"/tmp/prowl test.sock"="allow"}"#
     #expect(plan.surfaceEnvironment.values.contains(sockets))
+    #expect(CodexSocketAllowance.isIn(environment: plan.surfaceEnvironment))
     // The typed line names the variable, not the path.
     #expect(!plan.terminalInput.contains("unix_sockets") && !plan.terminalInput.contains("prowl test.sock"))
   }
@@ -115,7 +116,8 @@ struct CodexSocketAllowanceTests {
   }
 
   @Test func otherLaunchesDoNotGetIt() async throws {
-    #expect(try await !prepare(answer: Self.trusted, isMember: false).reachesOnlyProwl)
+    let other = try await prepare(answer: Self.trusted, isMember: false)
+    #expect(!other.reachesOnlyProwl && !CodexSocketAllowance.isIn(environment: other.surfaceEnvironment))
     #expect(try await !prepare(answer: #"{"config":{"sandbox_mode":"read-only"}}"#).reachesOnlyProwl)
     // An older version could open the network without the proxy.
     #expect(try await !prepare(answer: Self.trusted, version: "codex-cli 0.178.0").reachesOnlyProwl)

@@ -143,6 +143,8 @@ final class GhosttySurfaceView: NSView, Identifiable {
   let maker = PaneMaker.current
   /// Set for the launch of a member of a Mission.
   let memberToken: String?
+  /// The agent that Prowl started here has no network (docs-ai 103.045).
+  let reachesOnlyProwl: Bool
   private var debugID: String {
     String(id.uuidString.prefix(8))
   }
@@ -398,6 +400,7 @@ final class GhosttySurfaceView: NSView, Identifiable {
       initialInputCString = nil
     }
     memberToken = environment[AgentProfileLaunchPlanner.memberCarrierName]
+    reachesOnlyProwl = CodexSocketAllowance.isIn(environment: environment)
     var launchEnvironment = environment
     launchEnvironment[Self.paneIdentityEnvironmentKey] = id.uuidString
     // The pane id under a name that `ssh` sends by default (`SendEnv LC_*`), so a remote

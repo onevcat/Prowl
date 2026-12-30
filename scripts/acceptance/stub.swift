@@ -264,6 +264,8 @@ final class Stub {
       write("\u{1b}[2J\u{1b}[HUpdate available. Press enter to skip.")
       if FileHandle.standardInput.availableData.isEmpty { return }
     }
+    // An agent whose command ends at once has no session.
+    if FileManager.default.fileExists(atPath: root.appendingPathComponent("fail-start").path) { return }
     write("\u{1b}[?2004h")
     render("idle")
     try signal("start")
@@ -278,7 +280,9 @@ final class Stub {
       render("error")
     }
     // The first text of a member of a Mission: its card, and the line of its first task or a line to wait.
-    if let text = CommandLine.arguments.dropFirst().last, text.hasPrefix("# Prowl Mission ") {
+    if let text = CommandLine.arguments.dropFirst().last,
+      text.hasPrefix("# Prowl Mission ") || text.hasPrefix("You are the coordinator ")
+    {
       try text.write(to: log.appendingPathComponent("first-text"), atomically: true, encoding: .utf8)
       if let line = text.split(separator: "\n").last(where: { $0.hasPrefix("[Prowl] Task ") }) {
         guard try play(String(line)) else { return }

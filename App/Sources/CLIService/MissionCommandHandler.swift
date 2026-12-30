@@ -84,13 +84,20 @@ final class MissionCommandHandler: CommandHandler {
       return try RawJSON(encoding: log(input, from: store))
     case .message(let input): return try RawJSON(encoding: send(input, from: sender(context), in: store))
     case .reply(let input): return try RawJSON(encoding: reply(input, from: sender(context), in: store))
-    case .start, .assign, .dismiss, .report, .close, .reopen, .resume, .card:
+    case .start, .assign, .dismiss, .report, .close, .reopen, .resume, .card, .coordinatorCard:
       break
     }
     guard let team else {
       throw CommandFailure(CLIErrorCode.missionFailed, "This instance cannot run a team.")
     }
+    return try await execute(input, team: team, context: context)
+  }
+
+  private func execute(
+    _ input: MissionInput, team: MissionTeamCommands, context: CLICommandContext
+  ) async throws -> RawJSON {
     switch input {
+    case .coordinatorCard: return try RawJSON(encoding: team.coordinatorCard())
     case .start(let input): return try RawJSON(encoding: await team.start(input, context: context))
     case .assign(let input): return try RawJSON(encoding: await team.assign(input, context: context))
     case .dismiss(let input): return try RawJSON(encoding: await team.dismiss(input, context: context))
@@ -181,6 +188,8 @@ final class MissionCommandHandler: CommandHandler {
     case let error as MissionRefusal: failure(error)
     case let error as MissionReportFailure: CommandFailure(error.commandError)
     case let error as QuestionFailure: CommandFailure(error.commandError)
+    case NewMissionRefusal.folderMissing:
+      CommandFailure(CLIErrorCode.targetNotFound, "Prowl cannot show the folder of the coordinators.")
     case CLIProfileLaunchFailure.invalidArgument(let message):
       CommandFailure(CLIErrorCode.invalidArgument, message)
     case CLIProfileLaunchFailure.createFailed(let message):
@@ -231,6 +240,12 @@ final class MissionCommandHandler: CommandHandler {
         CLIErrorCode.invalidArgument,
         "This is the folder of the coordinators, so no Mission can work there. "
           + "Choose a worktree with --worktree or --new-worktree. prowl worktree list shows them.")
+    case .repositoryNotPermitted(let root, let permitted):
+      CommandFailure(
+        CLIErrorCode.missionNotPermitted,
+        "The person does not permit Missions in \(root) for this request. Permitted: "
+          + permitted.joined(separator: ", ")
+          + ". Use one of them, or tell the person which repository you need and for what.")
     case .worktreeChanged:
       CommandFailure(
         CLIErrorCode.missionStateConflict, "The path of the Mission now has a different worktree than at its start.")

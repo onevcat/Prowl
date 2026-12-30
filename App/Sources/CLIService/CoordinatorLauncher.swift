@@ -1,0 +1,109 @@
+import Foundation
+import ProwlCLIShared
+
+/// Starts the agent of New Mission in the folder of the coordinators (docs-ai 103.045). The row of the coordinator is
+/// saved first, so a start that fails keeps the request of the person.
+@MainActor
+final class CoordinatorLauncher {
+  struct Environment {
+    var profiles: @MainActor () -> [AgentProfile]
+    /// Makes the folder when it is missing, and waits until Prowl shows it.
+    var folder: @MainActor () async throws -> TabResolvedTarget
+    /// As for a member of a Mission.
+    var launch: MissionLauncher.Environment
+    var closePane: @MainActor (UUID) -> Void
+  }
+
+  /// The commands that the card names. `send` and `key` are not here: they type into other panes.
+  static let allowedCommands = MissionLauncher.allowedCommands + ["prowl worktree list", "prowl profiles list"]
+
+  private let store: CoordinationStore
+  private let pendingWrites: CoordinationPendingWrites
+  private let environment: Environment
+  /// The pane of the last start of each coordinator, by the ID of its row. No pane survives a quit.
+  private var panes: [String: UUID] = [:]
+
+  var profiles: @MainActor () -> [AgentProfile] { environment.profiles }
+
+  init(store: CoordinationStore, pendingWrites: CoordinationPendingWrites, environment: Environment) {
+    self.store = store
+    self.pendingWrites = pendingWrites
+    self.environment = environment
+  }
+
+  /// Throws only when it saved nothing. Each later problem is in the result, and its row can start again.
+  func start(_ request: NewMissionRequest, inBackground: Bool = false) async throws -> NewMissionCoordinator {
+    let profile = try check(request)
+    return await launch(try store.registerCoordinator(request), profile: profile, inBackground: inBackground)
+  }
+
+  /// Starts a new agent for a row whose start failed, and closes the pane of the failed one.
+  func retry(
+    _ id: String, with request: NewMissionRequest? = nil, inBackground: Bool = false
+  ) async throws -> NewMissionCoordinator {
+    let failed = try store.coordinator(id: id)
+    let request = request ?? failed.request
+    let profile = try check(request)
+    let coordinator = try store.retryCoordinator(id, with: request)
+    if let pane = panes.removeValue(forKey: id) { environment.closePane(pane) }
+    return await launch(coordinator, profile: profile, inBackground: inBackground)
+  }
+
+  private func check(_ request: NewMissionRequest) throws -> AgentProfile {
+    guard !request.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      throw NewMissionRefusal.emptyRequest
+    }
+    guard let profile = environment.profiles().first(where: { $0.id.uuidString == request.profileID }) else {
+      throw NewMissionRefusal.profileMissing
+    }
+    guard AgentRuntimeAdapterRegistry.canResume(profile.runtime) else { throw NewMissionRefusal.runtimeNotSupported }
+    return profile
+  }
+
+  private func launch(
+    _ coordinator: NewMissionCoordinator, profile: AgentProfile, inBackground: Bool
+  ) async -> NewMissionCoordinator {
+    var prepared: CLIProfileLaunchRequest?
+    var opened: TabResolvedTarget?
+    do {
+      let request = coordinator.request
+      let isInSystemPrompt = AgentProfileLaunchPlanner.acceptsSystemPromptFile(profile)
+      var launch = CLIProfileLaunchRequest(
+        resource: .tab, target: try await environment.folder(), profile: profile, prompt: request.text, path: nil,
+        direction: nil, background: inBackground, dispatchID: nil)
+      launch.startsMember = true
+      launch.allowedCommands = Self.allowedCommands
+      if isInSystemPrompt {
+        let card = CoordinatorCard.text(repositories: request.repositories)
+        launch.systemPromptFile = try store.writeMissionCard(
+          card + "\n" + CoordinatorCard.showAgain, missionID: coordinator.id, member: CoordinationStore.coordinatorName)
+      }
+      launch = try await environment.launch.prepare(launch).get()
+      prepared = launch
+      if !isInSystemPrompt {
+        let card = CoordinatorCard.text(
+          .beforeRequest, repositories: request.repositories, hasNetwork: launch.hasNetwork)
+        launch.firstText = [card, CoordinatorCard.showAgain, "", "---", request.text].joined(separator: "\n")
+      }
+      try store.pauses.checkLaunch()
+      let target = try environment.launch.launch(launch).get()
+      prepared = nil
+      opened = target
+      guard let pane = UUID(uuidString: target.paneID), let agentID = environment.launch.agentID(pane) else {
+        throw MissionRefusal.launchEnded
+      }
+      try store.bindCoordinator(coordinator.id, agentID: agentID)
+      panes[coordinator.id] = pane
+      return coordinator.with(state: .starting, agentID: agentID)
+    } catch {
+      if let prepared { environment.launch.cancelPreparation(prepared) }
+      if let opened { environment.launch.rollback(opened) }
+      let failure = NewMissionCoordinator.Failure.launch(MissionCommandHandler.failure(error).error.message)
+      // No pane is left that could end this start, so a lock must not lose the failure.
+      pendingWrites.save(
+        id: "coordinator:" + coordinator.id, onFailure: "Could not save the failed start of a coordinator."
+      ) { [store] in try store.failCoordinator(coordinator.id, failure) }
+      return coordinator.with(state: .interrupted, failure: failure)
+    }
+  }
+}

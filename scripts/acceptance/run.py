@@ -446,6 +446,10 @@ class Instance(ProwlInstance):
                                 text=True, env=self.env, cwd=self.root)
 
 def load_scenario(name):
+    if name == "new-mission":
+        working = {"[Prowl] Task": [["state", "working"]]}
+        return {"trace": "new-mission", "roles": ["person"], "steps": [], "receipts": {}, "events": [],
+                "scripts": {"coordinator": {}, "one": working, "two": working}}
     if name == "the-spike":
         return {"trace": "spike", "roles": ["person"], "steps": [["workflow"]], "receipts": {}, "events": [],
                 "scripts": {"lead": {"[Prowl] Task": [["state", "working"]]},
@@ -3554,6 +3558,135 @@ exec "$PROWL_STUB_ROOT/prowl-stub" --reviewer
         require(accepted["decision"] == "accepted" and accepted["gate"]["attempt"] == 2, accepted)
 
 
+class NewMissionReplay(GateReplay):
+    """One text of the person becomes a coordinator with two Missions in two repositories (docs-ai 103.045)."""
+
+    TEXT = "Say hello in both repositories.\nKeep it short."
+
+    def setup(self):
+        app = self.app
+        app.env |= {"PROWL_MISSIONS": "1", "PROWL_ACCEPTANCE_NEW_MISSION": "1", "PROWL_ACCEPTANCE_REMINDERS": "1"}
+        (app.root / "notify").touch()
+        require(not app.start(), "The test instance must start empty")
+        self.repos, self.parent = {}, "coordinator"
+        for name in ("one", "two", "other"):
+            repo = self.repos[name] = app.root / name
+            subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True, env=app.env)
+            subprocess.run(["git", "-C", repo, "-c", "user.name=Stub", "-c", "user.email=test@example.invalid",
+                            "commit", "-qm", "Seed", "--allow-empty"], check=True, env=app.env)
+            self.worktree = app.run("open", str(repo))["target"]["worktree"]["id"]
+        app.run("profiles", "add", "--runtime", "prowl-stub", "--name", "Acceptance")
+        self.open_shell()
+
+    def open_shell(self):
+        self.app.person_shell = self.app.run(
+            "create", "tab", "--worktree", self.worktree)["target"]["pane"]["id"]
+
+    def new_mission(self, **cue):
+        """The person sends the form. The answer has the ID and the state of the row."""
+        result, cue_file = self.app.root / "new-mission-result.txt", self.app.root / "new-mission.json"
+        result.unlink(missing_ok=True)
+        cue_file.with_suffix(".tmp").write_text(json.dumps({"profile": "Acceptance", "text": self.TEXT} | cue))
+        cue_file.with_suffix(".tmp").replace(cue_file)
+        wait_for("New Mission gave no answer", result.exists)
+        return result.read_text().split(" ", 2)
+
+    def row(self, key):
+        (state, body), = self.sql("SELECT state, body FROM missions WHERE id=?", key)
+        return state, json.loads(body)
+
+    def folder_panes(self):
+        return {item["pane"]["id"] for item in self.app.run("list")["items"]
+                if item["worktree"]["path"].rstrip("/") == str(self.app.data / "coordinator")}
+
+    def enter(self, role, pane, agent):
+        self.panes[role], self.agent_ids[role] = pane, agent
+        self.app.signal_before_input[pane] = ""
+        self.write_script(role)
+
+    def start_team(self, name):
+        payload = self.ask("coordinator", f"Say hello in {name}", "mission", "start", "--adhoc",
+                           "--seat", "lead=Acceptance", "--new-worktree", str(self.repos[name]),
+                           "--branch", f"hello-{name}", "--name", name, "--brief", "-")
+        mission, = self.app.run("mission", "status", payload["mission"]["id"])["missions"]
+        lead, = mission["members"]
+        self.enter(name, lead["pane_id"], lead["agent_id"])
+        self.ids[name] = payload["brief"]
+        self.state(name, "working")
+        return mission["id"]
+
+    def finish(self, name, assignment):
+        """The lead submits, and the coordinator accepts."""
+        self.ask(name, "Done", "mission", "report", "--kind", "result", "--task", self.ids[name],
+                 "--assignment", assignment, "--summary", "-")
+        wait_for("The coordinator got no line about the result", lambda: [
+            item for owner, item in self.inspect()[1] if owner == self.agent_ids["coordinator"]
+            and item["kind"] == "submission" and item["task"]["id"] == self.ids[name]
+            and item["state"] == "delivered"])
+        self.ask("coordinator", "", "task", "accept", self.ids[name], "--assignment", assignment, "--submission", "1")
+
+    def fail_and_retry(self):
+        """The agent ends at once. The row keeps the text, and the next start closes the pane of the first one."""
+        fail = self.app.root / "fail-start"
+        fail.touch()
+        key, state, *_ = self.new_mission(text="First text")
+        require(state == "starting", state)
+        wait_for("The start did not fail", lambda: self.row(key)[0] == "interrupted")
+        require("ended" in self.row(key)[1]["failure"], self.row(key))
+        before = self.folder_panes()
+        fail.unlink()
+        again, *_ = self.new_mission(retry=key, repositories=[str(self.repos["one"]), str(self.repos["two"])])
+        require(again == key, (again, key))
+        wait_for("The new agent has no session", lambda: self.row(key)[0] == "running")
+        panes = self.folder_panes()
+        require(len(before) == len(panes) == 1 and before != panes, (before, panes))
+        (agent,), = self.sql("SELECT agent_id FROM mission_members WHERE mission_id=?", key)
+        self.enter("coordinator", *panes, agent)
+        return key
+
+    def play(self, stop):
+        self.setup()
+        key = self.fail_and_retry()
+        app, pane = self.app, self.panes["coordinator"]
+        text = wait_for("No first text", lambda: (path := app.logs / pane / "first-text").exists() and path.read_text())
+        require(text.endswith("\n---\n" + self.TEXT) and "permits only these repositories" in text, text)
+        # The person sent the text, so the end of this turn is a reminder.
+        wait_for("No reminder about the first turn", lambda: "Stub done" in [
+            entry.get("text") for entry in self.reminders() if entry.get("pane") == pane])
+        worktrees = json.dumps(self.command("coordinator", ["prowl", "worktree", "list"]))
+        require(str(self.repos["two"]) in worktrees and str(app.data / "coordinator") not in worktrees, worktrees)
+        error = self.command("coordinator", [
+            "refuse-input", "Hello", "mission", "start", "--adhoc", "--seat", "lead=Acceptance", "--new-worktree",
+            str(self.repos["other"]), "--branch", "hello", "--brief", "-"], error="MISSION_NOT_PERMITTED")
+        require(str(self.repos["one"]) in error["message"] and str(self.repos["other"]) in error["message"], error)
+        branches = subprocess.check_output(["git", "-C", self.repos["other"], "branch"], text=True, env=app.env)
+        require("hello" not in branches, branches)
+
+        first = self.start_team("one")
+        self.finish("one", "1")
+        second = self.start_team("two")
+        app.stop()
+        app.start()
+        self.open_shell()
+        require(self.row(key)[0] == "running", self.row(key))
+        self.resume(key, first, second)
+
+    def resume(self, key, first, second):
+        """The row, its Missions and its limit are the same after a restart."""
+        pane = self.app.run_as_person("agents", "resume", self.agent_ids["coordinator"], text="")["pane"]["id"]
+        self.enter("coordinator", pane, self.agent_ids["coordinator"])
+        card = self.command("coordinator", ["prowl", "mission", "card"])
+        require(card["mission"] == key and str(self.repos["two"]) in card["text"], card)
+        self.app.run_as_person("mission", "resume", second, text="")
+        mission, = self.app.run("mission", "status", second)["missions"]
+        lead, = mission["members"]
+        self.enter("two", lead["pane_id"], lead["agent_id"])
+        # The restart interrupted the brief, so it has a new assignment.
+        self.finish("two", "2")
+        rows = dict(self.sql("SELECT id, state FROM missions WHERE parent_mission=?", key))
+        require(rows == {first: "completed", second: "completed"} and self.row(key)[0] == "running", rows)
+
+
 def validate_inbox(case):
     """The inbox trace uses a single role. Each action lists its aliases in FIFO order."""
     require(case["roles"] == ["worker"] and case["deliveryStops"] == ["pasted", "submitted"], case)
@@ -3751,7 +3884,7 @@ def run_label(name, stop):
 
 
 def scenario_names():
-    return sorted({"gate-run", "the-spike"} | {path.stem for path in FIXTURES.glob("*.json")})
+    return sorted({"gate-run", "new-mission", "the-spike"} | {path.stem for path in FIXTURES.glob("*.json")})
 
 
 def runs(name, every):
@@ -3851,7 +3984,7 @@ def run_scenario(bundle, output, stub, case, label, prefix, export, tag="", back
         try:
             runner = InboxReplay if "deliveryStops" in case else Replay
             traces = {"questions": QuestionReplay, "nudges": NudgeReplay, "mission": MissionReplay,
-                      "gate": GateReplay, "spike": SpikeReplay}
+                      "gate": GateReplay, "spike": SpikeReplay, "new-mission": NewMissionReplay}
             runner = traces.get(case.get("trace"), runner)
             if label == "resume":
                 runner = RecoveryReplay
@@ -3889,7 +4022,8 @@ if __name__ == "__main__":
     require({"delivery-states", "two-workers", "message-states", "task-and-workflow", "two-tasks", "adjudicate",
              "resume", "inbox-states", "questions", "nudges", "adhoc-mission", "manual-start", "reports",
              "forced-result", "boundaries", "member-sessions", "merged-while-working",
-             "close-reopen", "restart-tree", "pause", "message-loop", "blocked-member", "person-decides", "timers", "gate-run", "the-spike"}.issubset(names),
+             "close-reopen", "restart-tree", "pause", "message-loop", "blocked-member", "person-decides", "timers", "gate-run",
+             "new-mission", "the-spike"}.issubset(names),
             "Missing required scenarios")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
