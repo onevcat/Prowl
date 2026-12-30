@@ -26,6 +26,22 @@ extension MissionTeamCommands {
     var launchID: String? { place?.id ?? member.launchID }
   }
 
+  /// The lead can come back without all members. Report that separately from a refusal.
+  func reopenInApp(_ row: ClosedMission) async -> MissionReopenResult {
+    do {
+      guard try store.isCurrentClose(row) else {
+        return .failed(String(localized: "This Mission changed after you opened the list. Check its latest state."))
+      }
+      let result = try await reopen(row.id, context: .app)
+      let problems = result.members.compactMap { member in
+        member.problem.map { member.name + ": " + $0 }
+      }
+      return .reopened(warnings: problems + result.warnings.map(\.message))
+    } catch {
+      return .failed(MissionCommandHandler.failure(error).error.message)
+    }
+  }
+
   func reopen(_ id: String, context: CLICommandContext) async throws -> MissionReopenPayload {
     let (caller, pane) = try environment.caller(context)
     guard let mission = try store.mission(id: id) else { throw MissionRefusal.notFound }

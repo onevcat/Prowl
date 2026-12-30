@@ -60,15 +60,17 @@ extension CoordinationStore {
   // MARK: - At the close
 
   /// A part of the transaction of the close.
-  func saveMembersAtClose(_ members: [String], of missionID: String) throws {
-    guard let list = String(data: try JSONEncoder().encode(members), encoding: .utf8) else {
+  func saveClose(of missionID: String, sequence: Int, members: [String], reason: MissionCloseReason) throws {
+    guard let list = String(data: try JSONEncoder().encode(members), encoding: .utf8),
+      let detail = String(data: try JSONEncoder().encode(reason), encoding: .utf8)
+    else {
       throw Failure.invalidRecord
     }
     try database.run(
       """
-      UPDATE missions SET body = json_remove(json_set(body, '$.membersAtClose', json(?)), '$.membersAtQuit')
+      UPDATE missions SET body = json_remove(json_set(body, '$.membersAtClose', json(?), ?, json(?)), '$.membersAtQuit')
       WHERE id = ?
-      """, [list, missionID])
+      """, [list, "$.closeReasons.\(sequence)", detail, missionID])
     try requireChange()
   }
 
