@@ -79,8 +79,16 @@ extension RepositoriesFeature {
 
     case .closeWorktreeMissions(let confirmed):
       guard state.missionProtection == confirmed else { return .none }
+      let isSameTree = confirmed.trees.allSatisfy { state.worktree(for: $0.id) == $0 }
+      guard confirmed.nextCleanups.isEmpty || isSameTree else {
+        state.missionProtection = MissionProtection(
+          error: String(
+            localized: "A worktree changed while this window was open. Nothing was closed. Make a new request."))
+        return .none
+      }
       do {
-        state.missionProtection = try missionGuard.close(confirmed)
+        state.missionProtection = try missionGuard.close(
+          confirmed, isTreeInUse: confirmed.worktreeIDs.contains(where: terminalClient.hasProtectedPanes))
       } catch {
         state.missionProtection = MissionProtection(
           error: String(localized: "Could not close the Missions. Check their status and try again."))

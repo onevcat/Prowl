@@ -55,14 +55,17 @@ a finished result as "tasks: 1", and the person had to ask for the archive or th
 
 - The dialog shows the text of a successful result that the person did not accept, also when other work is open.
 - **End and Archive** or **End and Delete** takes the place of **Close Missions** when nothing else is open: each
-  Mission in the list has such a result or is completed, and nothing protects a pane. The result can be new. It does not
-  need to be old.
+  Mission in the list has such a result or is completed, and nothing protects a pane. This includes the other terminals
+  in the worktrees, because the archive or the delete closes them too. The result can be new. It does not need to be
+  old.
 - The close is the usual one ([035](035-close-and-reopen.md)). The task ends as cancelled, not as accepted.
 - The archive or the delete starts in the same step as the close. No new Mission and no automatic cleanup can take the
   worktree between them. The check for Missions runs again. If the archive or the delete then fails, the Mission stays
   closed and the worktree stays.
 - All worktrees of one request continue together, or none. An archive and a delete in one dialog do not continue.
 - The dialog shows its list again when new work started, or when a pane has input or work again. Nothing closes then.
+- The person agreed to clean up one branch. If the worktree has another branch or another folder at the confirmation,
+  Prowl closes nothing and asks for a new request.
 
 The sheet that cleans up merged worktrees keeps its two steps, because it has a row with an outcome for each worktree.
 

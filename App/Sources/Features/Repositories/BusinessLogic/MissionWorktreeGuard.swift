@@ -36,6 +36,10 @@ nonisolated struct MissionProtection: Equatable, Sendable {
   var results: [String: NeedsYouItem] = [:]
   /// Empty when each cleanup needs a new request after the close.
   var cleanups: [Cleanup] = []
+  /// The worktrees of the cleanups at the request. A different branch or folder needs a new request.
+  var trees: [Worktree] = []
+  /// A terminal in the worktrees is in use, also one of no Mission. The cleanup closes them all.
+  var isTreeInUse = false
   /// The person asked for the close itself. False when the Missions stop an archive or a delete.
   var isRequested = false
   /// The list shows again, because something is new after the person read it.
@@ -46,7 +50,7 @@ nonisolated struct MissionProtection: Equatable, Sendable {
   /// finished: then the person looks at the worktree again before a new request.
   var nextCleanups: [Cleanup] {
     // One button has one name, and it must not close the Missions of a worktree that then stays.
-    guard Set(cleanups.map(\.isDelete)).count == 1, cleanups.count == worktreeIDs.count,
+    guard !isTreeInUse, Set(cleanups.map(\.isDelete)).count == 1, cleanups.count == worktreeIDs.count,
       missions.allSatisfy({ isFinished($0) })
     else { return [] }
     return cleanups
@@ -127,12 +131,14 @@ enum MissionWorktreeGuard: DependencyKey, Sendable {
   }
 
   /// A prompt cannot authorize the close of work that started after it appeared.
-  func close(_ confirmed: MissionProtection) throws -> MissionProtection? {
+  func close(_ confirmed: MissionProtection, isTreeInUse: Bool = false) throws -> MissionProtection? {
     guard case .checking(let closer) = self, confirmed.error == nil,
       var current = try protection(for: confirmed.worktreeIDs)
     else { return nil }
     current.isRequested = confirmed.isRequested
     current.cleanups = confirmed.cleanups
+    current.trees = confirmed.trees
+    current.isTreeInUse = isTreeInUse
     let isSameStep = confirmed.nextCleanups.isEmpty || !current.nextCleanups.isEmpty
     guard current.isCovered(by: confirmed), isSameStep else {
       current.isUpdated = true
@@ -193,6 +199,8 @@ extension RepositoriesFeature {
       // The cleanup sheet has the outcome of each row, and the person tries a row again there.
       if state.mergedWorktreeCleanup == nil {
         problem.cleanups = (state.missionProtection?.cleanups ?? []).filter { $0.worktreeID != id } + [cleanup]
+        problem.trees = problem.cleanups.compactMap { state.worktree(for: $0.worktreeID) }
+        problem.isTreeInUse = problem.worktreeIDs.contains(where: terminalClient.hasProtectedPanes)
       }
     } catch {
       guard !automatic else { return true }

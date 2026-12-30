@@ -97,8 +97,8 @@ struct WorktreeArchiveIntegrationTests {
       RepositoriesFeature()
     } withDependencies: {
       $0[MissionWorktreeGuard.self] = guardClient
+      $0.terminalClient.hasProtectedPanes = { protectedPanes.value[$0]?.isEmpty == false }
       if let revision {
-        $0.terminalClient.hasProtectedPanes = { protectedPanes.value[$0]?.isEmpty == false }
         $0.gitClient.githubRemoteInfos = { _ in [.init(host: "github.com", owner: "org", repo: "app")] }
         $0.githubCLI.reportQuery = { _, _, _ in Self.mergeResponse(revision) }
       }
@@ -631,7 +631,7 @@ struct WorktreeArchiveIntegrationTests {
   }
 
   enum OpenWork: CaseIterable {
-    case failedResult, noResult, protectedPane, question, child, otherCleanup, otherClose, onlyTheClose
+    case failedResult, noResult, protectedPane, otherTerminal, question, child, otherCleanup, otherClose, onlyTheClose
   }
 
   @Test(.dependencies, arguments: OpenWork.allCases)
@@ -649,6 +649,7 @@ struct WorktreeArchiveIntegrationTests {
     let team = try startMission("team", in: topic, of: fixture, outcome: outcome)
     switch work {
     case .protectedPane: fixture.openPanes.setValue([.init(id: team.lead, reasons: [.agentActive])])
+    case .otherTerminal: fixture.protectedPanes.setValue([topic.id: [Self.busyTerminal]])
     case .question:
       fixture.coordination.locateInbox(agentID: "team-lead", at: team.lead)
       _ = try fixture.coordination.reportQuestion(
@@ -683,7 +684,12 @@ struct WorktreeArchiveIntegrationTests {
     }
   }
 
-  @Test(.dependencies) func aPaneThatIsInUseAgainStopsTheCleanup() async throws {
+  /// A pane of no Mission. The archive or the delete of its worktree closes it.
+  private nonisolated static let busyTerminal = WorktreeProtectedPane(
+    id: UUID().uuidString, tabID: UUID().uuidString, reasons: [.longRunningCommand])
+
+  @Test(.dependencies, arguments: [false, true])
+  func aPaneThatIsInUseAgainStopsTheCleanup(ofMission: Bool) async throws {
     let fixture = try await makeFixture(script: "")
     let topic = try fixture.worktree("topic")
     let store = fixture.store
@@ -691,17 +697,40 @@ struct WorktreeArchiveIntegrationTests {
     store.send(cleanUp(topic, in: fixture, delete: true))
     let confirmed = try #require(store.state.missionProtection)
     #expect(!confirmed.nextCleanups.isEmpty)
-    // The person types to the lead while the dialog is open.
-    fixture.openPanes.setValue([.init(id: team.lead, reasons: [.recentInput])])
+    // The person types to the lead, or starts a command in another terminal, while the dialog is open.
+    if ofMission {
+      fixture.openPanes.setValue([.init(id: team.lead, reasons: [.recentInput])])
+    } else {
+      fixture.protectedPanes.setValue([topic.id: [Self.busyTerminal]])
+    }
     await store.send(.worktreeLifecycle(.closeWorktreeMissions(confirmed))).finish()
     let updated = try #require(store.state.missionProtection)
     #expect(updated.isUpdated && updated.nextCleanups.isEmpty)
     #expect(fixture.closedPanes.value.isEmpty)
     #expect(fileManager.fileExists(atPath: topic.location.path))
-    // The input is some seconds old now, and the person tries again.
+    // The input is some seconds old now, or the command ended, and the person tries again.
     fixture.openPanes.setValue([.init(id: team.lead)])
+    fixture.protectedPanes.setValue([:])
     store.send(cleanUp(topic, in: fixture, delete: true))
     #expect(store.state.missionProtection?.nextCleanups.count == 1)
+  }
+
+  @Test(.dependencies, arguments: [false, true])
+  func aWorktreeWithAnotherBranchNeedsANewRequest(delete: Bool) async throws {
+    let fixture = try await makeFixture(script: "")
+    let topic = try fixture.worktree("topic")
+    let store = fixture.store
+    _ = try startMission("team", in: topic, of: fixture, outcome: .succeeded)
+    store.send(cleanUp(topic, in: fixture, delete: delete))
+    let confirmed = try #require(store.state.missionProtection)
+    // A checkout in a terminal. The person agreed to delete the first branch, not this one.
+    store.send(.worktreeBranchNameLoaded(worktreeID: topic.id, name: "changed"))
+    await store.send(.worktreeLifecycle(.closeWorktreeMissions(confirmed))).finish()
+    #expect(store.state.missionProtection?.error != nil)
+    #expect(fixture.closedPanes.value.isEmpty)
+    #expect(try fixture.coordination.openMissions().count == 1)
+    #expect(!store.state.isWorktreeArchived(topic.id))
+    #expect(fileManager.fileExists(atPath: topic.location.path))
   }
 
   @Test(.dependencies) func aScriptThatFailsKeepsTheWorktreeOfTheClosedMission() async throws {

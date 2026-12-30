@@ -66,7 +66,8 @@ struct MissionProtectionSheet: ViewModifier {
         ForEach(protection.missions, id: \.id) { mission in
           MissionProtectionRow(
             mission: mission, panes: protection.panes[mission.id, default: []],
-            openWork: protection.openWork[mission.id, default: []], result: protection.results[mission.id])
+            openWork: protection.openWork[mission.id, default: []], result: protection.results[mission.id],
+            keepsWorktree: protection.nextCleanups.isEmpty)
         }
       }.frame(maxWidth: .infinity, alignment: .leading)
     }.textSelection(.enabled)
@@ -77,8 +78,16 @@ struct MissionProtectionSheet: ViewModifier {
     switch protection.nextCleanups.first?.isDelete {
     case nil where protection.isRequested: "The worktrees will stay."
     case nil: "The worktrees will stay. To archive or delete them, make a new request."
-    case false?: "Prowl closes the Missions, then archives the worktrees. This does not accept the results."
-    case true?: "Prowl closes the Missions, then deletes the worktrees. This does not accept the results."
+    case false?:
+      """
+      Prowl closes the Missions and archives the worktrees with all their terminals. \
+      This does not accept the results.
+      """
+    case true?:
+      """
+      Prowl closes the Missions and deletes the worktrees with all their terminals. \
+      This does not accept the results.
+      """
     }
   }
 }
@@ -88,6 +97,7 @@ private struct MissionProtectionRow: View {
   let panes: [MissionProtection.Pane]
   let openWork: [MissionOpenWorkItem]
   let result: NeedsYouItem?
+  let keepsWorktree: Bool
 
   var body: some View {
     VStack(alignment: .leading) {
@@ -97,7 +107,7 @@ private struct MissionProtectionRow: View {
         Text(verbatim: result.text).lineLimit(3).foregroundStyle(.secondary)
       }
       if panes.isEmpty {
-        Text("No open panes. Other terminals in the worktree stay open.")
+        Text(keepsWorktree ? "No open panes. Other terminals in the worktree stay open." : "No open panes.")
       } else {
         Text("Panes: \(panes.count)")
       }
