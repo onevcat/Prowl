@@ -8,6 +8,7 @@ import Testing
 @MainActor
 struct MissionPageTests {
   nonisolated private static let needsYou = MissionFacts(items: [.question("q", from: .lead)])
+  nonisolated private static let result = MissionFacts(items: [.result])
   nonisolated private static let problem = MissionFacts(unseenRoles: ["reviewer"])
   nonisolated private static let waiting = MissionFacts()
   nonisolated private static let running = MissionFacts(members: [.init(party: .lead, activity: .init(isWorking: true))]
@@ -24,12 +25,12 @@ struct MissionPageTests {
   /// `event` is the number of the last event, so a higher one is later.
   private func row(
     _ id: String, _ facts: MissionFacts, event: Int = 0, parent: String? = nil, isLeadWorking: Bool = false,
-    isNewStart: Bool = false
+    isNewStart: Bool = false, isQuiet: Bool = false
   ) throws -> MissionRow {
     MissionRow(
       id: id, name: "Mission \(id)", worktreeID: "/w", summary: try #require(MissionSummary(facts)), leadPane: nil,
       agents: [], parentID: parent, lastEvent: .init(sequence: event, time: Date(timeIntervalSince1970: 0)),
-      isLeadWorking: isLeadWorking, isNewStart: isNewStart)
+      isLeadWorking: isLeadWorking, isNewStart: isNewStart, isQuiet: isQuiet)
   }
 
   private func coordinator(
@@ -49,7 +50,8 @@ struct MissionPageTests {
 
   @Test func thePartsHaveTheirOrderAlsoWhenTheirEventsAreOlder() throws {
     let page = MissionPage(missions: [
-      try row("done", Self.done, event: 8),
+      try row("done", Self.done, event: 9),
+      try row("old", Self.result, event: 8, isQuiet: true),
       try row("paused", .init(pause: Self.pause(.person)), event: 7),
       try row("waiting", Self.waiting, event: 5),
       try row("running", Self.running, event: 6),
@@ -58,7 +60,17 @@ struct MissionPageTests {
       try row("needsYou", Self.needsYou, event: 2),
       try row("start", Self.waiting, event: 1, isNewStart: true),
     ])
-    #expect(order(page) == ["start", "needsYou", "problem", "new", "running", "waiting", "paused", "done"])
+    #expect(order(page) == ["start", "needsYou", "problem", "new", "running", "waiting", "paused", "old", "done"])
+  }
+
+  /// The tab is as quiet as the bell, and the row still says what it waits for.
+  @Test func anOldResultCallsNobody() throws {
+    let old = try row("old", Self.result, isQuiet: true)
+    #expect(MissionPage(missions: [old]).tabMark == nil)
+    #expect(MissionPage(missions: [old, try row("result", Self.result)]).tabMark == .needsPerson(1))
+    #expect(old.rank.label == "Needs you" && old.reason == (try row("result", Self.result)).reason)
+    #expect(old.rank.symbol != MissionRank.needsYou.symbol && old.rank.style != MissionRank.needsYou.style)
+    #expect(MissionWorktreeMark.marks(for: [old])["/w"]?.rank == .oldResult)
   }
 
   @Test(arguments: [needsYou, problem, new, running, done, .init(pause: pause(.person))])

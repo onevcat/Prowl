@@ -69,7 +69,7 @@ person takes part in it.
 - **The number of the Dock** is the number of worktrees with unread notifications, plus the open items, plus the panes
   that show a prompt. The notification about a prompt does not count again, and neither does a prompt in the pane of an
   open item. The setting of the Dock number applies to
-  all of these.
+  all of these. An [old result](050-old-results.md) does not count.
 
 ## Waiting
 

@@ -117,6 +117,8 @@ nonisolated enum MissionRank: Int, Comparable, Sendable {
   case new
   case inProgress
   case paused
+  /// A result waits for the person, and its reminder had its time.
+  case oldResult
   /// Completed and seen.
   case done
 
@@ -145,7 +147,7 @@ nonisolated struct MissionLastEvent: Equatable, Sendable {
 nonisolated extension MissionRow {
   var rank: MissionRank {
     switch summary.state {
-    case .needsYou: .needsYou
+    case .needsYou: isQuiet ? .oldResult : .needsYou
     // The person made the pause and needs no call.
     case .problem: summary.isOnlyPausedByPerson ? .paused : .problem
     case .completed: isLeadWorking ? .inProgress : summary.isSeen == false ? .new : .done

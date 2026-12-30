@@ -1042,3 +1042,5 @@ Mission runs normally; a drill-down does not leave the view.
   A supervisor still decides on its own results. See [047](047-mission-report-pull-request.md).
 - Updated 2026-12-30: A verified merge can settle a result waiting directly for the person. Supervisors
   still decide their own briefs. See [048](048-mission-close-after-merge.md).
+- Updated 2026-12-30: The reminder of a result ends after 24 hours of Prowl. The result stays open in the bell and on
+  the Missions page. See [050](050-old-results.md).
