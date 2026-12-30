@@ -23,7 +23,11 @@ nonisolated struct FeatureFlags: Equatable, Sendable {
   }
 
   func showsSkill(_ id: String) -> Bool {
-    workflowUI || id != "prowl-workflow"
+    switch id {
+    case "prowl-workflow": workflowUI
+    case "prowl-coordinator": missions
+    default: true
+    }
   }
 }
 

@@ -89,6 +89,8 @@ final class AgentRecordBook {
   var restoreInbox: (String, UUID, [InboxItem.TaskVersion]) throws -> Void = { _, _, _ in }
   /// The pane of a resume hosts the agent of the record (by ID), or cannot host it any more.
   var resumeSettled: (String) -> Void = { _ in }
+  /// A resume began or ended.
+  var resumingChanged: () -> Void = {}
   var stoppedAgentsChanged: ([StoppedAgent]) -> Void = { _ in }
   /// Resumes the agent of a record (by ID) as `agents resume` does, in the same handler: a call from the app
   /// and one from the CLI share a resume that waits.
@@ -97,7 +99,9 @@ final class AgentRecordBook {
   /// (docs-ai 103.028), the last started first. In memory only: the next launch has its own.
   private(set) var stoppedAgents: [StoppedAgent] = []
   private var live: [UUID: Live] = [:]
-  private var resuming: [String: Resume] = [:]
+  private var resuming: [String: Resume] = [:] {
+    didSet { if resuming.count != oldValue.count { resumingChanged() } }
+  }
   /// The last local processes of each gone record, in memory only: a restart outlives none of them.
   private var lastProcesses: [String: [LocalProcessGeneration]] = [:]
 
@@ -279,6 +283,7 @@ final class AgentRecordBook {
     failResume(surfaceID: surfaceID, .paneClosed)
     retire(surfaceID, reason: .paneClosed)
     store?.endMissionLaunch(at: surfaceID, reason: .paneClosed, pendingWrites: pendingWrites)
+    store?.closeCoordinatorPane(surfaceID, pendingWrites: pendingWrites)
   }
 
   /// The launched agent ended and the pane stays.

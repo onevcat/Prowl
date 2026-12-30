@@ -49,5 +49,7 @@ struct FeatureFlagsTests {
     #expect(!flags.showsSkill("prowl-workflow"))
     #expect(flags.showsSkill("prowl-cli"))
     #expect(FeatureFlags(environment: ["PROWL_WORKFLOW_UI": "1"]).showsSkill("prowl-workflow"))
+    #expect(!flags.showsSkill("prowl-coordinator"))
+    #expect(FeatureFlags(environment: [:], missionsEnabled: true).showsSkill("prowl-coordinator"))
   }
 }

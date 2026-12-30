@@ -100,7 +100,8 @@ changes live. See [workflows](workflows.md#settings--agents--workflows).
 ## Agent Skills
 
 **Agents → CLI & Skills → Agent Skills** lists the user-installable skills bundled in
-the app (`Prowl.app/Contents/Resources/skills/`, today `prowl-cli` and `prowl-workflow`) and links them into
+the app (`Prowl.app/Contents/Resources/skills/`, today `prowl-cli`, `prowl-workflow` and
+`prowl-coordinator`, which this list shows only while Missions are on) and links them into
 your agents' skill folders so every agent reads the version that matches the installed
 app. It is the GUI for [`prowl skills`](cli.md#prowl-skills) in user scope and shows the
 same status as `prowl skills list`.

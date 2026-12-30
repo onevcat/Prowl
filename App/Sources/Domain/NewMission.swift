@@ -8,6 +8,12 @@ nonisolated struct NewMissionRequest: Equatable, Sendable {
   let profileID: String
   /// The roots of the repositories in which its Missions can work. Nil: each repository.
   var repositories: [String]?
+
+  /// The name of the coordinator in the list.
+  var title: String? {
+    text.split(whereSeparator: \.isNewline).lazy.map { $0.trimmingCharacters(in: .whitespaces) }
+      .first { !$0.isEmpty }
+  }
 }
 
 /// An agent that New Mission started, or tried to start. It splits the request into Missions and is their parent.
@@ -48,4 +54,8 @@ nonisolated enum NewMissionRefusal: Error, Equatable {
   case notFailed
   /// The agent has a session, so it continues with a resume. A new agent would not know what it did.
   case hasSession
+  /// Without its row, nobody could find the parent of these Missions.
+  case hasOpenMissions
+  /// Its pane is not known until the resume ends.
+  case isResuming
 }
