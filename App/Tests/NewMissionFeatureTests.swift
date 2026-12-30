@@ -260,20 +260,17 @@ struct NewMissionFeatureTests {
     let store = TestStore(initialState: form) {
       NewMissionFeature()
     } withDependencies: {
-      // The answers for the new place do not come.
-      $0[TerminalClient.self].asksNewMissionTrust = { _, _ in await Self.wait() }
-      $0[TerminalClient.self].lacksNetwork = { _, _ in await Self.wait() }
+      // This answer for the new place does not come.
+      $0[TerminalClient.self].lacksNetwork = { _, _ in
+        try? await Task.sleep(for: .seconds(60))
+        return true
+      }
     }
     store.exhaustivity = .off
     let first = await store.send(.binding(.set(\.usesCurrentWorktree, true))) {
       ($0.asksTrust, $0.lacksNetwork, $0.showsOptions) = (false, false, true)
     }
     await first.cancel()
-  }
-
-  private nonisolated static func wait() async -> Bool {
-    try? await Task.sleep(for: .seconds(60))
-    return true
   }
 
   @Test func aQuickStartOfALeadKeepsTheFormForASecondPress() async {
