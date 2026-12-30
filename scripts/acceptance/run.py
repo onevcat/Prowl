@@ -2385,6 +2385,8 @@ class MissionReplay(InboxCommands):
         for command in (["init", "-q", "--bare", remote], ["remote", "add", "origin", remote],
                         ["push", "-q", "origin", "HEAD:published"]):
             subprocess.run(["git", "-C", self.repo, *command], check=True, env=self.app.env)
+        # The fixture advances the list clock, not the real editing age of the lead's final `end` input.
+        time.sleep(max(0, self.last_send["lead"] + 10.5 - time.monotonic()))
         (self.app.root / "retry-timers").touch()
         wait_for("The next day did not close the idle Mission", lambda: self.status()["state"] == "closed")
         require(self.log() == log + [["mission.closed", "mission"]], self.log())
