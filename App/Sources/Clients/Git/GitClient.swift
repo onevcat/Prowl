@@ -1240,6 +1240,35 @@ struct GitClient {
     }
   }
 
+  nonisolated struct ArchiveRevision: Sendable, Equatable {
+    let head: String
+    let branch: String?
+  }
+
+  /// Git may follow a parent checkout if the archived directory has been replaced.
+  nonisolated func archiveRevision(_ tree: Worktree) async -> ArchiveRevision? {
+    guard
+      let output = try? await runGit(
+        operation: .removalRisks,
+        arguments: [
+          "-C", tree.location.path, "rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir",
+          "HEAD", "--symbolic-full-name", "HEAD",
+        ])
+    else { return nil }
+    let lines = output.split(separator: "\n").map(String.init)
+    func path(_ value: String) -> String {
+      PathPolicy.trimmingTrailingSlashes(Self.canonicalWorktreePath(value))
+    }
+    let root = path(tree.repositoryLocation.path)
+    guard lines.count == 4, path(lines[0]) == path(tree.location.path),
+      path(lines[1]) == root + "/.git" || path(lines[1]) == root,
+      [40, 64].contains(lines[2].count), lines[2].allSatisfy(\.isHexDigit)
+    else { return nil }
+    if lines[3] == "HEAD" { return ArchiveRevision(head: lines[2], branch: nil) }
+    guard lines[3].hasPrefix("refs/heads/") else { return nil }
+    return ArchiveRevision(head: lines[2], branch: String(lines[3].dropFirst("refs/heads/".count)))
+  }
+
   nonisolated func removeWorktree(_ worktree: Worktree, deleteBranch: Bool) async throws -> URL {
     // The local client removes local worktrees only (RepositoryHost routes by location).
     guard let workingDirectory = worktree.localURL, let repositoryRootURL = worktree.repositoryLocalURL else {

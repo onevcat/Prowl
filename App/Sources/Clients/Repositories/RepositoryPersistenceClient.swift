@@ -479,7 +479,7 @@ private nonisolated func normalizeArchivedWorktrees(_ worktrees: [ArchivedWorktr
     else {
       continue
     }
-    result.append(ArchivedWorktree(id: normalized, archivedAt: entry.archivedAt))
+    result.append(ArchivedWorktree(id: normalized, archivedAt: entry.archivedAt, identity: entry.identity))
   }
   return result
 }

@@ -797,7 +797,7 @@ extension RepositoriesFeature.State {
 }
 
 /// Identities accepted by the archived-worktree cleanup confirmation.
-struct ArchivedAutoDeleteTarget: Equatable, Hashable, Sendable {
+nonisolated struct ArchivedAutoDeleteTarget: Equatable, Hashable, Sendable {
   var worktreeID: Worktree.ID
   var repositoryID: Repository.ID
 }
