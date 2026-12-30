@@ -25,8 +25,26 @@ Gitea host leaves the result for manual review. A complete search with no candid
 five-minute cooldown for that submission on both platforms. A new submission or a forced refresh
 runs immediately. The cooldown expires on restart. It never delays a check of a linked request.
 
-Git has 220 ms to sample the revision and worktree status at delivery. If the deadline expires,
-Prowl discards any late reply. If all four sampling slots are busy, the new report skips sampling.
+Git normally has 220 ms to sample the revision and worktree status at delivery. Only a successful
+result from a lead reporting directly to a person can wait longer. At 220 ms, Prowl checks again
+for a closing pane or an exiting agent. If neither is settling the task, the same Git process
+gets until 440 ms from the start. Each interval leaves 80 ms of margin in the 300 ms window
+for delivery after a pane closes. A fast result returns immediately.
+
+On a Mac mini with a clean sparse checkout of Orca (48,766 tracked files), the same Git executable
+and status arguments ran to completion. Each row gives the median, 95th percentile and maximum
+in milliseconds. The app sampled through `TaskFactReader` with a 10 s test limit. No sample hit
+that limit. The idle run had no other build or test job. Two runs of 30 overlapped a Swift build.
+
+| Load | Direct Git | App | App samples over 220 ms |
+| --- | --- | --- | --- |
+| Idle | 102 / 109 / 237 | 67 / 102 / 104 | 0 of 30 |
+| Background build | 264 / 360 / 391 | 239 / 296 / 327 | 55 of 60 |
+
+The first app sample in each new test process is separate. It took 359 ms at idle and 661 and
+872 ms during builds. A first report can still time out.
+
+Prowl discards late replies. If all four sampling slots are busy, the new report skips sampling.
 In both cases Prowl explains that it could not verify the revision and leaves the result for manual
 review. A later refresh cannot reconstruct that snapshot. The reason is separate from the evidence.
 An old result without a recorded failure, a plain folder, or a forced report with outstanding work

@@ -97,7 +97,10 @@ struct SidebarListView: View {
     let listBottomPadding =
       state.activeAgents.isPanelHidden ? 0 : panelHeight + activeAgentsPanelTopGap
 
-    ScrollViewReader { scrollProxy in
+    // The switch and the setting only: this body must not read the rows of the Missions.
+    let showsPages = state.missions.isVisible
+
+    let repositoryList = ScrollViewReader { scrollProxy in
       ScrollView {
         // Avoid LazyVStack here: after collapsing and expanding large sections,
         // SwiftUI's lazy placement cache can spin on the main thread while scrolling.
@@ -106,7 +109,7 @@ struct SidebarListView: View {
           // When there are no repositories the sidebar stays empty — the
           // detail pane's `EmptyStateView` ("Open a repository or folder")
           // carries the prompt and the Add button instead.
-          if !repositoryItems.isEmpty {
+          if !showsPages, !repositoryItems.isEmpty {
             repositoryListHeader(
               expandableRepositoryIDs: expandableRepositoryIDs,
               groups: state.sidebarLayout.groups
@@ -134,8 +137,6 @@ struct SidebarListView: View {
         .padding(.bottom, listBottomPadding)
       }
       .scrollIndicators(.never)
-      .frame(minWidth: 220)
-      .clipped()
       // Rows with their own menu keep it; this one takes the rest of the list.
       .contentShape(.rect)
       .contextMenu {
@@ -146,73 +147,11 @@ struct SidebarListView: View {
           onClone: { isClonePresented = true }
         )
       }
-      .sheet(isPresented: $isClonePresented) {
-        CloneRepositoryView(
-          dismiss: { isClonePresented = false },
-          onCloned: { url in
-            store.send(.repositoryManagement(.openRepositories([url])))
-          }
-        )
-      }
-      .onGeometryChange(for: Double.self) { proxy in
-        Double(proxy.size.height)
-      } action: { newHeight in
-        sidebarHeight = newHeight
-      }
       .onDragSessionUpdated { session in
         // Data transfer can finish before the drag becomes active on macOS.
         if case .ended = session.phase {
           endSidebarDrag()
         }
-      }
-      .safeAreaInset(edge: .top, spacing: 0) {
-        topSegmentBar
-      }
-      .safeAreaInset(edge: .bottom, spacing: 0) {
-        SidebarFooterView(store: store)
-          .onGeometryChange(for: Double.self) { proxy in
-            Double(proxy.size.height)
-          } action: { newHeight in
-            sidebarFooterHeight = newHeight
-          }
-          .padding(.vertical, 4)
-      }
-      .overlay {
-        // Before the first load, an empty list does not mean that there are no repositories.
-        if repositoryItems.isEmpty, store.isInitialLoadComplete {
-          Text("Repositories you add will appear here")
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 24)
-            // Sit above dead-center for better visual balance in the tall panel.
-            .offset(y: -40)
-            .accessibilityAddTraits(.isStaticText)
-        }
-      }
-      .overlay(alignment: .bottom) {
-        SidebarActiveAgentsOverlay(
-          store: store,
-          terminalManager: terminalManager,
-          panelHeight: panelHeight,
-          maximumPanelHeight: maximumPanelHeight,
-          panelOffset: panelOffset,
-          isPanelHidden: state.activeAgents.isPanelHidden,
-          sidebarFooterHeight: sidebarFooterHeight,
-          onHeightChanged: { height in
-            resizingPanelHeight = height
-          },
-          onHeightChangeEnded: { height in
-            resizingPanelHeight = nil
-            store.send(.activeAgents(.panelHeightChanged(height)))
-          }
-        )
-      }
-      .dropDestination(for: URL.self) { urls, _ in
-        let fileURLs = urls.filter(\.isFileURL)
-        guard !fileURLs.isEmpty else { return false }
-        store.send(.repositoryManagement(.openRepositories(fileURLs)))
-        return true
       }
       .onAppear {
         endSidebarDrag()
@@ -220,44 +159,137 @@ struct SidebarListView: View {
       .task(id: pendingSidebarReveal?.id) {
         await revealPendingSidebarWorktree(pendingSidebarReveal, with: scrollProxy)
       }
-      .toolbar {
-        ToolbarItem(placement: .automatic) {
-          Button {
-            isAddChoicePresented = true
-          } label: {
-            Label {
-              Text("Add...")
-            } icon: {
-              ToolbarSymbolImage.image("folder.badge.plus")
-            }
-          }
-          .help("Add Repository or Workspace")
-          .persistentPopover(isPresented: $isAddChoicePresented) {
-            AddToProwlView(
-              dismiss: { isAddChoicePresented = false },
-              onBrowse: {
-                store.send(.setOpenPanelPresented(true))
-              },
-              onCloneCompleted: { url in
-                store.send(.repositoryManagement(.openRepositories([url])))
-              },
-              onWorkspace: {
-                store.send(.workspaceCreation(.promptRequested))
-              },
-              onDrop: { urls in
-                store.send(.repositoryManagement(.openRepositories(urls)))
-              },
-              onRemoteFolder: {
-                store.send(.addRemoteFolderRequested)
-              },
-              onNewGroup: {
-                store.send(.sidebarGroups(.newEmptyGroupRequested))
-              }
+    }
+
+    Group {
+      if showsPages {
+        let missions = store.scope(state: \.missions, action: \.missions)
+        VStack(spacing: 0) {
+          SidebarPageTabs(store: missions) {
+            repositoryListHeaderToggle(
+              expandableRepositoryIDs: expandableRepositoryIDs,
+              groups: state.sidebarLayout.groups
             )
           }
+          SidebarPager(store: missions) {
+            repositoryList
+              .frame(maxWidth: .infinity, maxHeight: .infinity)
+              .overlay { emptyRepositoriesText(isEmpty: repositoryItems.isEmpty) }
+          } missions: {
+            MissionsPageView(store: store, terminalManager: terminalManager, bottomPadding: listBottomPadding)
+          }
+        }
+      } else {
+        repositoryList
+      }
+    }
+    .frame(minWidth: 220)
+    .clipped()
+    .sheet(isPresented: $isClonePresented) {
+      CloneRepositoryView(
+        dismiss: { isClonePresented = false },
+        onCloned: { url in
+          store.send(.repositoryManagement(.openRepositories([url])))
+        }
+      )
+    }
+    .onGeometryChange(for: Double.self) { proxy in
+      Double(proxy.size.height)
+    } action: { newHeight in
+      sidebarHeight = newHeight
+    }
+    .safeAreaInset(edge: .top, spacing: 0) {
+      topSegmentBar
+    }
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      SidebarFooterView(store: store)
+        .onGeometryChange(for: Double.self) { proxy in
+          Double(proxy.size.height)
+        } action: { newHeight in
+          sidebarFooterHeight = newHeight
+        }
+        .padding(.vertical, 4)
+    }
+    .overlay {
+      // On its own page, the text moves with the list.
+      if !showsPages { emptyRepositoriesText(isEmpty: repositoryItems.isEmpty) }
+    }
+    .overlay(alignment: .bottom) {
+      SidebarActiveAgentsOverlay(
+        store: store,
+        terminalManager: terminalManager,
+        panelHeight: panelHeight,
+        maximumPanelHeight: maximumPanelHeight,
+        panelOffset: panelOffset,
+        isPanelHidden: state.activeAgents.isPanelHidden,
+        sidebarFooterHeight: sidebarFooterHeight,
+        onHeightChanged: { height in
+          resizingPanelHeight = height
+        },
+        onHeightChangeEnded: { height in
+          resizingPanelHeight = nil
+          store.send(.activeAgents(.panelHeightChanged(height)))
+        }
+      )
+    }
+    .dropDestination(for: URL.self) { urls, _ in
+      let fileURLs = urls.filter(\.isFileURL)
+      guard !fileURLs.isEmpty else { return false }
+      store.send(.repositoryManagement(.openRepositories(fileURLs)))
+      return true
+    }
+    .toolbar {
+      ToolbarItem(placement: .automatic) {
+        Button {
+          isAddChoicePresented = true
+        } label: {
+          Label {
+            Text("Add...")
+          } icon: {
+            ToolbarSymbolImage.image("folder.badge.plus")
+          }
+        }
+        .help("Add Repository or Workspace")
+        .persistentPopover(isPresented: $isAddChoicePresented) {
+          AddToProwlView(
+            dismiss: { isAddChoicePresented = false },
+            onBrowse: {
+              store.send(.setOpenPanelPresented(true))
+            },
+            onCloneCompleted: { url in
+              store.send(.repositoryManagement(.openRepositories([url])))
+            },
+            onWorkspace: {
+              store.send(.workspaceCreation(.promptRequested))
+            },
+            onDrop: { urls in
+              store.send(.repositoryManagement(.openRepositories(urls)))
+            },
+            onRemoteFolder: {
+              store.send(.addRemoteFolderRequested)
+            },
+            onNewGroup: {
+              store.send(.sidebarGroups(.newEmptyGroupRequested))
+            }
+          )
         }
       }
-    }  // ScrollViewReader
+    }
+  }
+
+  @ViewBuilder
+  private func emptyRepositoriesText(isEmpty: Bool) -> some View {
+    // Before the first load, an empty list does not mean that there are no repositories.
+    if isEmpty, store.isInitialLoadComplete {
+      Text("Repositories you add will appear here")
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 24)
+        // Sit above dead-center for better visual balance in the tall panel.
+        .offset(y: -40)
+        .accessibilityAddTraits(.isStaticText)
+    }
   }
 
   // Fixed, opaque top bar (Xcode-navigator style): stays put while the list
@@ -375,22 +407,30 @@ struct SidebarListView: View {
         .font(.caption)
         .foregroundStyle(.tertiary)
         .frame(maxWidth: .infinity, alignment: .leading)
-      if !expandableRepositoryIDs.isEmpty || !groups.isEmpty {
-        RepositoryListHeaderToggle(
-          repositories: store.state.repositories,
-          groups: groups,
-          expandableRepositoryIDs: expandableRepositoryIDs,
-          expandedRepoIDs: $expandedRepoIDs,
-          collapsedGroupIDs: $collapsedGroupIDs,
-          terminalManager: terminalManager
-        )
-      }
+      repositoryListHeaderToggle(expandableRepositoryIDs: expandableRepositoryIDs, groups: groups)
     }
     .frame(maxWidth: .infinity, minHeight: 26, alignment: .center)
     .padding(.leading, 12)
     .padding(.trailing, 7)
     .padding(.top, 2)
     .padding(.bottom, 4)
+  }
+
+  @ViewBuilder
+  private func repositoryListHeaderToggle(
+    expandableRepositoryIDs: Set<Repository.ID>,
+    groups: [RepositoryGroup]
+  ) -> some View {
+    if !expandableRepositoryIDs.isEmpty || !groups.isEmpty {
+      RepositoryListHeaderToggle(
+        repositories: store.state.repositories,
+        groups: groups,
+        expandableRepositoryIDs: expandableRepositoryIDs,
+        expandedRepoIDs: $expandedRepoIDs,
+        collapsedGroupIDs: $collapsedGroupIDs,
+        terminalManager: terminalManager
+      )
+    }
   }
 
   private var sidebarLayoutDragContext: SidebarLayoutDragContext {

@@ -914,6 +914,7 @@ extension RepositoriesFeature {
           $0.removeAll { $0 == groupID.uuidString }
         }
       }
+      state.missions.select(.repositories)
       state.nextPendingSidebarRevealID += 1
       state.pendingSidebarReveal = .init(
         id: state.nextPendingSidebarRevealID,
