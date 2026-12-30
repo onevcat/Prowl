@@ -79,7 +79,8 @@ Missions. It has no worktree in the third line and no list of members. See [The 
 1. **Needs the person:** needs you, then problem.
 2. **New:** a completed Mission that the person did not see.
 3. **In progress:** running and waiting, then the ones that the person paused.
-4. **Completed** and seen.
+4. **An old result:** it waits for the person, and [its reminder ended](050-old-results.md).
+5. **Completed** and seen.
 
 - The latest event is first in each part. The parts have no titles, because the marks show them.
 - A Mission or coordinator that starts from **New Mission** is the first row until it runs.

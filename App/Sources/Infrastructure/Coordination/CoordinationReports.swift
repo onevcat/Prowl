@@ -249,9 +249,13 @@ extension CoordinationStore {
     ).compactMap { item in
       guard case .completed(let id, let outcome, let summary, _, let time) = item.record, let task = item.binding?.task
       else { return nil }
-      return NeedsYouItem(
+      var result = NeedsYouItem(
         id: id, kind: .result(outcome), time: time, missionID: task.mission, agentID: item.binding?.agentID,
         task: .init(id: id, assignment: task.assignment, submission: task.number), text: summary, outcome: outcome)
+      if outcome == .succeeded, let reminder = try task.mission.flatMap(resultReminder) {
+        result.isQuiet = reminder.version == result.version && reminder.shown >= ResultReminder.limit
+      }
+      return result
     }
   }
 

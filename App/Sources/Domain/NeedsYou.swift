@@ -31,6 +31,8 @@ nonisolated struct NeedsYouItem: Equatable, Identifiable, Sendable {
   var attempt: Int?
   /// The pane that needs the person. Nil when it is the pane of `agentID`.
   var surfaceID: UUID?
+  /// A result whose reminder had its time. It stays open, and it calls the person no more.
+  var isQuiet = false
 
   /// A new submission of the same task is a new item for the person, and so are a new gate attempt and a new loss of
   /// the lead. A resume that fails again is not a new loss, so it shows its failure in the same item.
@@ -65,6 +67,14 @@ nonisolated struct NeedsYouItem: Equatable, Identifiable, Sendable {
     case .paused: [.continueMission]
     }
   }
+}
+
+/// How long Prowl reminded the person of one version of a result (docs-ai 103.050).
+nonisolated struct ResultReminder: Codable, Equatable, Sendable {
+  static let limit: TimeInterval = 24 * 60 * 60
+  /// The version of the item.
+  let version: String
+  var shown: TimeInterval
 }
 
 nonisolated enum NeedsYouAnswer: Equatable, Hashable, Sendable {

@@ -11,6 +11,10 @@ final class NeedsYouList {
   /// The items that need no reminder. Nil until the first read: the items of the last launch are not new.
   private var known: Set<String>?
   private var isScheduled = false
+  private let clock: any Clock<Duration>
+  private var reminderWake: Task<Void, Never>?
+  let reminders = ResultReminderClock()
+  private static let retry: TimeInterval = 60
 
   /// All items, and the ones that the person did not get yet.
   var changed: (_ items: [NeedsYouItem], _ new: [NeedsYouItem]) -> Void = { _, _ in }
@@ -20,9 +24,12 @@ final class NeedsYouList {
   /// Brings the lead of a Mission back. Returns nil then, or why it is not back.
   var recover: (_ mission: String, MissionRecovery) async -> String? = { _, _ in NeedsYouFailure.other.message }
 
-  init(store: CoordinationStore?) {
+  init(store: CoordinationStore?, clock: any Clock<Duration> = ContinuousClock()) {
     self.store = store
+    self.clock = clock
   }
+
+  deinit { reminderWake?.cancel() }
 
   /// Without the switch of Missions this never runs, and the app shows no item.
   func start() {
@@ -55,12 +62,43 @@ final class NeedsYouList {
       }
     } catch {
       needsYouLogger.warning("Could not read the items for the person.", error: error)
+      // A pause can be among the items that nobody read, so the time since the last read does not count.
+      reminders.stop()
+      wake(after: Self.retry)
       return
     }
     known?.formUnion(new.map(\.version))
+    countReminders(of: current, in: store)
     guard current != items || !new.isEmpty else { return }
     items = current
     changed(current, new)
+  }
+
+  private func countReminders(of items: [NeedsYouItem], in store: CoordinationStore) {
+    do {
+      try wake(after: reminders.update(items, isHeld: store.holdsReminder, in: store))
+    } catch {
+      needsYouLogger.warning("Could not count the time of a reminder.", error: error)
+      wake(after: Self.retry)
+    }
+  }
+
+  private func wake(after wait: TimeInterval?) {
+    reminderWake?.cancel()
+    guard let wait else { return }
+    reminderWake = Task { [weak self, clock] in
+      guard (try? await clock.sleep(for: .seconds(wait))) != nil, !Task.isCancelled else { return }
+      self?.refresh()
+    }
+  }
+
+  func saveReminders() {
+    guard let store else { return }
+    do {
+      try reminders.save(in: store)
+    } catch {
+      needsYouLogger.warning("Could not save the time of the reminders.", error: error)
+    }
   }
 
   func answer(_ decision: NeedsYouDecision) async -> NeedsYouFailure? {

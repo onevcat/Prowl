@@ -51,7 +51,7 @@ private final class MissionTracePlayer {
   /// These steps add no event to the log of the team.
   static let silentSteps: Set = [
     "type", "end", "ask", "reply", "forward", "message", "read", "refused", "refuse-accept", "stale", "abandon",
-    "self-accept", "self-answer", "think", "limit", "allow", "refuse", "shell", "other", "workflow", "fill",
+    "self-accept", "self-answer", "think", "wait-day", "limit", "allow", "refuse", "shell", "other", "workflow", "fill",
     "refuse-close", "archive",
     "tell", "stays", "paused-child", "permission", "prompt-again", "stranger",
   ]
@@ -352,6 +352,16 @@ private final class MissionTracePlayer {
       let error = await team.run(input, from: try pane("lead")).error
       #expect(error?.code == CLIErrorCode.missionNotPermitted)
       #expect(try team.tasks(mission) == before)
+    case "wait-day":
+      let list = NeedsYouList(store: team.store)
+      var uptime: TimeInterval = 0
+      list.reminders.uptime = { uptime }
+      list.start()
+      #expect(list.items.map(\.isQuiet) == [false])
+      uptime = ResultReminder.limit
+      list.refresh()
+      list.refresh()
+      #expect(list.items.map(\.isQuiet) == [true] && list.items.first?.id == ids[step[1]])
     case "refuse-accept", "stale", "abandon":
       let task = try #require(tasks[step[1]])
       let before = try team.tasks(mission)
