@@ -2125,6 +2125,7 @@ struct ProwlApp: App {
   static func resolveCLITabCreationTarget(
     _ value: String, worktrees: [ListRuntimeSnapshotBuilder.WorktreeContext]
   ) -> Result<TabResolvedTarget, TargetResolverError> {
+    let value = WorktreePathSpelling.known(value, in: worktrees.filter { $0.host == nil }.map(\.path))
     // A name shared with a remote folder means the local worktree, which can open a tab.
     let candidates = worktrees.filter { $0.matches(value) }
     let local = candidates.filter { $0.host == nil }

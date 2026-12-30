@@ -138,7 +138,8 @@ final class TargetResolver {
     _ value: String,
     _ snapshot: TargetResolutionSnapshot
   ) -> Result<ResolvedTarget, TargetResolverError> {
-    let matches = snapshot.worktrees.filter { $0.matches(value) }
+    let reference = WorktreePathSpelling.known(value, in: snapshot.worktrees.filter { $0.host == nil }.map(\.path))
+    let matches = snapshot.worktrees.filter { $0.matches(reference) }
     guard !matches.isEmpty else {
       // Only a selector that names the remote folder itself; a name could mean a local
       // worktree without tabs.

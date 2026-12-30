@@ -430,6 +430,8 @@ extension WorktreeCommandHandler {
   static func resolveRepository(
     _ reference: String, in repositories: [RepositoryReference]
   ) -> Result<RepositoryReference, ResolutionFailure> {
+    let reference = WorktreePathSpelling.known(
+      reference, in: repositories.filter { $0.host == nil }.flatMap { [$0.path] + $0.worktrees.map(\.path) })
     func names(_ path: String, host: ListCommandHost?) -> Bool {
       ListCommandHost.selector(reference, namesPath: path, host: host)
     }

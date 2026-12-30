@@ -45,6 +45,8 @@ extension WorktreeCommandHandler {
         : [WorktreeReference(id: repository.id, name: repository.name, path: repository.path)]
       return references.map { ResolvedWorktree(worktree: $0, repository: repository) }
     }
+    let reference = WorktreePathSpelling.known(
+      reference, in: worktrees.filter { $0.repository.host == nil }.map(\.worktree.path))
     // An id or a path names one folder, so it wins over a name.
     let exact = worktrees.filter {
       $0.worktree.id == reference

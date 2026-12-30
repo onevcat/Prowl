@@ -103,6 +103,12 @@ struct CoordinatorFolderTests {
     #expect(state.canEnterShelf)
   }
 
+  @Test func anOldLayoutWithTheFolderDoesNotShowItInSettings() {
+    var state = makeState([project, folder])
+    state.sidebarLayout = SidebarLayout(repositoryIDs: [folder.id, project.id])
+    #expect(state.settingsRepositoryListItems() == [.repository(project.id)])
+  }
+
   @Test func onlyTheFolderIsTheSameAsNoProject() {
     var state = makeState([folder])
     state.isShelfActive = true
