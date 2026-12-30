@@ -121,10 +121,9 @@ final class MissionCommandHandler: CommandHandler {
       let report = try store.reportQuestion(
         id: UUID().uuidString, kind: input.approval ? .approval : .judgment, from: sender, taskID: input.task,
         text: input.text)
-      let isForPerson = try store.question(id: report.receipt.id).receiver == CoordinationStore.personID
       return .init(
         mission: report.missionID, question: report.receipt,
-        personAnswersIn: isForPerson ? (input.approval ? .app : .pane) : nil)
+        personAnswersIn: report.isForPerson ? (input.approval ? .app : .pane) : nil)
     }
   }
 

@@ -10,7 +10,7 @@ nonisolated enum PersonDecisionRefusal {
     "Only the lead of a Mission uses --from-person, in its own pane and for the result of its own brief."
   /// `giver` starts the sentence. See `CoordinationStore.title(ofAgent:)`.
   static func agentGiver(_ giver: String) -> String {
-    "\(giver) gave this work and decides about the result, so the result is not accepted yet. "
+    "\(giver) gave this work, so that agent decides about the result, and not the person here. "
       + "Tell the person that, and that they can tell that agent their decision."
   }
   static let noText =

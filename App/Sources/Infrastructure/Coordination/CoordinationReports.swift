@@ -88,6 +88,12 @@ nonisolated struct MissionProgress: Equatable {
   let text: String
 }
 
+nonisolated struct MissionQuestion {
+  let missionID: String
+  let receipt: QuestionReceipt
+  let isForPerson: Bool
+}
+
 /// The lead of a Mission speaks to the party above it (docs-ai 103.032).
 extension CoordinationStore {
   /// The person as the receiver of a question. No agent record has this ID, and the person has no turn that
@@ -96,7 +102,7 @@ extension CoordinationStore {
 
   func reportQuestion(
     id: String, kind: MissionQuestionKind, from sender: (pane: UUID, label: String), taskID: String?, text: String
-  ) throws -> (missionID: String, receipt: QuestionReceipt) {
+  ) throws -> MissionQuestion {
     let (lead, mission) = try reportingLead(at: sender.pane)
     // The task excuses its holder while the question is open, so it must have the link when there is no doubt.
     let task = try questionTask(taskID ?? onlyTask(heldBy: lead), askedBy: sender.pane, agentID: lead)
@@ -104,7 +110,9 @@ extension CoordinationStore {
     item.missionID = mission.id
     item.questionKind = kind
     let receiver = kind == .approval ? Self.personID : Self.receiverID(mission.parent)
-    return (mission.id, try openQuestion(item, from: lead, to: receiver, text: text))
+    return .init(
+      missionID: mission.id, receipt: try openQuestion(item, from: lead, to: receiver, text: text),
+      isForPerson: receiver == Self.personID)
   }
 
   /// Returns the Mission.
