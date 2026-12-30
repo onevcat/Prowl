@@ -173,9 +173,9 @@ struct MissionReportLinkTests {
     let lead = try team.pane(of: "lead", in: id)
     var checks: [Bool?] = []
     team.duringSample = { [unowned team] canExtend in
-      checks.append(canExtend?())
+      checks.append(await canExtend?())
       if agentExit { team.endAgent(in: lead) } else { team.close(lead) }
-      checks.append(canExtend?())
+      checks.append(await canExtend?())
     }
     _ = try await team.report("Done", from: lead)
     #expect(checks == [true, false])

@@ -25,7 +25,7 @@ nonisolated struct TaskFactReader: Sendable {
 
   var report: @Sendable (Outcome, Duration) -> Void = TaskFactReader.log
   private let active = LockIsolated(0)
-  typealias CanExtend = @MainActor @Sendable () -> Bool
+  typealias CanExtend = @MainActor @Sendable () async -> Bool
   var timeout: Duration = .milliseconds(220)
   struct Reading: Sendable {
     var facts = TaskFacts()
@@ -71,21 +71,38 @@ nonisolated struct TaskFactReader: Sendable {
           continuation.resume(returning: facts)
         }
       }
-      let timer = Task {
-        do {
-          let deadline = start.advanced(by: timeout)
-          try await clock.sleep(until: deadline, tolerance: nil)
-          // A close gives a pending answer 300 ms. Check again before waiting on the same probe.
-          if let canExtend, await canExtend() {
-            try await clock.sleep(until: deadline.advanced(by: timeout), tolerance: nil)
+      let first = start.advanced(by: timeout)
+      let limit = canExtend == nil ? first : first.advanced(by: timeout)
+      // A close gives a pending answer 300 ms. Ask once before extending the wait.
+      let decision = canExtend.map { check in
+        Task {
+          do { try await clock.sleep(until: first, tolerance: nil) } catch { return false }
+          guard clock.now < limit, await check() else {
+            finish(nil)
+            return false
           }
-        } catch { return }
+          return true
+        }
+      }
+      // The main actor may still be busy with the check when the final deadline arrives.
+      let timer = Task {
+        do { try await clock.sleep(until: limit, tolerance: nil) } catch { return }
         finish(nil)
+        decision?.cancel()
       }
       Task.detached {
         let facts = await measure(url)
         active.withValue { $0 -= 1 }
-        timer.cancel()
+        defer {
+          timer.cancel()
+          decision?.cancel()
+        }
+        if clock.now >= first {
+          guard let decision, clock.now < limit, await decision.value, clock.now < limit else {
+            finish(nil)
+            return
+          }
+        }
         finish(facts)
       }
     }

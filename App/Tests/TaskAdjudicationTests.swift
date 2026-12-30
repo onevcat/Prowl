@@ -983,6 +983,52 @@ struct TaskAdjudicationTests {
 
 struct TaskFactTests {
   @MainActor
+  @Test(arguments: [false, true])
+  func aReportWaitsForTheExtensionDecision(allowed: Bool) async {
+    await checkDelayedDecision(git: 330, decision: 380, allowed: allowed, expected: allowed ? .complete : .timeout)
+  }
+
+  @MainActor
+  @Test(arguments: [330, 475])
+  func aDelayedDecisionCannotHoldTheFinalDeadline(git: Int) async {
+    await checkDelayedDecision(git: git, decision: 550, allowed: true, expected: .timeout)
+  }
+
+  @MainActor
+  private func checkDelayedDecision(git: Int, decision: Int, allowed: Bool, expected: TaskFactReader.Outcome) async {
+    let clock = TestClock()
+    let start = clock.now
+    let (starts, started) = AsyncStream<Void>.makeStream()
+    defer { started.finish() }
+    let reports = LockIsolated<[TaskFactReader.Outcome]>([])
+    var reader = TaskFactReader()
+    reader.report = { outcome, _ in reports.withValue { $0.append(outcome) } }
+    reader.measure = { _ in
+      started.yield()
+      try? await clock.sleep(until: start.advanced(by: .milliseconds(git)))
+      return .init(facts: .init(head: "abc", changedFiles: 0))
+    }
+    let sample = Task {
+      await reader.reading(
+        FileManager.default.temporaryDirectory,
+        canExtend: {
+          try? await clock.sleep(until: start.advanced(by: .milliseconds(decision)))
+          return allowed
+        }, clock: clock)
+    }
+    var events = starts.makeAsyncIterator()
+    _ = await events.next()
+    await clock.advance(by: .milliseconds(350))
+    #expect(reports.value.isEmpty)
+    await clock.advance(by: .milliseconds(90))
+    #expect(reports.value == [expected])
+    await clock.advance(by: .milliseconds(120))
+    let result = await sample.value
+    #expect(result.facts.head == (expected == .complete ? "abc" : nil))
+    #expect(reports.value == [expected])
+  }
+
+  @MainActor
   @Test func extendedSamplesStillTimeOutAndShareTheFourSlots() async {
     let clock = TestClock()
     let (responses, completion) = AsyncStream<TaskFacts>.makeStream()
