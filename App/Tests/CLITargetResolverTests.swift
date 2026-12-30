@@ -66,6 +66,20 @@ struct CLITargetResolverTests {
     #expect(numericTarget.worktreeID == "numeric-worktree")
   }
 
+  @Test func aDifferentPathOfTheFolderNamesTheWorktree() throws {
+    let name = "prowl-spelling-\(UUID().uuidString)"
+    try FileManager.default.createDirectory(atPath: "/tmp/" + name, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(atPath: "/tmp/" + name) }
+    let paneID = UUID()
+    let snapshot = makeSnapshot(
+      worktreeID: name, worktreeName: "main", tab: (id: UUID(), handle: 1), panes: [(id: paneID, handle: 1)],
+      focusedPaneID: paneID)
+    let resolver = TargetResolver { snapshot }
+    for selector in [TargetSelector.worktree("/private/tmp/" + name), .auto("/private/tmp/" + name)] {
+      #expect(try resolvedTarget(from: resolver.resolve(selector)).worktreeID == name)
+    }
+  }
+
   @Test func lifecycleResolverRoutesOnlyTabsAndPanes() throws {
     let tabID = UUID()
     let paneID = UUID()
