@@ -160,7 +160,9 @@ extension CoordinationStore {
       """, [missionID]
     ).compactMap { try dispatch(id: $0[0]) }
     return try (tasks + children).compactMap { item in
-      guard let binding = item.binding, let task = binding.task, task.decision != .cancelled else { return nil }
+      guard let binding = item.binding, let task = binding.task, task.decision != .cancelled,
+        task.decision != .merged
+      else { return nil }
       let isBrief = task.mission == missionID && task.isBrief == true
       guard !isBrief || item.record.id == brief?.record.id else { return nil }
       let isFinished = item.record.state == .completed

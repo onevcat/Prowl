@@ -1038,3 +1038,5 @@ Mission runs normally; a drill-down does not leave the view.
   [044](044-mission-activity.md).
 - Updated 2026-12-30: Link only results waiting directly for a person to a unique open PR or MR.
   A supervisor still decides on its own results. See [047](047-mission-report-pull-request.md).
+- Updated 2026-12-30: A verified merge can settle a result waiting directly for the person. Supervisors
+  still decide their own briefs. See [048](048-mission-close-after-merge.md).

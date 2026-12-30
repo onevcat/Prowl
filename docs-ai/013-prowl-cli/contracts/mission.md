@@ -73,7 +73,7 @@ any state. Any caller can read.
   `pane_id` is present only for a `live` or `unconfirmed` member.
 - `tasks` has each brief and each task of the Mission, the oldest first. `brief` is true for the work that the
   parent gave to the lead. `member` is absent when the holder is not a member. `submission` and `decision`
-  (`accepted` or `cancelled`) are absent until they exist. `resuming` is `true` for an `interrupted` task whose member
+  (`accepted`, `cancelled` or `merged`) are absent until they exist. `resuming` is `true` for an `interrupted` task whose member
   starts again now and continues it: do not give this work again. It is absent when the member did not come back.
 - `progress` has the `time` and the `text` of the last progress report. It is absent before the first one.
 - `workflow_panes` has the open panes of the workflow runs that a member started, and `member` is that member. Such a

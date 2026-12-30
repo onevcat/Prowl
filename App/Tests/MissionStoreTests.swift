@@ -517,6 +517,24 @@ struct MissionStoreTests {
     }
   }
 
+  @Test func version10KeepsItsMissionsAndRejectsFutureFormats() throws {
+    defer { cleanUp() }
+    do {
+      let store = try CoordinationStore(baseDirectory: root)
+      let started = try store.registerMission(registration("m1", makeWorktree("one")))
+      let lead = try #require(started.lead)
+      try store.bind(lead, to: UUID(), agentID: "a-lead")
+      try store.database.run("PRAGMA user_version = 10")
+    }
+    do {
+      let store = try CoordinationStore(baseDirectory: root)
+      #expect(try store.database.run("PRAGMA user_version") == [["11"]])
+      #expect(try store.mission(id: "m1")?.state == .interrupted)
+      try store.database.run("PRAGMA user_version = 12")
+    }
+    #expect(throws: CoordinationStore.Failure.self) { try CoordinationStore(baseDirectory: root) }
+  }
+
   @Test func version8GainsMissionsAndKeepsItsRows() throws {
     defer { cleanUp() }
     do {
@@ -526,7 +544,7 @@ struct MissionStoreTests {
       try store.database.run("PRAGMA user_version = 8")
     }
     let store = try CoordinationStore(baseDirectory: root)
-    #expect(try store.database.run("PRAGMA user_version") == [["10"]])
+    #expect(try store.database.run("PRAGMA user_version") == [["11"]])
     #expect(try store.agent(id: "a")?.state == .gone)
     _ = try store.registerMission(registration("m1", makeWorktree("one")))
   }

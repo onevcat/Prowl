@@ -88,7 +88,9 @@ A submitted read includes `submission`, `summary`, `outcome` and `facts`. Absent
 `head` or `changed_files` in facts means unknown. The changed file count includes
 untracked files. In a Mission, `facts.working` names the other members that worked at that moment, and
 `facts.open_work` lists the [open work](mission.md) of a forced report. Decisions return the read shape plus `replayed`. A settled task
-has `decision` equal to `accepted` or `cancelled`. Cancel requires the submission
+has `decision` equal to `accepted`, `cancelled` or `merged`. Only a [Mission brief](mission.md)
+can end with `merged`. The merge settled the reported revision without human acceptance.
+Cancel requires the submission
 exactly when one exists. It preserves a submitted receipt and ends a pending wait
 as abandoned. A return reads a nonblank UTF-8 reason of at most 32 KiB from
 stdin. The pending read includes `reason` and the new assignment. The next
