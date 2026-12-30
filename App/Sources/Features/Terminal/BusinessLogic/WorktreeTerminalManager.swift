@@ -1250,6 +1250,7 @@ final class WorktreeTerminalManager {
     state.isSelected = { [weak self] in
       self?.selectedWorktreeID == worktree.id
     }
+    state.onPersonInput = { [weak heldMessages] in heldMessages?.personEdited($0) }
     state.missionPaneRole = { [weak missionList] in missionList?.panes[$0] }
     state.onNotificationReceived = { [weak self] surfaceID, title, body, isViewed in
       self?.emit(

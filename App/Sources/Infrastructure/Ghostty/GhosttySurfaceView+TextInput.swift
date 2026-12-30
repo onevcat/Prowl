@@ -154,10 +154,16 @@ extension GhosttySurfaceView: NSTextInputClient {
     return true
   }
 
+  /// Clearing a draft can send several keys. Only the synchronous key event belongs to the delivery.
+  func withInputOrigin(_ origin: TerminalInputOrigin, send: () -> Bool) -> Bool {
+    let previous = isAutomaticSubmit
+    isAutomaticSubmit = origin == .automated
+    defer { isAutomaticSubmit = previous }
+    return send()
+  }
+
   @discardableResult
   func submitLine(origin: TerminalInputOrigin = .interactive) -> Bool {
-    isAutomaticSubmit = origin == .automated
-    defer { isAutomaticSubmit = false }
     let timestamp = ProcessInfo.processInfo.systemUptime
     let windowNumber = window?.windowNumber ?? 0
     guard
@@ -188,9 +194,11 @@ extension GhosttySurfaceView: NSTextInputClient {
     else {
       return false
     }
-    keyDown(with: keyDownEvent)
-    keyUp(with: keyUpEvent)
-    return true
+    return withInputOrigin(origin) {
+      keyDown(with: keyDownEvent)
+      keyUp(with: keyUpEvent)
+      return true
+    }
   }
 
   // MARK: - CLI key token delivery

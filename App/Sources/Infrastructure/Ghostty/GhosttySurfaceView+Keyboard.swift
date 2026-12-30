@@ -500,6 +500,8 @@ extension GhosttySurfaceView {
         keyCode: event.keyCode, modifiers: event.modifierFlags, text: finalText)
       {
         recordEditingActivity()
+      } else if !isAutomaticSubmit {
+        onPersonInput?()
       }
       recordLocalDraft {
         $0.pressed(
