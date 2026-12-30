@@ -83,8 +83,8 @@ struct NewMissionView: View {
       VStack(alignment: .leading, spacing: 12) {
         if let worktree = store.currentWorktree {
           Picker("Where", selection: $store.usesCurrentWorktree) {
-            Text("Let It Decide").tag(false)
-            Text("Only “\(worktree.name)”").tag(true)
+            Text("Let the Coordinator Decide").tag(false)
+            Text("Only “\(worktree.shortName)”").tag(true)
           }
           .fixedSize()
           .help("Let a coordinator choose the worktrees, or start one Mission in the worktree that you look at")

@@ -15,6 +15,9 @@ nonisolated struct NewMissionWorktree: Equatable, Sendable {
   let name: String
   let path: String
   let root: String
+
+  /// For the menu, which does not cut a long branch.
+  var shortName: String { name.count > 40 ? "\(name.prefix(24))…\(name.suffix(15))" : name }
 }
 
 /// One Mission in the worktree that the person looks at. Its lead gets the text, and no coordinator starts.
@@ -148,7 +151,7 @@ struct NewMissionFeature {
     case openProfileSettings
   }
 
-  private enum CancelID { case check, network }
+  private nonisolated enum CancelID { case check, network }
 
   @Dependency(TerminalClient.self) private var terminalClient
   @Dependency(\.dismiss) private var dismiss

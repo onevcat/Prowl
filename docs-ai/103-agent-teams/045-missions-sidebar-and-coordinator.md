@@ -182,7 +182,7 @@ socket values of [below](#commands-without-a-question), by the check of the laun
 
 - **Coordinator:** the Agent Profile. The sheet starts with the last one used here. It lists only Profiles whose
   sessions Prowl can continue. With none, the sheet says why and opens the settings of the Profiles.
-- **Where:** "Let It Decide" with the list of repositories, all selected; or the current worktree. The second one starts
+- **Where:** "Let the Coordinator Decide" with the list of repositories, all selected; or the current worktree. The second one starts
   one Mission with a lead there and no coordinator, and the profile is the one of the lead. If a Mission uses this
   worktree, Start is disabled and the line names that Mission.
   The Mission has the first line of the text as its name, and the person as its parent. The sheet waits until the lead has

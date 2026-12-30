@@ -226,6 +226,9 @@ struct NewMissionFeatureTests {
     #expect(form.request == nil && form.canStart && form.codexProfiles.isEmpty)
     #expect(form.lead == .init(text: form.text, profileID: other.id.uuidString, worktreeID: "/a/w/"))
     #expect(form.lead?.name == "Fix it")
+    let long = NewMissionWorktree(id: "", name: "feature/" + String(repeating: "x", count: 60) + "-2", path: "", root: "")
+    #expect(long.shortName.count <= 40 && long.shortName.hasPrefix("feature/") && long.shortName.hasSuffix("-2"))
+    #expect(Self.worktree.shortName == "fix")
     // The repositories are the limit of a coordinator.
     form.excluded = ["/a", "/b"]
     #expect(form.canStart)
@@ -244,9 +247,9 @@ struct NewMissionFeatureTests {
       $0.lacksNetwork = { profiles, worktree in profiles == [Self.codex] && worktree == Self.worktree }
     }
     for isWorktree in [true, false] {
-      await store.send(.newMission(.presented(.binding(.set(\.usesCurrentWorktree, isWorktree)))))
-      await store.receive(\.newMission.presented.checked)
-      await store.receive(\.newMission.presented.networkChecked)
+      // The two checks can end in each order.
+      await store.send(.newMission(.presented(.binding(.set(\.usesCurrentWorktree, isWorktree))))).finish()
+      await store.skipReceivedActions(strict: false)
       let form = store.state.newMission
       #expect(form?.worktreeUser == (isWorktree ? "Old" : nil) && form?.canStart == !isWorktree)
       #expect(form?.asksTrust == isWorktree && form?.lacksNetwork == isWorktree)
