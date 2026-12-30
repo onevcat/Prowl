@@ -18,21 +18,23 @@ final class CoordinatorLauncher {
   static let allowedCommands = MissionLauncher.allowedCommands + ["prowl worktree list", "prowl profiles list"]
 
   private let store: CoordinationStore
+  private let pendingWrites: CoordinationPendingWrites
   private let environment: Environment
   /// The pane of the last start of each coordinator, by the ID of its row. No pane survives a quit.
   private var panes: [String: UUID] = [:]
 
   var profiles: @MainActor () -> [AgentProfile] { environment.profiles }
 
-  init(store: CoordinationStore, environment: Environment) {
+  init(store: CoordinationStore, pendingWrites: CoordinationPendingWrites, environment: Environment) {
     self.store = store
+    self.pendingWrites = pendingWrites
     self.environment = environment
   }
 
   /// Throws only when it saved nothing. Each later problem is in the result, and its row can start again.
   func start(_ request: NewMissionRequest, inBackground: Bool = false) async throws -> NewMissionCoordinator {
     let profile = try check(request)
-    return try await launch(store.registerCoordinator(request), profile: profile, inBackground: inBackground)
+    return await launch(try store.registerCoordinator(request), profile: profile, inBackground: inBackground)
   }
 
   /// Starts a new agent for a row whose start failed, and closes the pane of the failed one.
@@ -44,7 +46,7 @@ final class CoordinatorLauncher {
     let profile = try check(request)
     let coordinator = try store.retryCoordinator(id, with: request)
     if let pane = panes.removeValue(forKey: id) { environment.closePane(pane) }
-    return try await launch(coordinator, profile: profile, inBackground: inBackground)
+    return await launch(coordinator, profile: profile, inBackground: inBackground)
   }
 
   private func check(_ request: NewMissionRequest) throws -> AgentProfile {
@@ -60,7 +62,7 @@ final class CoordinatorLauncher {
 
   private func launch(
     _ coordinator: NewMissionCoordinator, profile: AgentProfile, inBackground: Bool
-  ) async throws -> NewMissionCoordinator {
+  ) async -> NewMissionCoordinator {
     var prepared: CLIProfileLaunchRequest?
     var opened: TabResolvedTarget?
     do {
@@ -92,12 +94,16 @@ final class CoordinatorLauncher {
       }
       try store.bindCoordinator(coordinator.id, agentID: agentID)
       panes[coordinator.id] = pane
+      return coordinator.with(state: .starting, agentID: agentID)
     } catch {
       if let prepared { environment.launch.cancelPreparation(prepared) }
       if let opened { environment.launch.rollback(opened) }
-      let message = MissionCommandHandler.failure(error).error.message
-      try store.failCoordinator(coordinator.id, .launch(message))
+      let failure = NewMissionCoordinator.Failure.launch(MissionCommandHandler.failure(error).error.message)
+      // No pane is left that could end this start, so a lock must not lose the failure.
+      pendingWrites.save(
+        id: "coordinator:" + coordinator.id, onFailure: "Could not save the failed start of a coordinator."
+      ) { [store] in try store.failCoordinator(coordinator.id, failure) }
+      return coordinator.with(state: .interrupted, failure: failure)
     }
-    return try store.coordinator(id: coordinator.id)
   }
 }

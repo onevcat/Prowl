@@ -1,5 +1,6 @@
 import Foundation
 import ProwlCLIShared
+import SQLite3
 import Testing
 
 @testable import Prowl
@@ -102,6 +103,30 @@ struct CoordinatorLauncherTests {
     #expect(next.id == failed.id && next.state == .starting && next.failure == nil && next.agentID != nil)
     #expect(team.launches.last?.firstText?.hasSuffix("Long text") == true)
     #expect(try team.store.newMissionCoordinators().count == 1)
+  }
+
+  /// Another process holds the lock of the database while the launch runs and fails.
+  @Test func aLockAtAFailedStartDoesNotKeepTheRowInItsStart() async throws {
+    let team = try MissionTeamFixture()
+    team.holdsPreparations = true
+    let start = Task { try await self.start(team, text: "Long text") }
+    for _ in 0..<1_000 where !team.isPreparing { await Task.yield() }
+    try #require(team.isPreparing)
+    var other: OpaquePointer?
+    #expect(sqlite3_open(team.root.appending(path: "state/coordination.sqlite").path, &other) == SQLITE_OK)
+    defer { sqlite3_close(other) }
+    #expect(sqlite3_exec(other, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK)
+    team.finishPreparation(succeeds: true)
+    let failed = try await start.value
+    #expect(failed.state == .interrupted && failed.failure != nil && team.openPanes.isEmpty)
+    #expect(sqlite3_exec(other, "ROLLBACK", nil, nil, nil) == SQLITE_OK)
+    #expect(try team.store.coordinator(id: failed.id).state == .starting)
+
+    team.holdsPreparations = false
+    team.dispatches.pendingWrites.retry()
+    #expect(try team.store.coordinator(id: failed.id) == failed)
+    #expect(try await #require(team.coordinators).retry(failed.id).state == .starting)
+    #expect(try team.store.newMissionCoordinators().map(\.request.text) == ["Long text"])
   }
 
   @Test func aNewStartClosesThePaneOfTheFailedOneAndCanHaveANewText() async throws {

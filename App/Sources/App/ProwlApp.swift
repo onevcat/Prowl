@@ -859,7 +859,7 @@ struct ProwlApp: App {
     store: CoordinationStore, appStore: StoreOf<AppFeature>, terminalManager: WorktreeTerminalManager
   ) -> CoordinatorLauncher {
     CoordinatorLauncher(
-      store: store,
+      store: store, pendingWrites: terminalManager.agentDispatchStore.pendingWrites,
       environment: .init(
         profiles: {
           @Shared(.userGlobalSettings) var settings
@@ -906,10 +906,10 @@ struct ProwlApp: App {
           return resolveCLITabCreationTarget(reference, worktrees: contexts)
         },
         worktree: { resolveCLITerminalWorktree(id: $0, repositories: Array(appStore.state.repositories.repositories)) },
-        createWorktree: { input, context in
+        createWorktree: { input, context, check in
           // The first tab is a shell. As with `worktree create`, it belongs to the caller. The panes of members do not.
           await PaneMaker.$current.withValue(missionGuard.paneMaker(context)) {
-            await worktrees.handle(envelope: CommandEnvelope(output: .json, command: .worktreeCreate(input)))
+            await worktrees.create(input, check: check)
           }
         },
         resolvePane: { pane in
@@ -929,10 +929,6 @@ struct ProwlApp: App {
         report: { try await tasks.report($0, pane: $1, isForced: $2) },
         reachesOnlyProwl: { pane in
           terminalManager.activeWorktreeStates.contains { $0.surfaceView(for: pane)?.reachesOnlyProwl == true }
-        },
-        repositoryRoot: { reference in
-          let repositories = WorktreeCommandHandler.repositoryReferences(in: appStore.state.repositories)
-          return try? WorktreeCommandHandler.resolveRepository(reference, in: repositories).get().path
         },
         closer: makeMissionCloser(terminalManager) { [weak appStore] in appStore }),
       sessions: .init(

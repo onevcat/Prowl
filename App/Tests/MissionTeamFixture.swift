@@ -277,6 +277,7 @@ final class MissionTeamFixture {
   }
 
   /// Ends the oldest preparation.
+  var isPreparing: Bool { !preparations.isEmpty }
   func finishPreparation(succeeds: Bool) { preparations.removeFirst().resume(returning: succeeds) }
 
   // MARK: - State
@@ -347,7 +348,7 @@ final class MissionTeamFixture {
 
   private func makeCoordinators() -> CoordinatorLauncher {
     CoordinatorLauncher(
-      store: store,
+      store: store, pendingWrites: dispatches.pendingWrites,
       environment: .init(
         profiles: { [unowned self] in [profile] }, folder: { [unowned self] in target(worktrees[0]) },
         launch: launchEnvironment(), closePane: { [unowned self] in close($0) }))
@@ -429,14 +430,13 @@ final class MissionTeamFixture {
             .map { .success(target($0)) } ?? .failure(.notFound(reference))
         },
         worktree: { [unowned self] id in worktrees.first { $0.id == id } },
-        createWorktree: { [unowned self] _, _ in makeNewWorktree() },
+        createWorktree: { [unowned self] _, _, check in makeNewWorktree(check) },
         resolvePane: { try? resolvePane($0.uuidString).get() },
         currentBinding: { [unowned self] in try binding($0) },
         trustQuestion: { [unowned self] _, _ in trustQuestion },
         assign: { await dispatch.assign($0, issue: $1) },
         report: { try await taskHandler.report($0, pane: $1, isForced: $2) },
-        reachesOnlyProwl: { [unowned self] _ in reachesOnlyProwl },
-        repositoryRoot: { [unowned self] in $0 == "repo" ? repository : nil }, closer: closer, clock: clock),
+        reachesOnlyProwl: { [unowned self] _ in reachesOnlyProwl }, closer: closer, clock: clock),
       sessions: .init(
         resume: { [unowned self] in
           _ = $2
@@ -649,8 +649,9 @@ final class MissionTeamFixture {
     }
   }
 
-  private func makeNewWorktree() -> CommandResponse {
+  private func makeNewWorktree(_ check: (_ root: String) throws -> Void) -> CommandResponse {
     do {
+      try check(repository)
       let worktree = try makeWorktree("new-\(createdWorktrees.count)")
       worktrees.append(worktree)
       createdWorktrees.append(worktree.location.path)
@@ -662,6 +663,8 @@ final class MissionTeamFixture {
               id: worktree.id, name: worktree.name, path: worktree.location.path,
               rootPath: worktree.repositoryLocation.path, kind: .git),
             baseRef: nil, warnings: [])))
+    } catch let failure as CommandFailure {
+      return CommandResponse(ok: false, command: "worktree.create", schemaVersion: "", error: failure.error)
     } catch {
       return CommandResponse(
         ok: false, command: "worktree.create", schemaVersion: "", error: .init(code: "X", message: "x"))

@@ -10,7 +10,11 @@ final class MissionTeamCommands {
     /// A worktree by its ID, path or name.
     var resolveWorktree: @MainActor (String) -> Result<TabResolvedTarget, TargetResolverError>
     var worktree: @MainActor (Worktree.ID) -> Worktree?
-    var createWorktree: @MainActor (WorktreeCreateInput, CLICommandContext) async -> CommandResponse
+    /// Calls `check` with the root of the repository before it makes the worktree.
+    var createWorktree:
+      @MainActor (
+        WorktreeCreateInput, CLICommandContext, _ check: @escaping @MainActor @Sendable (_ root: String) throws -> Void
+      ) async -> CommandResponse
     var resolvePane: @MainActor (UUID) -> TabResolvedTarget?
     var currentBinding: @MainActor (TabResolvedTarget) throws -> AgentDispatchBinding
     /// The folder trust question that can stop a launch of the Profile in the worktree.
@@ -22,8 +26,6 @@ final class MissionTeamCommands {
     var report: @MainActor (TaskInput, CallerPane, _ isForced: Bool) async throws -> DispatchCompleteCommandPayload
     /// The agent in this pane has no network. A resumed session gets no card, but it can ask for it.
     var reachesOnlyProwl: @MainActor (UUID) -> Bool = { _ in false }
-    /// The root of the repository that `--new-worktree` names. Nil: `createWorktree` gives the refusal.
-    var repositoryRoot: @MainActor (String) -> String? = { _ in nil }
     var closer: MissionCloser
     var clock: any Clock<Duration> = ContinuousClock()
   }
@@ -78,9 +80,6 @@ final class MissionTeamCommands {
     }
     // Before a new worktree is made. The registration checks all of it again.
     try store.checkStart(parent: parent)
-    if case .new(let request) = input.place, let root = environment.repositoryRoot(request.repository) {
-      try store.checkRepository(root, parent: parent)
-    }
 
     var warnings: [MissionWarning] = []
     var created: String?
@@ -91,7 +90,13 @@ final class MissionTeamCommands {
       target = try environment.resolveWorktree(pane.worktreeID).get()
     case .existing(let reference): target = try environment.resolveWorktree(reference).get()
     case .new(let request):
-      let response = await environment.createWorktree(request, context)
+      let response = await environment.createWorktree(request, context) { [store] root in
+        do {
+          try store.checkRepository(root, parent: parent)
+        } catch {
+          throw Self.failure(error)
+        }
+      }
       if let error = response.error { throw CommandFailure(error) }
       guard let data = response.data, let value = try? data.decode(as: WorktreeCreateCommandPayload.self) else {
         throw CommandFailure(CLIErrorCode.worktreeCreateFailed, "The new worktree has no usable result.")
