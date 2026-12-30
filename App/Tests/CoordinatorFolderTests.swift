@@ -55,6 +55,38 @@ struct CoordinatorFolderTests {
     #expect(makeFeature(exists: true).shownEntries(entries).map(\.path) == [project.id])
   }
 
+  @Test(.dependencies, arguments: [true, false]) func anAddDoesNotSaveOrSelectTheFolder(interactive: Bool) async {
+    let existing = URL(fileURLWithPath: "/tmp/existing")
+    let fixture = BackgroundAddFixture(savedFolders: [existing])
+    var state = makeState([project])
+    state.selection = .repository(project.id)
+    state.isInitialLoadComplete = true
+    state.snapshotPersistencePhase = .active
+    let store = fixture.makeStore(initialState: state)
+    store.dependencies.coordinatorFolder = CoordinatorFolderClient(exists: { true })
+
+    // The add of a background request with resolved entries goes past the resolution.
+    let id = UUID()
+    let folderEntry = PersistedRepositoryEntry(path: folder.id, kind: .git)
+    let added = PersistedRepositoryEntry(path: "/tmp/added", kind: .plain)
+    if interactive {
+      await store.send(.repositoryManagement(.openRepositories([ProwlPaths.coordinatorDirectory])))
+    } else {
+      await store.send(.repositoryManagement(.addRepositoryEntriesInBackground(requestID: id, [folderEntry, added])))
+    }
+    await store.receive(\.repositoryManagement.openRepositoriesFinished)
+    await store.finish()
+
+    #expect(fixture.savedPaths == ["/tmp/existing"] + (interactive ? [] : ["/tmp/added"]))
+    #expect(store.state.alert == nil)
+    #expect(store.state.selection != .repository(folder.id))
+    #expect(store.state.repositories.ids.contains(folder.id))
+    if !interactive {
+      let plain = PersistedRepositoryEntry(path: folder.id, kind: .plain)
+      #expect(store.state.backgroundRepositoryAddOutcomes[id]?.map(\.status) == [.alreadyAdded(plain), .added(added)])
+    }
+  }
+
   @Test(.dependencies) func theSnapshotIsSavedWithoutTheFolder() async {
     let saved = LockIsolated<[[Repository]]>([])
     let store = TestStore(initialState: RepositoriesFeature.State()) {
@@ -83,7 +115,8 @@ struct CoordinatorFolderTests {
       $0.coordinatorFolder = CoordinatorFolderClient(exists: { exists })
     }
     store.exhaustivity = .off
-    await store.send(.repositorySnapshotLoaded([project]))
+    // An earlier version could save the folder that a person added by hand.
+    await store.send(.repositorySnapshotLoaded([project, folder]))
     #expect(Array(store.state.repositories.ids) == [project.id] + (exists ? [folder.id] : []))
     #expect(store.state.repositoryRoots == [project.location])
     await store.skipReceivedActions()
@@ -113,6 +146,20 @@ struct CoordinatorFolderTests {
     #expect(!state.isShowingShelf)
     let empty = CommandPaletteFeature.commandPaletteItems(from: makeState([]))
     #expect(CommandPaletteFeature.commandPaletteItems(from: state).map(\.id) == empty.map(\.id))
+  }
+
+  @Test func thePaletteHasNoProjectCommandsForTheFolder() {
+    var state = makeState([project, folder])
+    state.selection = .repository(project.id)
+    let ofProject = CommandPaletteFeature.commandPaletteItems(from: state).map(\.kind)
+    #expect(ofProject.contains(.revealInSidebar))
+    #expect(ofProject.contains(.openRepositorySettings(project.id)))
+
+    state.selection = .repository(folder.id)
+    let ofFolder = CommandPaletteFeature.commandPaletteItems(from: state).map(\.kind)
+    #expect(!ofFolder.contains(.revealInSidebar))
+    #expect(!ofFolder.contains(.openRepositorySettings(folder.id)))
+    #expect(ofFolder.contains(.changeFocusedTabIcon(folder.id)))
   }
 
   @Test func theListsOfPanesHaveTheFolderAtTheEnd() {

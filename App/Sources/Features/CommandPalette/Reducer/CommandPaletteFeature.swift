@@ -287,7 +287,7 @@ struct CommandPaletteFeature {
         )
       )
     }
-    if repositories.selectedWorktreeID == nil, repositories.selectedRepository != nil {
+    if repositories.selectedWorktreeID == nil, repositories.selectedRepository?.isCoordinatorFolder == false {
       // A selected folder or workspace can be revealed in its group (docs-ai 086).
       items.append(revealInSidebarCommandItem())
     }
@@ -328,7 +328,7 @@ struct CommandPaletteFeature {
     } else if worktreeActionTargetID != nil {
       items.append(contentsOf: ghosttyCommandItems(ghosttyCommands))
     }
-    if let repository = activeRepository(in: repositories) {
+    if let repository = activeRepository(in: repositories), !repository.isCoordinatorFolder {
       items.append(contentsOf: activeRepositoryItems(for: repository))
     }
     items.append(

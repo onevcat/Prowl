@@ -525,15 +525,20 @@ extension RepositoriesFeature {
     }
   }
 
-  /// Saves the resolved entries in one change of the saved list.
+  /// Saves the resolved entries in one change of the saved list. The folder of the coordinators is a project
+  /// already, so it is not saved.
   func saveRepositoryAdds(_ resolutions: [RepositoryAddResolution]) async -> [RepositoryAddOutcome] {
-    let entries = resolutions.compactMap(\.entry)
+    let entries = resolutions.compactMap(\.entry).filter { !Repository.isCoordinatorFolder($0.path) }
     let update = await repositoryPersistence.updateRepositoryEntries { savedEntries in
       entries.isEmpty ? nil : RepositoryEntryNormalizer.normalize(savedEntries + entries)
     }
     return resolutions.map { resolution in
       guard let entry = resolution.entry else {
         return RepositoryAddOutcome(requestedPath: resolution.requestedPath, status: resolution.failure ?? .invalid)
+      }
+      guard !Repository.isCoordinatorFolder(entry.path) else {
+        let folder = PersistedRepositoryEntry(path: Repository.coordinatorFolder.id, kind: .plain)
+        return RepositoryAddOutcome(requestedPath: resolution.requestedPath, status: .alreadyAdded(folder))
       }
       if let saveError = update.saveError {
         return RepositoryAddOutcome(

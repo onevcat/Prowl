@@ -100,7 +100,9 @@ extension RepositoriesFeature {
 
     case .repositorySnapshotLoaded(let snapshot):
       let repositories = snapshot.map { snapshot in
-        remoteFoldersEnabled ? snapshot : snapshot.filter { !RepositoryLocation.hasRemoteForm($0.id) }
+        snapshot.filter {
+          (remoteFoldersEnabled || !RepositoryLocation.hasRemoteForm($0.id)) && !$0.isCoordinatorFolder
+        }
       }
       guard let repositories, !repositories.isEmpty else {
         return .none
@@ -110,8 +112,7 @@ extension RepositoriesFeature {
       let previousSelection = state.selectedWorktreeID
       let previousSelectedWorktree = state.worktree(for: previousSelection)
       // The snapshot does not have it: a missing folder makes the whole snapshot invalid.
-      let shownRepositories =
-        repositories.filter { !$0.isCoordinatorFolder } + [coordinatorFolder.repository].compactMap(\.self)
+      let shownRepositories = repositories + [coordinatorFolder.repository].compactMap(\.self)
       let incomingRepositories = IdentifiedArray(uniqueElements: shownRepositories)
       let repositoriesChanged = incomingRepositories != state.repositories
       _ = applyRepositories(
