@@ -95,7 +95,7 @@ extension RepositoriesFeature.State {
     // entries file reconciles repos back to zero — without this a zero-repo
     // launch with "Default View = Shelf" would stick on an empty Shelf instead
     // of falling back to Normal.
-    isShelfActive && !repositories.isEmpty
+    isShelfActive && !listedRepositories.isEmpty
   }
 
   var topSegment: TopSegment {
@@ -167,7 +167,7 @@ extension RepositoriesFeature.State {
   /// entry from `.plain` to `.git` and discover its worktrees.
   func plainRepositoryRootsForInfoWatcher() -> [URL] {
     repositories
-      .filter { $0.kind == .plain && !$0.isWorkspace }
+      .filter { $0.kind == .plain && !$0.isWorkspace && !$0.isCoordinatorFolder }
       .compactMap { $0.location.localURL }
   }
 
@@ -442,13 +442,23 @@ extension RepositoriesFeature.State {
       ordered.append(root)
     }
     if ordered.isEmpty {
-      ordered = repositories.map(\.location.standardized)
+      ordered = listedRepositories.map(\.location.standardized)
     }
     return ordered
   }
 
   func orderedRepositoryIDs() -> [Repository.ID] {
     orderedRepositoryRoots().map(\.id)
+  }
+
+  /// For the lists of panes and of their notifications. They have the folder of the coordinators too, at the end.
+  func orderedRepositoryIDsWithCoordinators() -> [Repository.ID] {
+    orderedRepositoryIDs() + repositories.filter(\.isCoordinatorFolder).map(\.id)
+  }
+
+  /// The projects of the person, without the folder of the coordinators.
+  var listedRepositories: [Repository] {
+    repositories.filter { !$0.isCoordinatorFolder }
   }
 
   func repositoryID(for worktreeID: Worktree.ID?) -> Repository.ID? {
@@ -782,7 +792,7 @@ enum WorktreeListFooter: Equatable {
 
 extension RepositoriesFeature.State {
   var canEnterShelf: Bool {
-    repositories.contains(where: { $0.kind == .plain }) || !orderedWorktreeRows().isEmpty
+    listedRepositories.contains(where: { $0.kind == .plain }) || !orderedWorktreeRows().isEmpty
   }
 }
 

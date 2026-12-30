@@ -290,6 +290,40 @@ struct RepositoriesBackgroundAddTests {
     #expect(saved.value == [first, second])
   }
 
+  /// The folder of the coordinators is a project already, also for an entry that skips the resolution.
+  @Test(arguments: [true, false]) func anAddDoesNotSaveOrSelectTheFolderOfTheCoordinators(interactive: Bool) async {
+    let folder = Repository.coordinatorFolder
+    let fixture = BackgroundAddFixture(savedFolders: [existingFolder])
+    var state = loadedState(folders: [existingFolder])
+    state.selection = .repository(Self.path(existingFolder))
+    let store = fixture.makeStore(initialState: state)
+    store.dependencies.coordinatorFolder = CoordinatorFolderClient(exists: { true })
+    let requestID = UUID()
+
+    if interactive {
+      await store.send(.repositoryManagement(.openRepositories([ProwlPaths.coordinatorDirectory, firstFolder])))
+    } else {
+      let entries = [folder.id, Self.path(firstFolder)].map { PersistedRepositoryEntry(path: $0, kind: .plain) }
+      await store.send(.repositoryManagement(.addRepositoryEntriesInBackground(requestID: requestID, entries)))
+    }
+    await store.receive(\.repositoryManagement.openRepositoriesFinished)
+    await store.skipReceivedActions()
+    await store.finish()
+
+    #expect(fixture.savedPaths == [existingFolder, firstFolder].map(Self.path))
+    #expect(store.state.repositories.ids.contains(folder.id))
+    #expect(store.state.alert == nil)
+    // Open Folder selects the other folder of the same add.
+    #expect(store.state.selection == .repository(Self.path(interactive ? firstFolder : existingFolder)))
+    if !interactive {
+      #expect(
+        store.state.backgroundRepositoryAddOutcomes[requestID]?.map(\.status) == [
+          .alreadyAdded(PersistedRepositoryEntry(path: folder.id, kind: .plain)),
+          .added(PersistedRepositoryEntry(path: Self.path(firstFolder), kind: .plain)),
+        ])
+    }
+  }
+
   private func loadedState(folders: [URL]) -> RepositoriesFeature.State {
     var state = RepositoriesFeature.State()
     state.repositories = IdentifiedArray(uniqueElements: folders.map(Self.plainRepository))

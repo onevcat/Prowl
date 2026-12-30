@@ -288,8 +288,9 @@ func repositoryForWorktreeCreation(
       return nil
     }
   }
-  if state.repositories.count == 1,
-    let repository = state.repositories.first,
+  let listedRepositories = state.listedRepositories
+  if listedRepositories.count == 1,
+    let repository = listedRepositories.first,
     repository.capabilities.supportsWorktrees
   {
     return repository
