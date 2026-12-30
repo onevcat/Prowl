@@ -57,7 +57,7 @@ nonisolated enum CodexGitAllowance {
     guard canonical(gitDirectory) == "\(canonical(commonDirectory))/worktrees/\(name)",
       isRegistered(top: top, gitDirectory: gitDirectory)
     else { return [] }
-    // Without the hooks and the configuration, which Git uses outside of the sandbox too.
+    // Without the common hooks and the common configuration, which Git uses outside of the sandbox too.
     let shared = ["objects", "refs", "logs", "packed-refs", "packed-refs.lock", "packed-refs.new"]
       .map { "\(commonDirectory)/\($0)" }
     // Codex opens the target of a link.

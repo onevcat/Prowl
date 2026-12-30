@@ -446,7 +446,7 @@ list of the person, so it starts with all folders of that list.
 
 | Place | What becomes writable | What still fails or asks |
 |---|---|---|
-| A linked worktree | Its own Git folder. In the common folder: `objects`, `refs`, `logs` and `packed-refs` with its two temporary files | A change of the hooks or the configuration, `git gc`, and a branch that tracks a remote one. The card says to use `git switch --no-track -c`, or to ask |
+| A linked worktree | Its own Git folder. In the common folder: `objects`, `refs`, `logs` and `packed-refs` with its two temporary files | A change of the common hooks or the common configuration, `git gc`, and a branch that tracks a remote one. The card says to use `git switch --no-track -c`, or to ask |
 | The main checkout | The full `.git` folder | Nothing in this folder |
 
 The main checkout has its index and `HEAD` beside the hooks and the configuration, and Git makes a lock file for each of
@@ -465,8 +465,10 @@ network needs the commit too. In addition:
 - When a Codex profile makes the list of the person unclear, Prowl adds nothing.
 
 **The cost:** the person and Prowl run Git outside of the sandbox. In the main checkout, an agent can write a hook or a
-value of the configuration that Git then runs there. In a linked worktree it cannot, but it can change the file that names
-the common folder, and Git outside of the sandbox follows that file. No other repository and no network opens, and
+value of the configuration that Git then runs there. In a linked worktree the common hooks and
+the common configuration stay closed. Its own Git folder is open, and Git outside of the sandbox uses two files there:
+the one that names the common folder, and `config.worktree` when the repository has `extensions.worktreeConfig`. An agent
+can thus have the same effect there, but only for Git in this worktree. No other repository and no network opens, and
 a Codex that the person started by hand gets none of this.
 
 ## Open items
