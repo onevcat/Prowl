@@ -298,8 +298,10 @@ Archiving hides a worktree from the main list without deleting it.
   removes the remote branch if the checked-out commit matches the merged head.
 - **Kept archives:** the Archived Worktrees panel explains why Prowl kept a
   worktree. For example, the branch may have changed or Git may have failed.
-  Prowl checks again on the next repository scan at least an hour later, or
-  after a restart. You can still unarchive or delete the worktree yourself.
+  For a local worktree, Prowl checks again on the next repository scan at least
+  an hour later, or after a restart. Prowl cannot run these checks on remote
+  hosts, so remote archives never expire automatically. You can still unarchive
+  or delete a worktree yourself.
 
 The **main worktree cannot be archived.**
 
