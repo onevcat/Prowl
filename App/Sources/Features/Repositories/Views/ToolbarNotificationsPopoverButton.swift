@@ -67,6 +67,10 @@ struct ToolbarNotificationsPopoverButton: View {
     .onChange(of: hasItems) { _, hasItems in
       if !hasItems, groups.isEmpty { popovers.dismiss(.notifications) }
     }
+    // The request can be older than this button, which comes with the first terminal.
+    .onChange(of: needsYou?.shown, initial: true) { _, item in
+      if item != nil { popovers.showPinned(.notifications) }
+    }
     .onDisappear { popovers.dismiss(.notifications) }
   }
 }

@@ -21,6 +21,8 @@ struct WorktreeCommands: Commands {
 
   var body: some Commands {
     let repositories = store.repositories
+    // The keys go to the text field in the sidebar.
+    let isWriting = repositories.missions.isWriting
     let hasActiveWorktree =
       repositories.selectedTerminalWorktree != nil
       || (repositories.isShowingCanvas && !store.selectedCustomCommands.isEmpty)
@@ -39,7 +41,7 @@ struct WorktreeCommands: Commands {
         KeyboardShortcutModifier(shortcut: keyboardShortcut(for: AppShortcuts.CommandID.selectNextWorktree))
       )
       .help(helpText(title: "Select Next Worktree", commandID: AppShortcuts.CommandID.selectNextWorktree))
-      .disabled(orderedRows.isEmpty)
+      .disabled(orderedRows.isEmpty || isWriting)
       Button("Select Previous Worktree") {
         store.send(.repositories(.selectPreviousWorktree))
       }
@@ -47,7 +49,7 @@ struct WorktreeCommands: Commands {
         KeyboardShortcutModifier(shortcut: keyboardShortcut(for: AppShortcuts.CommandID.selectPreviousWorktree))
       )
       .help(helpText(title: "Select Previous Worktree", commandID: AppShortcuts.CommandID.selectPreviousWorktree))
-      .disabled(orderedRows.isEmpty)
+      .disabled(orderedRows.isEmpty || isWriting)
       Button("Back in Worktree History") {
         store.send(.repositories(.worktreeHistoryBack))
       }
@@ -55,7 +57,7 @@ struct WorktreeCommands: Commands {
         KeyboardShortcutModifier(shortcut: keyboardShortcut(for: AppShortcuts.CommandID.worktreeHistoryBack))
       )
       .help(helpText(title: "Back in Worktree History", commandID: AppShortcuts.CommandID.worktreeHistoryBack))
-      .disabled(!repositories.canNavigateWorktreeHistoryBackward)
+      .disabled(!repositories.canNavigateWorktreeHistoryBackward || isWriting)
       Button("Forward in Worktree History") {
         store.send(.repositories(.worktreeHistoryForward))
       }
@@ -63,10 +65,11 @@ struct WorktreeCommands: Commands {
         KeyboardShortcutModifier(shortcut: keyboardShortcut(for: AppShortcuts.CommandID.worktreeHistoryForward))
       )
       .help(helpText(title: "Forward in Worktree History", commandID: AppShortcuts.CommandID.worktreeHistoryForward))
-      .disabled(!repositories.canNavigateWorktreeHistoryForward)
+      .disabled(!repositories.canNavigateWorktreeHistoryForward || isWriting)
       Divider()
       ForEach(worktreeMenuEntries(orderedRows: orderedRows)) { entry in
         worktreeMenuButton(entry: entry)
+          .disabled(isWriting)
       }
       Divider()
       Button("Rename Branch…") {
@@ -150,7 +153,7 @@ struct WorktreeCommands: Commands {
       }
       .keyboardShortcut(.delete, modifiers: [.command, .shift])
       .help("Delete Worktree (\(deleteShortcut))")
-      .disabled(deleteWorktreeAction == nil)
+      .disabled(deleteWorktreeAction == nil || isWriting)
       Button("Confirm Worktree Action") {
         confirmWorktreeAction?()
       }

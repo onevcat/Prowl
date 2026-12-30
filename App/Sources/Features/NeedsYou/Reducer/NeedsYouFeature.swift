@@ -18,6 +18,13 @@ struct NeedsYouFeature {
     var confirming: Set<String> = []
     /// The versions that took over the draft or the refused answer of an older version.
     var renewed: Set<String> = []
+    /// The items with an open text field in a row of the Missions page (docs-ai 103.045). In the popover each field
+    /// is open.
+    var writing: Set<String> = []
+    /// The answers on their way from such a row. Only there a refusal opens the field, because it takes the focus.
+    var answeredInRow: Set<String> = []
+    /// The item that the popover must show. It stays until a popover has it.
+    var shown: String?
     /// The rows of the section for old results. A row does not change its section while the person uses it.
     var oldVersions: Set<String> = []
 
@@ -43,11 +50,15 @@ struct NeedsYouFeature {
       failures[version] = nil
       confirming.remove(version)
       renewed.remove(version)
+      writing.remove(version)
+      answeredInRow.remove(version)
+      if shown == version { shown = nil }
       oldVersions.remove(version)
     }
 
     private func isInUse(_ version: String) -> Bool {
       drafts[version] != nil || failures[version] != nil || sending.contains(version) || confirming.contains(version)
+        || writing.contains(version)
     }
 
     fileprivate mutating func sortOutOldResults() {
@@ -63,6 +74,7 @@ struct NeedsYouFeature {
       for version in old.map(\.version) {
         let draft = drafts[version]
         if draft != nil || failures[version] == .changed { renewed.insert(item.version) }
+        if writing.contains(version) { writing.insert(item.version) }
         remove(version)
         if let draft, drafts[item.version] == nil { drafts[item.version] = draft }
       }
@@ -73,11 +85,17 @@ struct NeedsYouFeature {
     case itemsChanged([NeedsYouItem])
     case draftChanged(version: String, String)
     case answerTapped(NeedsYouAnswer, version: String)
+    case rowAnswerTapped(NeedsYouAnswer, version: String)
     case cancelConfirmed(version: String)
     case cancelKept(version: String)
     case answerFinished(version: String, NeedsYouFailure?)
     case openPaneTapped(version: String)
     case dismissTapped(version: String)
+    case writingStarted(version: String)
+    case writingEnded(version: String)
+    case showTapped(version: String)
+    /// The popover has the item, or no popover can come.
+    case showEnded
     case popoverClosed
     case delegate(Delegate)
   }
@@ -109,12 +127,21 @@ struct NeedsYouFeature {
         state.failures = state.failures.filter { versions.contains($0.key) }
         state.confirming.formIntersection(open)
         state.renewed.formIntersection(versions)
+        state.writing.formIntersection(versions)
+        if state.shown.map(open.contains) == false { state.shown = nil }
         state.sortOutOldResults()
         return .none
 
       case .draftChanged(let version, let text):
         state.drafts[version] = text.isEmpty ? nil : text
         return .none
+
+      case .rowAnswerTapped(let answer, let version):
+        guard let item = state.items.first(where: { $0.version == version }), state.canSend(answer, to: item)
+        else { return .none }
+        // "Cancel Task" sends nothing before its second step.
+        if answer != .cancel { state.answeredInRow.insert(version) }
+        return .send(.answerTapped(answer, version: version))
 
       case .answerTapped(.cancel, let version):
         guard let item = state.items.first(where: { $0.version == version }), state.canSend(.cancel, to: item)
@@ -135,9 +162,11 @@ struct NeedsYouFeature {
 
       case .answerFinished(let version, let failure):
         state.sending.remove(version)
+        let isFromRow = state.answeredInRow.remove(version) != nil
         guard state.items.contains(where: { $0.version == version }) else { return .none }
         if let failure {
           state.failures[version] = failure
+          if isFromRow, case .gateReason = failure { state.writing.insert(version) }
           // The new version came while the answer was on its way.
           if let item = state.items.first(where: { $0.version == version }), state.ended.contains(version),
             let new = state.items.first(where: { $0.id == item.id && !state.ended.contains($0.version) })
@@ -153,6 +182,24 @@ struct NeedsYouFeature {
       case .dismissTapped(let version):
         guard state.ended.contains(version), !state.sending.contains(version) else { return .none }
         state.remove(version)
+        return .none
+
+      case .writingStarted(let version):
+        guard state.items.contains(where: { $0.version == version && $0.takesText }) else { return .none }
+        state.writing.insert(version)
+        return .none
+
+      case .writingEnded(let version):
+        state.writing.remove(version)
+        return .none
+
+      case .showTapped(let version):
+        guard state.items.contains(where: { $0.version == version }) else { return .none }
+        state.shown = version
+        return .none
+
+      case .showEnded:
+        state.shown = nil
         return .none
 
       case .popoverClosed:
