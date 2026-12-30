@@ -316,7 +316,7 @@ struct ProwlApp: App {
         .logActions()
     } withDependencies: { values in
       values[MissionWorktreeGuard.self] = Self.makeMissionGuard(terminalManager, storeBox: storeBox)
-      values.terminalClient = Self.makeTerminalClient(terminalManager: terminalManager)
+      values.terminalClient = Self.makeTerminalClient(terminalManager: terminalManager).coordinators(terminalManager)
       values.worktreeInfoWatcher = WorktreeInfoWatcherClient(
         send: { worktreeInfoWatcher.handleCommand($0) },
         events: { worktreeInfoWatcher.eventStream() }
@@ -877,7 +877,8 @@ struct ProwlApp: App {
         },
         folder: { try await coordinatorFolder(appStore: appStore) },
         launch: makeMissionLaunch(appStore: appStore, terminalManager: terminalManager),
-        closePane: { terminalManager.closeReplacedPane($0) }))
+        closePane: { terminalManager.closeReplacedPane($0) },
+        isResuming: { terminalManager.agentRecords.isResuming($0) }))
   }
 
   private static func coordinatorFolder(appStore: StoreOf<AppFeature>) async throws -> TabResolvedTarget {

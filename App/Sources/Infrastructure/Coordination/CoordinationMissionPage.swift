@@ -2,24 +2,6 @@ import Foundation
 
 /// The data of the Missions page that the summary of a Mission does not have (docs-ai 103.045).
 extension CoordinationStore {
-  struct Coordinator: Equatable {
-    /// The ID of its row in `missions`, which its Missions have as their parent.
-    let id: String
-    let agentID: String
-  }
-
-  /// The coordinators with a Mission that is not closed.
-  func openCoordinators() throws -> [Coordinator] {
-    try database.run(
-      """
-      SELECT m.id, a.agent_id FROM missions m JOIN mission_members a ON a.mission_id = m.id
-      WHERE m.kind = 'coordinator'
-        AND EXISTS (SELECT 1 FROM missions child WHERE child.parent_mission = m.id AND child.state != 'closed')
-      ORDER BY m.rowid
-      """
-    ).map { Coordinator(id: $0[0], agentID: $0[1]) }
-  }
-
   /// The last event after `sequence` of each Mission: of itself, its members, its tasks and its questions.
   ///
   /// A quit writes events for all Missions at once, a reminder repeats a question, and an agent reads its messages.

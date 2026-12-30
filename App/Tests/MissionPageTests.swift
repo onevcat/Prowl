@@ -34,11 +34,11 @@ struct MissionPageTests {
   }
 
   private func coordinator(
-    _ id: String, _ state: MissionSummaryState, event: Int = 0, isNewStart: Bool = false
+    _ id: String, _ status: MissionCoordinatorStatus, event: Int = 0
   ) -> MissionCoordinator {
     .init(
-      id: id, profileID: nil, runtime: nil, state: state,
-      lastEvent: .init(sequence: event, time: Date(timeIntervalSince1970: 0)), isNewStart: isNewStart)
+      id: id, profileID: nil, runtime: nil, status: status,
+      lastEvent: .init(sequence: event, time: Date(timeIntervalSince1970: 0)))
   }
 
   /// The rows from the top, with those of the groups.
@@ -127,12 +127,11 @@ struct MissionPageTests {
   @Test func aNewStartIsFirstUntilItNeedsThePerson() throws {
     let page = MissionPage(
       missions: [try row("needsYou", Self.needsYou, event: 9), try row("start", Self.waiting, isNewStart: true)],
-      coordinators: [coordinator("coordinator", .running, event: 1, isNewStart: true)])
+      coordinators: [coordinator("coordinator", .starting, event: 1)])
     #expect(order(page) == ["coordinator", "start", "needsYou"])
     #expect(try row("start", Self.needsYou, isNewStart: true).rank == .needsYou)
     #expect(try row("start", Self.problem, isNewStart: true).rank == .problem)
-    #expect(coordinator("c", .needsYou, isNewStart: true).rank == .needsYou)
-    #expect(coordinator("c", .problem, isNewStart: true).rank == .problem)
+    #expect(coordinator("c", .prompt).rank == .needsYou && coordinator("c", .failed(.ended)).rank == .problem)
   }
 
   // MARK: - Groups
@@ -163,7 +162,7 @@ struct MissionPageTests {
   @Test func theRootCanBeTheMostUrgentRow() throws {
     let page = MissionPage(
       missions: [try row("child", Self.running, event: 2, parent: "root"), try row("new", Self.new, event: 3)],
-      coordinators: [coordinator("root", .needsYou, event: 1)])
+      coordinators: [coordinator("root", .prompt, event: 1)])
     #expect(page.groups.map(\.id) == ["root", "new"])
   }
 
@@ -227,7 +226,7 @@ struct MissionPageTests {
       try row("new", Self.new),
     ]
     #expect(MissionPage(missions: missions, coordinators: [coordinator("root", .waiting)]).tabMark == .needsPerson(3))
-    #expect(MissionPage(missions: missions, coordinators: [coordinator("root", .needsYou)]).tabMark == .needsPerson(4))
+    #expect(MissionPage(missions: missions, coordinators: [coordinator("root", .prompt)]).tabMark == .needsPerson(4))
   }
 
   @Test func theTabHasADotOnlyForAnEndThatThePersonDidNotSee() throws {
@@ -239,16 +238,51 @@ struct MissionPageTests {
 
   // MARK: - Coordinator
 
-  @Test func theStateOfACoordinator() {
-    func state(_ activity: MemberActivity = .init(), isGone: Bool = false, open: Bool) -> MissionSummaryState {
-      .init(coordinator: activity, isGone: isGone, hasOpenWork: open)
-    }
-    #expect(state(.init(isWorking: true, isBlocked: true), open: false) == .needsYou)
-    #expect(state(.init(isWorking: true), open: false) == .running)
-    #expect(state(open: true) == .waiting)
-    #expect(state(open: false) == .completed)
-    #expect(state(isGone: true, open: true) == .problem)
+  private func status(
+    _ activity: MemberActivity, _ work: MissionCoordinatorStatus.Work, isGone: Bool = false,
+    state: MissionState = .running
+  ) -> MissionCoordinatorStatus {
+    .init(state: state, activity: activity, isGone: isGone, work: work)
+  }
+
+  @Test func theStatusOfACoordinator() {
+    #expect(status(.init(isWorking: true, isBlocked: true), .completed) == .prompt)
+    #expect(status(.init(isWorking: true), .open) == .working)
+    #expect(status(.init(hasBackgroundWork: true), .completed) == .working)
+    #expect(status(.init(failed: true), .open) == .runtimeError)
+    #expect(status(.init(), .open) == .waiting)
+    #expect(status(.init(heldMessages: 1), .completed) == .waiting)
+    #expect(status(.init(), .completed) == .completed)
+    #expect(status(.init(), .open, isGone: true) == .gone)
     // Nothing waits for it.
-    #expect(state(isGone: true, open: false) == .completed)
+    #expect(status(.init(), .completed, isGone: true) == .completed)
+  }
+
+  @Test func theStatusOfACoordinatorBeforeItsFirstMission() {
+    #expect(status(.init(), .none, isGone: true, state: .starting) == .starting)
+    #expect(status(.init(launch: .unseen), .none, state: .starting) == .unseen)
+    #expect(status(.init(isBlocked: true), .none, state: .starting) == .prompt)
+    #expect(status(.init(), .none, isGone: true, state: .interrupted) == .failed(.ended))
+    #expect(status(.init(launch: .ready), .none) == .reading)
+    #expect(status(.init(isWorking: true), .none) == .reading)
+    #expect(status(.init(), .none) == .endedWithoutMission)
+    #expect(status(.init(), .none, isGone: true) == .goneWithoutMission)
+  }
+
+  @Test func theEndOfACoordinatorIsNewOnlyWhileThePersonCanLookAtIt() {
+    var row = coordinator("c", .completed)
+    #expect(row.rank == .done)
+    row.isSeen = false
+    #expect(row.rank == .done)
+    row.pane = AgentPane(worktreeID: "/w", tabID: TerminalTabID(rawValue: UUID()), surfaceID: UUID())
+    #expect(row.rank == .new && MissionPage(missions: [], coordinators: [row]).tabMark == .new)
+    row.isSeen = true
+    #expect(row.rank == .done)
+  }
+
+  @Test func theNameOfACoordinatorIsTheFirstLineWithText() {
+    func title(_ text: String) -> String? { NewMissionRequest(text: text, profileID: "p").title }
+    #expect(title(" \n\t\n  Fix the bug \r\nin two places") == "Fix the bug")
+    #expect(title("One") == "One" && title(" \n") == nil)
   }
 }
