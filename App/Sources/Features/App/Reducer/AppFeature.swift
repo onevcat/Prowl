@@ -1330,6 +1330,9 @@ struct AppFeature {
       case .needsYou(.delegate(.openPane(let pane))):
         return .send(.repositories(.showPane(pane)))
 
+      case .needsYou(.showTapped(let version)):
+        return bringBell(for: version, state: state)
+
       case .needsYou:
         return .none
 

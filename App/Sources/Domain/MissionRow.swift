@@ -22,6 +22,8 @@ nonisolated struct MissionRow: Equatable, Identifiable, Sendable {
   var lastEvent: MissionLastEvent?
   /// The turn of the lead runs. No event of the log says so.
   var isLeadWorking = false
+  /// The open work that stops the accept of the result.
+  var resultBlocker: String?
   /// The person started it in New Mission, and it does not run yet.
   var isNewStart = false
   /// Only a result waits, and its reminder had its time.

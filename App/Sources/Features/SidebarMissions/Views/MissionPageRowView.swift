@@ -11,13 +11,26 @@ struct MissionPageRowView: View {
   let isHighlighted: Bool
   let isRecovering: Bool
   let failure: String?
+  /// Nil in the previews.
+  let needsYou: StoreOf<NeedsYouFeature>?
+  /// Changes the pause of only this Mission. Nil while the Mission starts.
+  let pause: MissionPauseCommand?
+  /// Nil while a question about a close is open.
+  let onClose: (() -> Void)?
   let onTap: () -> Void
   let onToggle: () -> Void
   let onOpenPane: (AgentPane) -> Void
   let onRecover: (MissionRecovery) -> Void
   let onChooseParent: () -> Void
+  let onPause: (MissionPauseCommand) -> Void
+  let onWriting: (Bool) -> Void
 
   private static let iconLimit = 3
+
+  /// The item of such a pause has the button, because it knows which pause it ends.
+  private var isPausedByProwl: Bool {
+    needsYou?.items.contains { $0.missionID == row.id && $0.kind == .paused } == true
+  }
 
   var body: some View {
     let rank = row.rank
@@ -37,19 +50,11 @@ struct MissionPageRowView: View {
       }
       if isExpanded {
         VStack(alignment: .leading, spacing: 0) {
-          if let question = row.question {
-            Text(verbatim: question)
-              .font(.caption)
-              .padding(.horizontal, 8)
-              .padding(.vertical, 6)
-              .frame(maxWidth: .infinity, alignment: .leading)
-              .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 6))
-              .fixedSize(horizontal: false, vertical: true)
-              .padding(.bottom, 4)
-          }
+          if let needsYou { MissionRowItems(row: row, store: needsYou, onWriting: onWriting) }
           MissionRowActions(
-            row: row, isRecovering: isRecovering, failure: failure, onRecover: onRecover,
-            onChooseParent: onChooseParent)
+            row: row, isRecovering: isRecovering, failure: failure,
+            pause: pause.flatMap { isPausedByProwl && !$0.paused ? nil : $0 }, onRecover: onRecover,
+            onChooseParent: onChooseParent, onPause: onPause, onClose: onClose)
           ForEach(row.agents) { MissionAgentRowView(agent: $0, onOpenPane: onOpenPane) }
         }
         .padding(.leading, MissionRowLayout.textLeading)
@@ -57,7 +62,15 @@ struct MissionPageRowView: View {
         .padding(.bottom, 6)
       }
     }
+    .contextMenu {
+      Button("Close Mission…") { onClose?() }
+        .help(Self.closeHelp)
+        .disabled(onClose == nil)
+    }
   }
+
+  fileprivate static let closeHelp: LocalizedStringKey =
+    "Close this Mission with its panes; the worktree itself stays"
 
   /// The icons say who is in the team. The open row has the agents themselves.
   private var icons: some View {
@@ -272,8 +285,13 @@ private struct MissionRowActions: View {
   let row: MissionRow
   let isRecovering: Bool
   let failure: String?
+  let pause: MissionPauseCommand?
   let onRecover: (MissionRecovery) -> Void
   let onChooseParent: () -> Void
+  let onPause: (MissionPauseCommand) -> Void
+  let onClose: (() -> Void)?
+
+  private var isCompleted: Bool { row.summary.state == .completed }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 4) {
@@ -286,21 +304,34 @@ private struct MissionRowActions: View {
           .accessibilityIdentifier("mission-recovery-failure")
       }
       if !row.recoveries.isEmpty {
-        // The sidebar can be narrow, and a label must not be cut.
-        ViewThatFits(in: .horizontal) {
-          HStack(spacing: 6) { recoveries }
-          VStack(alignment: .leading, spacing: 4) { recoveries }
-        }
-        .disabled(isRecovering)
+        MissionRowButtons { recoveries }
+          .disabled(isRecovering)
       }
       if row.isParentGone {
         Button("Choose a New Parent…", action: onChooseParent)
           .help("Give this Mission to a different agent, because its parent is gone")
           .accessibilityIdentifier("mission-new-parent")
       }
+      MissionRowButtons {
+        // Nothing of a completed Mission runs, but a pause that it has still holds its next task.
+        if let pause, !pause.paused || !isCompleted {
+          Button(pause.paused ? "Pause" : "End Pause") { onPause(pause) }
+            .help(
+              pause.paused
+                ? "Stop new starts and automatic delivery. Current turns can finish." : "End the pause of this Mission"
+            )
+            .accessibilityIdentifier(pause.paused ? "mission-pause" : "mission-end-pause")
+        }
+        if isCompleted {
+          Button("Close Mission…") { onClose?() }
+            .help(MissionPageRowView.closeHelp)
+            .disabled(onClose == nil)
+            .accessibilityIdentifier("mission-close")
+        }
+      }
     }
     .controlSize(.small)
-    .padding(.vertical, row.recoveries.isEmpty && !row.isParentGone && failure == nil ? 0 : 3)
+    .padding(.bottom, 3)
   }
 
   private var recoveries: some View {
