@@ -43,7 +43,11 @@ struct RepositoriesFeatureSidebarGroupsTests {
     let repoA = makeRepository(id: "/tmp/a")
     let repoB = makeRepository(id: "/tmp/b")
     let saved = LockIsolated<SidebarLayout?>(nil)
-    let store = TestStore(initialState: makeState(repositories: [repoA, repoB])) {
+    // The groups are not on this page.
+    var state = makeState(repositories: [repoA, repoB])
+    state.missions = .init(rows: [])
+    state.missions.select(.missions)
+    let store = TestStore(initialState: state) {
       RepositoriesFeature()
     } withDependencies: {
       $0.uuid = .incrementing
@@ -62,6 +66,7 @@ struct RepositoriesFeatureSidebarGroupsTests {
       ])
       $0.nextPendingSidebarRevealID = 1
       $0.pendingSidebarReveal = PendingSidebarReveal(id: 1, target: .group(self.firstUUID))
+      $0.missions.$selectedPage.withLock { $0 = .repositories }
     }
     await store.finish()
     #expect(saved.value == store.state.sidebarLayout)
@@ -93,7 +98,10 @@ struct RepositoriesFeatureSidebarGroupsTests {
 
   @Test(.dependencies) func canceledEmptyGroupPromptAddsNothing() async {
     let repoA = makeRepository(id: "/tmp/a")
-    let store = TestStore(initialState: makeState(repositories: [repoA])) {
+    var state = makeState(repositories: [repoA])
+    state.missions = .init(rows: [])
+    state.missions.select(.missions)
+    let store = TestStore(initialState: state) {
       RepositoriesFeature()
     }
 
@@ -103,6 +111,7 @@ struct RepositoriesFeatureSidebarGroupsTests {
     await store.send(.sidebarGroups(.titlePromptCanceled)) {
       $0.groupTitlePrompt = nil
     }
+    #expect(store.state.missions.selectedPage == .missions)
   }
 
   @Test(.dependencies) func aBlankTitleCreatesNoGroup() async {
