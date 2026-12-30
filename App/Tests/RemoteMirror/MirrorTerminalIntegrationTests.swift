@@ -61,9 +61,13 @@ struct MirrorTerminalIntegrationTests {
     defer { follower.closeSurface() }
     follower.insertCommittedTextForBroadcast("unfinished")
     try #require(follower.localDraft.mayExist)
-    fixture.hostView.onMirroredKey = { _ = follower.applyMirroredKeyForBroadcast($0) }
+    var mirrored: [MirroredTerminalKey.Kind] = []
+    fixture.hostView.onMirroredKey = {
+      mirrored.append($0.kind)
+      _ = follower.applyMirroredKeyForBroadcast($0)
+    }
     #expect(idleSource.sendShellLine("echo MIRROR-RAN", in: pane, isLive: { true }) == nil)
-    #expect(follower.localDraft.mayExist && follower.localDraft.returns == 0)
+    #expect(mirrored.isEmpty && follower.localDraft.mayExist && follower.localDraft.returns == 0)
     try await fixture.wait("Command output") {
       fixture.hostText.components(separatedBy: "\n").contains {
         $0.trimmingCharacters(in: .whitespaces) == "MIRROR-RAN"
