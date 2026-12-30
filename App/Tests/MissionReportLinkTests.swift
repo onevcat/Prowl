@@ -166,9 +166,34 @@ struct MissionReportLinkTests {
     #expect(try team.store.unlinkedReport(in: id) == nil)
   }
 
+  @Test(arguments: [false, true])
+  func aDirectResultChecksForLossAtTheFirstDeadline(agentExit: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let id = try await team.start(from: team.person).mission.id
+    let lead = try team.pane(of: "lead", in: id)
+    var checks: [Bool?] = []
+    team.duringSample = { [unowned team] canExtend in
+      checks.append(await canExtend?())
+      if agentExit { team.endAgent(in: lead) } else { team.close(lead) }
+      checks.append(await canExtend?())
+    }
+    _ = try await team.report("Done", from: lead)
+    #expect(checks == [true, false])
+  }
+
+  @Test func aFailedReportKeepsTheStandardDeadline() async throws {
+    let team = try MissionTeamFixture()
+    let id = try await team.start(from: team.person).mission.id
+    let lead = try team.pane(of: "lead", in: id)
+    team.duringSample = { #expect($0 == nil) }
+    let input = MissionReportInput(kind: .result, outcome: .failed, summary: "Failed")
+    _ = try await team.run(.report(input), from: lead).get(MissionReportPayload.self)
+  }
+
   @Test func anAgentParentRetainsTheDecision() async throws {
     let team = try MissionTeamFixture()
     team.currentFacts = .init(head: head, changedFiles: 0)
+    team.duringSample = { #expect($0 == nil) }
     let mission = try await team.start(from: team.openAgent("root")).mission
     _ = try await team.report("Done", from: team.pane(of: "lead", in: mission.id))
     #expect(try team.store.unlinkedReport(in: mission.id) == nil)
