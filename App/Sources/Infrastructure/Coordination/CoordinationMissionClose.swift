@@ -115,6 +115,16 @@ extension CoordinationStore {
     return closure
   }
 
+  /// Each Mission of the agent is closed, or the person removed it as a coordinator. False when it has no Mission.
+  func isReleased(agentID: String) throws -> Bool {
+    try database.run(
+      """
+      SELECT coalesce(min(m.state = 'closed'), 0) FROM mission_members a JOIN missions m ON m.id = a.mission_id
+      WHERE a.agent_id = ?
+      """, [agentID]
+    ).first?.first == "1"
+  }
+
   private func undecidedTasks(of missionID: String) throws -> [AgentDispatchSnapshot] {
     try dispatches(
       where: """

@@ -117,7 +117,7 @@ final class AgentRecordBook {
     self.now = now
     self.makeID = makeID
     self.processStartDate = processStartDate
-    stoppedAgents = (store?.stoppedAgents ?? []).filter(canResume).compactMap { id in
+    stoppedAgents = (store?.stoppedAgents ?? []).filter { canResume($0) && !isReleased($0) }.compactMap { id in
       guard let record = try? store?.agent(id: id) else { return nil }
       return StoppedAgent(
         id: id, profileID: record.profileID, runtime: record.runtime, worktreePath: record.worktree.path,
@@ -205,6 +205,23 @@ final class AgentRecordBook {
     if let index = stoppedAgents.firstIndex(where: { $0.id == agentID }) {
       stoppedAgents.remove(at: index)
       stoppedAgentsChanged(stoppedAgents)
+    }
+  }
+
+  /// Nobody waits for an agent whose Mission closed or whose coordinator was removed.
+  func dropReleasedAgents() {
+    let left = stoppedAgents.filter { !isReleased($0.id) }
+    guard left != stoppedAgents else { return }
+    stoppedAgents = left
+    stoppedAgentsChanged(left)
+  }
+
+  private func isReleased(_ id: String) -> Bool {
+    do {
+      return try store?.isReleased(agentID: id) == true
+    } catch {
+      agentRecordLogger.warning("Could not read the Mission of an agent.", error: error)
+      return false
     }
   }
 

@@ -286,6 +286,26 @@ struct NewMissionFeatureTests {
     #expect(store.state.failures["c"] == AgentResumeFailure.worktreeMissing.coordinatorMessage)
   }
 
+  @Test(arguments: [nil, AgentResumeFailure.other])
+  func aResumeOpensItsNewPaneAsAStartDoes(failure: AgentResumeFailure?) async {
+    let store = makeStore(coordinators: [Self.coordinator(.gone, actions: [.resume(agentID: "agent")])]) {
+      $0.resumeAgent = { _ in failure }
+      $0.agentPane = { $0 == "agent" ? Self.pane : nil }
+    }
+    store.exhaustivity = .on
+    await store.send(.coordinatorActTapped("c", .resume(agentID: "agent"))) {
+      $0.recovering = ["c"]
+      $0.newMissionStart = 1
+    }
+    await store.receive(\.delegate.newMissionSaved, 1)
+    await store.receive(\.coordinatorActFinished) {
+      $0.recovering = []
+      $0.failures["c"] = failure?.coordinatorMessage
+    }
+    if failure == nil { await store.receive(\.delegate.newMissionOpened) }
+    await store.finish()
+  }
+
   // MARK: - The focus
 
   @Test(arguments: [false, true])

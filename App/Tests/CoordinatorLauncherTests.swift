@@ -157,6 +157,30 @@ struct CoordinatorLauncherTests {
     #expect(try await #require(team.coordinators).retry(starting).state == .starting)
   }
 
+  /// The notice about agents that stopped at quit (docs-ai 103.028).
+  @Test func anAgentThatNobodyWaitsForLeavesTheNotice() async throws {
+    let team = try MissionTeamFixture()
+    let id = try await start(team).id
+    let pane = try #require(team.openPanes.last)
+    try team.startSession(in: pane)
+    let coordinator = try #require(team.agentID(pane))
+    let mission = try await team.start(from: pane, place: .new(.init(repository: "repo"))).mission.id
+    let leadPane = try team.pane(of: MissionSeat.lead, in: mission)
+    try team.startSession(in: leadPane)
+    let lead = try #require(team.agentID(leadPane))
+    try team.restart()
+    let book = AgentRecordBook(store: team.store)
+    var changes: [Set<String>] = []
+    book.stoppedAgentsChanged = { changes.append(Set($0.map(\.id))) }
+    team.store.missionListChanged = { book.dropReleasedAgents() }
+    #expect(Set(book.stoppedAgents.map(\.id)) == [coordinator, lead])
+    try #require(team.closer).forceClose([#require(try team.store.mission(id: mission))])
+    try #require(team.coordinators).remove(id)
+    #expect(changes == [[coordinator], []])
+    // Also when the app reads the agents only now.
+    #expect(AgentRecordBook(store: team.store).stoppedAgents.isEmpty)
+  }
+
   @Test func aStartThatCannotWorkSavesNothing() async throws {
     let team = try MissionTeamFixture()
     await #expect(throws: NewMissionRefusal.emptyRequest) { try await start(team, text: " \n") }
