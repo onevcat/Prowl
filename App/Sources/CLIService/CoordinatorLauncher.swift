@@ -32,21 +32,24 @@ final class CoordinatorLauncher {
 
   /// Throws only when it saved nothing. Each later problem is in the result, and its row can start again.
   func start(_ request: NewMissionRequest, inBackground: Bool = false) async throws -> NewMissionCoordinator {
-    let profile = try check(request)
-    return await launch(try store.registerCoordinator(request), profile: profile, inBackground: inBackground)
+    await launch(try save(request), inBackground: inBackground)
   }
 
   /// Starts a new agent for a row whose start failed, and closes the pane of the failed one.
   func retry(
     _ id: String, with request: NewMissionRequest? = nil, inBackground: Bool = false
   ) async throws -> NewMissionCoordinator {
-    let failed = try store.coordinator(id: id)
-    let request = request ?? failed.request
-    let profile = try check(request)
-    let pane = try pane(of: failed)
+    await launch(try save(request ?? store.coordinator(id: id).request, retrying: id), inBackground: inBackground)
+  }
+
+  /// The first step of a start. The caller must launch the result.
+  func save(_ request: NewMissionRequest, retrying id: String? = nil) throws -> NewMissionCoordinator {
+    _ = try check(request)
+    guard let id else { return try store.registerCoordinator(request) }
+    let pane = try pane(of: store.coordinator(id: id))
     let coordinator = try store.retryCoordinator(id, with: request)
     if let pane { environment.closePane(pane) }
-    return await launch(coordinator, profile: profile, inBackground: inBackground)
+    return coordinator
   }
 
   /// The full text for the form of a retry. The list has only its first line.
@@ -77,13 +80,12 @@ final class CoordinatorLauncher {
     return profile
   }
 
-  private func launch(
-    _ coordinator: NewMissionCoordinator, profile: AgentProfile, inBackground: Bool
-  ) async -> NewMissionCoordinator {
+  func launch(_ coordinator: NewMissionCoordinator, inBackground: Bool) async -> NewMissionCoordinator {
     var prepared: CLIProfileLaunchRequest?
     var opened: TabResolvedTarget?
     do {
       let request = coordinator.request
+      let profile = try check(request)
       let isInSystemPrompt = AgentProfileLaunchPlanner.acceptsSystemPromptFile(profile)
       var launch = CLIProfileLaunchRequest(
         resource: .tab, target: try await environment.folder(), profile: profile, prompt: request.text, path: nil,

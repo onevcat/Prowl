@@ -490,6 +490,16 @@ struct MissionReminderTests {
     #expect(count([[]], items: [first]) == 1)
   }
 
+  @Test func theDockDoesNotCountAnOldResult() {
+    let item = Self.gateItem(nil)
+    var old = item
+    old.isQuiet = true
+    func count(_ items: [NeedsYouItem]) -> Int {
+      WorktreeTerminalManager.dockCount(unread: [], promptNotices: [], prompts: [], openItems: items)
+    }
+    #expect(count([old]) == 0 && count([old, item]) == 1)
+  }
+
   @Test func theStateOfAWaitingAgentIsWaiting() {
     #expect(AgentWaitStatus(.idle, wait: nil) == nil && AgentWaitStatus(.working, wait: "It waits.") == nil)
     #expect(AgentWaitStatus(.blocked, wait: "It waits.") == nil)

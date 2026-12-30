@@ -37,6 +37,7 @@ extension MissionRank {
     case .new: "checkmark.circle.fill"
     case .newStart, .inProgress: "play.circle"
     case .paused: "pause.circle.fill"
+    case .oldResult: "ellipsis.bubble"
     case .done: "checkmark"
     }
   }
@@ -46,13 +47,13 @@ extension MissionRank {
     case .needsYou: .red
     case .problem: .orange
     case .new: .blue
-    case .newStart, .inProgress, .paused, .done: .secondary
+    case .newStart, .inProgress, .paused, .oldResult, .done: .secondary
     }
   }
 
   var label: String {
     switch self {
-    case .needsYou: String(localized: "Needs you")
+    case .needsYou, .oldResult: String(localized: "Needs you")
     case .problem: String(localized: "Problem")
     case .new, .done: String(localized: "Completed")
     case .newStart: String(localized: "Starting")
