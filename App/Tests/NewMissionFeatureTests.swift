@@ -1,0 +1,348 @@
+import ComposableArchitecture
+import DependenciesTestSupport
+import Foundation
+import Testing
+
+@testable import Prowl
+
+/// The form of New Mission and the acts in the row of a coordinator (docs-ai 103.045).
+@Suite(.dependencies)
+@MainActor
+struct NewMissionFeatureTests {
+  private static let repositories = [
+    NewMissionRepository(id: "/a", name: "A"), NewMissionRepository(id: "/b", name: "B"),
+  ]
+  private static let claude = AgentProfile(name: "Claude", runtime: .claude)
+  private static let codex = AgentProfile(name: "Codex", runtime: .codex)
+  private static let pane = AgentPane(
+    worktreeID: "/coordinator", tabID: TerminalTabID(rawValue: UUID()), surfaceID: UUID())
+  private static let endOfPause = MissionPauseCommand(missionID: nil, paused: false, title: "Resume All", detail: "")
+
+  private func setProfiles(_ profiles: [AgentProfile]) {
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = profiles }
+  }
+
+  private func makeStore(
+    _ form: NewMissionFeature.State? = nil, coordinators: [MissionCoordinator] = [],
+    _ client: @escaping (inout TerminalClient) -> Void = { _ in }
+  ) -> TestStoreOf<SidebarMissionsFeature> {
+    var state = SidebarMissionsFeature.State(rows: [], coordinators: coordinators)
+    state.newMission = form
+    let store = TestStore(initialState: state) {
+      SidebarMissionsFeature()
+    } withDependencies: {
+      client(&$0[TerminalClient.self])
+    }
+    store.exhaustivity = .off
+    return store
+  }
+
+  private static func coordinator(
+    _ status: MissionCoordinatorStatus = .failed(.ended), actions: [MissionCoordinatorAction]
+  ) -> MissionCoordinator {
+    .init(
+      id: "c", title: "Fix it", profileID: nil, runtime: nil, status: status, pane: nil, actions: actions)
+  }
+
+  // MARK: - The form
+
+  @Test func onlyAFullRequestCanStart() {
+    setProfiles([Self.claude])
+    var form = NewMissionFeature.State(repositories: Self.repositories)
+    #expect(!form.canStart)
+    form.text = " \n "
+    #expect(!form.canStart)
+    form.text = "Fix it"
+    #expect(form.request == .init(text: "Fix it", profileID: Self.claude.id.uuidString, repositories: nil))
+    form.excluded = ["/a"]
+    #expect(form.canStart && form.request?.repositories == ["/b"])
+    form.excluded = ["/a", "/b"]
+    #expect(form.hasNoRepository && !form.canStart)
+    form.excluded = []
+    form.endOfPause = Self.endOfPause
+    #expect(!form.canStart)
+  }
+
+  @Test func onlyAProfileThatCanContinueCountsAndTheLastOneComesFirst() throws {
+    var disabled = Self.codex
+    disabled.isEnabled = false
+    let runtime = try #require(AgentProfileRuntime.allCases.first { !AgentRuntimeAdapterRegistry.canResume($0) })
+    setProfiles([disabled, AgentProfile(name: "Other", runtime: runtime)])
+    var form = NewMissionFeature.State(repositories: Self.repositories, text: "Fix it")
+    #expect(form.profiles.isEmpty && !form.canStart && form.codexProfiles.isEmpty)
+
+    // The person adds them in Settings while the form is open.
+    setProfiles([Self.claude, Self.codex])
+    #expect(form.profile == Self.claude && form.canStart && form.codexProfiles == [Self.codex])
+    form.$lastProfileID.withLock { $0 = Self.codex.id.uuidString }
+    #expect(form.profile == Self.codex)
+    form.chosenProfileID = Self.claude.id
+    #expect(form.profile == Self.claude)
+  }
+
+  @Test func aRetryKeepsTheLimitOfTheFailedStart() {
+    setProfiles([Self.claude, Self.codex])
+    let request = NewMissionRequest(
+      text: "Fix it", profileID: Self.codex.id.uuidString, repositories: ["/a/", "/gone"])
+    let form = NewMissionFeature.State(repositories: Self.repositories, retrying: "c", request)
+    #expect(form.profile == Self.codex && form.text == "Fix it" && form.excluded == ["/b"])
+    #expect(form.request?.repositories == ["/a"])
+    // All that is left was permitted. No limit would also permit each later one.
+    let rest = NewMissionFeature.State(repositories: [Self.repositories[0]], retrying: "c", request)
+    #expect(rest.excluded.isEmpty && rest.request?.repositories == ["/a"])
+  }
+
+  @Test(arguments: [true, false])
+  func aRetryWithNoPermittedRepositoryCannotStart(isEmpty: Bool) {
+    setProfiles([Self.claude])
+    let request = NewMissionRequest(text: "Fix it", profileID: Self.claude.id.uuidString, repositories: ["/gone"])
+    let form = NewMissionFeature.State(repositories: isEmpty ? [] : Self.repositories, retrying: "c", request)
+    #expect(form.hasNoRepository && !form.canStart && form.showsOptions)
+  }
+
+  @Test func resumeAllEndsThePauseAndThenTheFormCanStart() async {
+    setProfiles([Self.claude])
+    let isPaused = LockIsolated(true)
+    let store = makeStore(.init(repositories: [], text: "Fix it")) {
+      $0.endOfFullPause = { isPaused.value ? Self.endOfPause : nil }
+      $0.setMissionPause = { command in
+        isPaused.setValue(command.paused)
+        return true
+      }
+      $0.asksCoordinatorTrust = { $0 == Self.claude }
+    }
+    await store.send(.newMission(.presented(.profileShown)))
+    await store.receive(\.newMission.presented.checked)
+    #expect(store.state.newMission?.canStart == false && store.state.newMission?.asksTrust == true)
+    await store.send(.newMission(.presented(.resumeAllTapped)))
+    await store.skipReceivedActions()
+    #expect(store.state.newMission?.canStart == true)
+  }
+
+  @Test func aPauseThatStopsTheStartIsSaidOnce() async {
+    setProfiles([Self.claude])
+    let store = makeStore(.init(repositories: [], text: "Fix it")) {
+      $0.startCoordinator = { _, _ in .refused("All Missions are paused.") }
+      $0.endOfFullPause = { Self.endOfPause }
+    }
+    await store.send(.newMission(.presented(.startTapped)))
+    await store.receive(\.newMission.presented.checked)
+    #expect(store.state.newMission?.endOfPause != nil && store.state.newMission?.failure == nil)
+    // The test client cannot end it.
+    await store.send(.newMission(.presented(.resumeAllTapped)))
+    await store.receive(\.newMission.presented.resumeAllFailed)
+    #expect(store.state.newMission?.failure != nil)
+  }
+
+  // MARK: - The start
+
+  @Test func aSavedStartClosesTheFormBeforeThePaneOpens() async {
+    setProfiles([Self.claude])
+    let launch = AsyncStream<Void>.makeStream()
+    let requests = LockIsolated<[NewMissionRequest]>([])
+    let store = makeStore(.init(repositories: Self.repositories)) {
+      $0.startCoordinator = { request, id in
+        #expect(id == nil)
+        requests.withValue { $0.append(request) }
+        return .saved {
+          for await _ in launch.stream { break }
+          return Self.pane
+        }
+      }
+    }
+    await store.send(.newMission(.presented(.binding(.set(\.text, "Fix it")))))
+    #expect(store.state.newMissionDraft == "Fix it")
+    await store.send(.newMission(.presented(.startTapped)))
+    await store.receive(\.newMissionSaved)
+    #expect(store.state.newMission == nil && store.state.newMissionDraft.isEmpty)
+    #expect(requests.value.map(\.text) == ["Fix it"])
+    launch.continuation.yield()
+    await store.receive(\.delegate.newMissionOpened)
+    @Shared(.appStorage("newMissionProfileID")) var last: String?
+    #expect(last == Self.claude.id.uuidString)
+  }
+
+  @Test func aFormStartsOnceAndStaysOpenUntilTheAnswer() async {
+    setProfiles([Self.claude])
+    let store = TestStore(initialState: .init(repositories: [], text: "Fix it")) { NewMissionFeature() }
+    await store.send(.startTapped) {
+      $0.isStarting = true
+      $0.$lastProfileID.withLock { $0 = Self.claude.id.uuidString }
+    }
+    await store.receive(\.delegate.start)
+    #expect(!store.state.canStart)
+    // The store fails for each action that it does not expect.
+    await store.send(.startTapped)
+    await store.send(.cancelTapped)
+    await store.finish()
+  }
+
+  @Test func theTextThatCameAfterTheStartStays() async {
+    let store = makeStore(.init(repositories: []))
+    await store.send(.newMission(.presented(.binding(.set(\.text, "Fix it and more")))))
+    let request = NewMissionRequest(text: "Fix it", profileID: "", repositories: nil)
+    await store.send(.newMissionSaved(request, retrying: nil, start: 1))
+    #expect(store.state.newMission == nil && store.state.newMissionDraft == "Fix it and more")
+  }
+
+  @Test func aRefusalStaysInTheFormAndAClosedFormKeepsItsText() async {
+    setProfiles([Self.claude])
+    let store = makeStore(.init(repositories: [])) { $0.startCoordinator = { _, _ in .refused("No") } }
+    await store.send(.newMission(.presented(.binding(.set(\.text, "Fix it")))))
+    await store.send(.newMission(.presented(.startTapped)))
+    await store.receive(\.newMission.presented.refused)
+    #expect(store.state.newMission?.failure == "No" && store.state.newMission?.text == "Fix it")
+    #expect(store.state.newMission?.showsOptions == false && store.state.newMission?.canStart == true)
+    await store.send(.newMission(.dismiss))
+    await store.send(.newMissionOffered([], retrying: nil))
+    #expect(store.state.newMission?.text == "Fix it")
+  }
+
+  @Test func aStartThatNeedsADifferentProfileOpensTheOptions() async {
+    setProfiles([Self.claude])
+    let store = makeStore(.init(repositories: [], text: "Fix it")) {
+      $0.startCoordinator = { _, _ in .refused("No", needsProfile: true) }
+    }
+    await store.send(.newMission(.presented(.startTapped)))
+    await store.receive(\.newMission.presented.refused)
+    #expect(store.state.newMission?.showsOptions == true)
+  }
+
+  // MARK: - The row
+
+  @Test func aRetryHasTheTextOfItsRowAndLeavesTheDraft() async {
+    setProfiles([Self.claude])
+    let ids = LockIsolated<[String?]>([])
+    let store = makeStore(coordinators: [Self.coordinator(actions: [.retry, .remove])]) {
+      $0.newMissionRequest = { _ in .init(text: "Old text", profileID: "", repositories: nil) }
+      $0.startCoordinator = { _, id in
+        ids.withValue { $0.append(id) }
+        return .saved { nil }
+      }
+    }
+    await store.send(.newMissionOffered([], retrying: nil))
+    await store.send(.newMission(.presented(.binding(.set(\.text, "Draft")))))
+    await store.send(.newMission(.dismiss))
+    await store.send(.coordinatorActTapped("c", .retry))
+    await store.receive(\.delegate.newMissionRequested)
+    await store.send(.newMissionOffered([], retrying: "c"))
+    await store.receive(\.retryOffered)
+    #expect(store.state.newMission?.text == "Old text")
+    await store.send(.newMission(.presented(.binding(.set(\.text, "New text")))))
+    await store.send(.newMission(.dismiss))
+    await store.send(.newMissionOffered([], retrying: "c"))
+    await store.receive(\.retryOffered)
+    #expect(store.state.newMission?.text == "New text")
+    await store.send(.newMission(.presented(.startTapped)))
+    await store.receive(\.newMissionSaved)
+    #expect(ids.value == ["c"] && store.state.newMissionDraft == "Draft" && store.state.retryDrafts.isEmpty)
+    // The text goes away with its row.
+    await store.send(.newMissionOffered([], retrying: "c"))
+    await store.receive(\.retryOffered)
+    await store.send(.newMission(.presented(.binding(.set(\.text, "Newer text")))))
+    await store.send(.rowsChanged([], coordinators: []))
+    #expect(store.state.retryDrafts.isEmpty)
+  }
+
+  @Test func removeAsksFirstAndItsRefusalSurvivesAnUpdate() async {
+    let removed = LockIsolated<[String]>([])
+    let row = Self.coordinator(actions: [.remove])
+    let store = makeStore(coordinators: [row]) {
+      $0.removeCoordinator = { id in
+        removed.withValue { $0.append(id) }
+        return "A Mission is open"
+      }
+    }
+    await store.send(.coordinatorActTapped("c", .remove))
+    #expect(store.state.removal != nil && removed.value.isEmpty)
+    await store.send(.removal(.presented(.confirmed("c"))))
+    await store.receive(\.coordinatorActFinished)
+    #expect(removed.value == ["c"])
+    await store.send(.rowsChanged([], coordinators: [row]))
+    #expect(store.state.failures == ["c": "A Mission is open"])
+    await store.send(.rowsChanged([], coordinators: []))
+    #expect(store.state.failures.isEmpty)
+  }
+
+  @Test func resumeRunsOnceAndOnlyWhenTheRowHasIt() async {
+    let resumed = LockIsolated<[String]>([])
+    let answer = AsyncStream<Void>.makeStream()
+    let store = makeStore(coordinators: [Self.coordinator(.gone, actions: [.resume(agentID: "agent")])]) {
+      $0.resumeAgent = { id in
+        resumed.withValue { $0.append(id) }
+        for await _ in answer.stream { break }
+        return .worktreeMissing
+      }
+    }
+    await store.send(.coordinatorActTapped("c", .retry))
+    #expect(store.state.recovering.isEmpty)
+    await store.send(.coordinatorActTapped("c", .resume(agentID: "agent")))
+    #expect(store.state.recovering == ["c"])
+    await store.send(.coordinatorActTapped("c", .resume(agentID: "agent")))
+    answer.continuation.yield()
+    await store.receive(\.coordinatorActFinished)
+    #expect(resumed.value == ["agent"] && store.state.recovering.isEmpty)
+    #expect(store.state.failures["c"] == AgentResumeFailure.worktreeMissing.coordinatorMessage)
+  }
+
+  // MARK: - The focus
+
+  @Test(arguments: [false, true])
+  func thePaneOpensOnlyWhenThePersonStayedInOnePlace(movedAway: Bool) async {
+    let surface = LockIsolated(UUID())
+    let focused = LockIsolated<[UUID]>([])
+    var state = RepositoriesFeature.State()
+    state.selection = .canvas
+    state.missions.newMissionStart = 1
+    let store = TestStore(initialState: state) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0[TerminalClient.self].canvasFocusedWorktreeID = { "/w" }
+      $0[TerminalClient.self].selectedSurfaceID = { _ in surface.value }
+      $0[TerminalClient.self].focusSurface = { _, id in
+        focused.withValue { $0.append(id) }
+        return true
+      }
+    }
+    store.exhaustivity = .off
+    await store.send(.missions(.delegate(.newMissionSaved(start: 1))))
+    await store.receive(\.newMissionPlaceRead)
+    if movedAway { surface.setValue(UUID()) }
+    await store.send(.missions(.delegate(.newMissionOpened(Self.pane, start: 1))))
+    await store.receive(\.newMissionPlaceRead)
+    await store.finish()
+    #expect(focused.value == (movedAway ? [] : [Self.pane.surfaceID]))
+  }
+
+  @Test func onlyTheLastOfTwoStartsOpensItsPane() async {
+    let surface = LockIsolated(UUID())
+    let focused = LockIsolated<[UUID]>([])
+    var state = RepositoriesFeature.State()
+    state.selection = .canvas
+    state.missions.newMissionStart = 2
+    let store = TestStore(initialState: state) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0[TerminalClient.self].canvasFocusedWorktreeID = { "/w" }
+      $0[TerminalClient.self].selectedSurfaceID = { _ in surface.value }
+      $0[TerminalClient.self].focusSurface = { _, id in
+        focused.withValue { $0.append(id) }
+        return true
+      }
+    }
+    store.exhaustivity = .off
+    let second = AgentPane(worktreeID: "/coordinator", tabID: TerminalTabID(rawValue: UUID()), surfaceID: UUID())
+    await store.send(.missions(.delegate(.newMissionSaved(start: 1))))
+    await store.receive(\.newMissionPlaceRead)
+    surface.setValue(UUID())
+    await store.send(.missions(.delegate(.newMissionSaved(start: 2))))
+    await store.receive(\.newMissionPlaceRead)
+    for (pane, start) in [(Self.pane, 1), (second, 2)] {
+      await store.send(.missions(.delegate(.newMissionOpened(pane, start: start))))
+      await store.receive(\.newMissionPlaceRead)
+    }
+    await store.finish()
+    #expect(focused.value == [second.surfaceID])
+  }
+}

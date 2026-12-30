@@ -3659,16 +3659,23 @@ class NewMissionReplay(GateReplay):
         require(self.row(key)[0] == "running", self.row(key))
         self.resume(key, first, second)
 
+    def wait_for_open_work(self, role):
+        """Prowl types the open work of a resumed agent. An input between its paste and its Enter joins that line."""
+        wait_for(f"The open work did not reach {role}", lambda: self.sql(
+            "SELECT 1 FROM events WHERE kind='agent.redelivered' AND record_id=?", self.agent_ids[role]))
+
     def resume(self, key, first, second):
         """The row, its Missions and its limit are the same after a restart."""
         pane = self.app.run_as_person("agents", "resume", self.agent_ids["coordinator"], text="")["pane"]["id"]
         self.enter("coordinator", pane, self.agent_ids["coordinator"])
+        self.wait_for_open_work("coordinator")
         card = self.command("coordinator", ["prowl", "mission", "card"])
         require(card["mission"] == key and str(self.repos["two"]) in card["text"], card)
         self.app.run_as_person("mission", "resume", second, text="")
         mission, = self.app.run("mission", "status", second)["missions"]
         lead, = mission["members"]
         self.enter("two", lead["pane_id"], lead["agent_id"])
+        self.wait_for_open_work("two")
         # The restart interrupted the brief, so it has a new assignment.
         self.finish("two", "2")
         rows = dict(self.sql("SELECT id, state FROM missions WHERE parent_mission=?", key))

@@ -1,0 +1,148 @@
+import ComposableArchitecture
+import Foundation
+
+/// New Mission, and what the person can do in the row of a coordinator (docs-ai 103.045).
+extension SidebarMissionsFeature {
+  @CasePathable
+  enum RemovalAlert: Equatable {
+    case confirmed(MissionCoordinator.ID)
+  }
+
+  /// The form and the start.
+  func reduceNewMission(_ state: inout State, _ action: Action) -> Effect<Action> {
+    switch action {
+    case .newMissionTapped:
+      return .send(.delegate(.newMissionRequested(retrying: nil)))
+
+    case .newMissionOffered(let repositories, let retryID):
+      if let retryID {
+        return .run { send in
+          guard let request = await terminalClient.newMissionRequest(retryID) else {
+            return await send(.coordinatorActFinished(retryID, failure: NeedsYouFailure.other.message))
+          }
+          await send(.retryOffered(retryID, request, repositories))
+        }
+      }
+      guard state.newMission == nil else { return .none }
+      state.newMission = .init(repositories: repositories, text: state.newMissionDraft)
+      return .none
+
+    case .retryOffered(let id, let request, let repositories):
+      guard state.newMission == nil else { return .none }
+      state.newMission = .init(repositories: repositories, retrying: id, request)
+      let text = state.retryDrafts[id] ?? request.text
+      state.newMission?.text = text
+      return .none
+
+    case .newMission(.presented(.binding(\.text))):
+      state.keepDraft()
+      return .none
+
+    case .newMission(.presented(.delegate(.openProfileSettings))):
+      return .send(.delegate(.openProfileSettings))
+
+    case .newMission(.presented(.delegate(.start(let request, let retryID)))):
+      state.newMissionStart += 1
+      return .run { [start = state.newMissionStart] send in
+        switch await terminalClient.startCoordinator(request, retryID) {
+        case .refused(let message, let needsProfile):
+          await send(.newMission(.presented(.refused(message, needsProfile: needsProfile))))
+        case .saved(let launch):
+          await send(.newMissionSaved(request, retrying: retryID, start: start))
+          guard let pane = await launch() else { return }
+          await send(.delegate(.newMissionOpened(pane, start: start)))
+        }
+      }
+
+    case .newMissionSaved(let request, let retryID, let start):
+      state.newMission = nil
+      state.dropDraft(request.text, retrying: retryID)
+      state.select(.missions)
+      return .send(.delegate(.newMissionSaved(start: start)))
+
+    default:
+      return .none
+    }
+  }
+
+  /// The buttons in the row.
+  func reduceCoordinatorActs(_ state: inout State, _ action: Action) -> Effect<Action> {
+    switch action {
+    case .coordinatorActTapped(let id, let act):
+      return start(act, in: id, state: &state)
+
+    case .removal(.presented(.confirmed(let id))):
+      return .run { send in
+        await send(.coordinatorActFinished(id, failure: await terminalClient.removeCoordinator(id)))
+      }
+
+    case .coordinatorActFinished(let id, let failure):
+      state.recovering.remove(id)
+      guard state.coordinators.contains(where: { $0.id == id }) else { return .none }
+      state.failures[id] = failure
+      return .none
+
+    default:
+      return .none
+    }
+  }
+
+  private func start(
+    _ act: MissionCoordinatorAction, in id: MissionCoordinator.ID, state: inout State
+  ) -> Effect<Action> {
+    guard let row = state.coordinators.first(where: { $0.id == id }), row.actions.contains(act) else { return .none }
+    state.failures[id] = nil
+    switch act {
+    case .retry:
+      return .send(.delegate(.newMissionRequested(retrying: id)))
+    case .resume(let agentID):
+      guard state.recovering.insert(id).inserted else { return .none }
+      return .run { send in
+        await send(.coordinatorActFinished(id, failure: await terminalClient.resumeAgent(agentID)?.coordinatorMessage))
+      }
+    case .remove:
+      state.removal = .removal(of: row)
+      return .none
+    }
+  }
+}
+
+extension SidebarMissionsFeature.State {
+  fileprivate mutating func keepDraft() {
+    guard let form = newMission else { return }
+    if let id = form.retryID { retryDrafts[id] = form.text } else { newMissionDraft = form.text }
+  }
+
+  /// The person can type until the form closes. That text stays for the next form.
+  fileprivate mutating func dropDraft(_ sent: String, retrying id: MissionCoordinator.ID?) {
+    if let id {
+      if retryDrafts[id] == sent { retryDrafts[id] = nil }
+    } else if newMissionDraft == sent {
+      newMissionDraft = ""
+    }
+  }
+}
+
+extension AgentResumeFailure {
+  /// A coordinator has no worktree of its own.
+  var coordinatorMessage: String {
+    switch self {
+    case .worktreeMissing, .worktreeChanged:
+      String(localized: "Prowl can’t show the folder of the coordinators. Restart Prowl and try again.")
+    default: message
+    }
+  }
+}
+
+extension AlertState where Action == SidebarMissionsFeature.RemovalAlert {
+  static func removal(of row: MissionCoordinator) -> Self {
+    AlertState {
+      if let title = row.title { TextState("Remove “\(title)”?") } else { TextState("Remove this coordinator?") }
+    } actions: {
+      ButtonState(role: .destructive, action: .confirmed(row.id)) { TextState("Remove") }
+      ButtonState(role: .cancel) { TextState("Cancel") }
+    } message: {
+      TextState("Its pane closes, and its request goes away. The worktrees of its Missions stay.")
+    }
+  }
+}

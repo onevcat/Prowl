@@ -1252,6 +1252,9 @@ struct AppFeature {
         }
         return .none
 
+      case .repositories(.missions(.delegate(.openProfileSettings))):
+        return .send(.openAgentProfilesSettings)
+
       case .repositories(.activeAgents(.missionPauseTapped(let command))):
         guard state.repositories.activeAgents.missionPauseCommands.contains(command) else { return .none }
         return .run { send in
