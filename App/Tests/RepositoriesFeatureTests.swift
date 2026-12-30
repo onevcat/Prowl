@@ -7216,6 +7216,31 @@ struct RepositoriesFeatureTests {
     }
   }
 
+  @Test(.dependencies) func anExpiredRemoteArchiveRequiresManualRemoval() async {
+    let host = UUID()
+    let root = RepositoryLocation.remote(hostProfileID: host, path: "/srv/app")
+    let tree = Worktree(
+      name: "topic", detail: "", location: .remote(hostProfileID: host, path: "/srv/topic"),
+      repositoryLocation: root)
+    let repository = Repository(location: root, name: "app", worktrees: [tree])
+    var state = makeState(repositories: [repository])
+    state.archivedWorktrees = [.init(id: tree.id, archivedAt: .distantPast)]
+    state.archivedAutoDeletePeriod = .oneDay
+    let store = TestStore(initialState: state) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.date = .constant(Date(timeIntervalSince1970: 1_700_000_000))
+    }
+    store.exhaustivity = .off
+    await store.send(.autoDeleteExpiredArchivedWorktrees)
+    await store.receive(\.deleteExpiredArchivedWorktree)
+    await store.finish()
+    #expect(store.state.archiveHolds[tree.id]?.reason == .remote)
+    #expect(store.state.archiveHolds[tree.id]?.retryAt == .distantFuture)
+    #expect(store.state.archivedWorktrees == state.archivedWorktrees)
+    #expect(store.state.archiveInspections.isEmpty)
+  }
+
   @Test(.dependencies, arguments: [true, false])
   func failedExpiryWaitsAnHourButAllowsManualDeletion(manual: Bool) async throws {
     let root = "/tmp/repo"

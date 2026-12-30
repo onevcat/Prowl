@@ -62,6 +62,7 @@ struct ArchivedWorktreeRowView: View {
       .padding(.leading, 24)
       if let hold {
         Text(hold.message)
+          .lineLimit(nil)
           .font(.caption)
           .foregroundStyle(.secondary)
           .padding(.leading, 24)

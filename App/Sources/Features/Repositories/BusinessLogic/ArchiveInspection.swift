@@ -3,12 +3,17 @@ import Foundation
 
 nonisolated struct ArchiveHold: Equatable, Sendable {
   enum Reason: Equatable, Sendable {
-    case changes, unpushed, unavailable, replaced, busy, deletionFailed
+    case changes, unpushed, unavailable, replaced, busy, deletionFailed, remote
 
     var message: String {
       switch self {
       case .changes: String(localized: "Kept because the worktree or a submodule has uncommitted files.")
       case .unpushed: String(localized: "Kept because the worktree or a submodule has unpushed commits.")
+      case .remote:
+        String(
+          localized:
+            "Prowl can’t check this remote worktree. It won’t be deleted at expiry. Delete it manually."
+        )
       case .unavailable: String(localized: "Prowl couldn’t verify that this worktree is safe to delete.")
       case .replaced: String(localized: "The worktree or its branch has changed since it was archived.")
       case .deletionFailed: String(localized: "Prowl couldn’t delete this worktree. It will check again later.")
@@ -89,7 +94,8 @@ extension RepositoriesFeature.State {
   }
 
   mutating func keepArchive(_ id: Worktree.ID, reason: ArchiveHold.Reason, now: Date) {
-    archiveHolds[id] = ArchiveHold(reason: reason, retryAt: now.addingTimeInterval(3600))
+    archiveHolds[id] = ArchiveHold(
+      reason: reason, retryAt: reason == .remote ? .distantFuture : now.addingTimeInterval(3600))
   }
 
   func expiringTree(_ target: ArchivedAutoDeleteTarget, period: AutoDeletePeriod, now: Date) -> Worktree? {
@@ -102,7 +108,8 @@ extension RepositoriesFeature.State {
 
 extension RepositoriesFeature {
   private func archiveRefusal(_ tree: Worktree, archive: ArchivedWorktree, state: State) -> ArchiveHold.Reason? {
-    guard tree.isGitCheckout, tree.localURL != nil else { return .unavailable }
+    if case .remote = tree.location { return .remote }
+    guard tree.isGitCheckout else { return .unavailable }
     if let identity = archive.identity, !identity.matches(tree) { return .replaced }
     guard !state.archivingWorktreeIDs.contains(tree.id),
       !state.removingRepositoryIDs.contains(tree.repositoryLocation.id),
