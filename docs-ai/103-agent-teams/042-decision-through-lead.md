@@ -96,3 +96,7 @@ the Mission at once.
 
 A walk with a real small model had these messages of the person: "looks fine, let me think" (no decision), a request for
 one more line (a return), "ok, accepted" (an accept), and the same words while the lead still worked (an accept).
+
+A second walk was about questions. "Let me think, which one do you prefer?" was no answer. An answer with a new request
+was stored word for word, and the lead did both parts. "OK" for an approval changed nothing, and the lead named the bell
+menu. The lead of a child Mission told the person that its parent decides.
