@@ -434,7 +434,10 @@ struct ProwlApp: App {
       githubCLI: .liveValue,
       clock: ContinuousClock()
     ) { outcome in
-      if case .refreshed(_, let ids, _, _, _, _) = outcome { reports.refresh(ids) }
+      if case .refreshed(let repository, let ids, let requests, _, _, _) = outcome {
+        let forced = storeBox.store?.state.repositories.sentPullRequestRefreshMarks[repository] ?? []
+        reports.refresh(ids, forced: forced, requests: requests)
+      }
       storeBox.store?.send(
         .repositories(.githubIntegration(.pullRequestRefreshBatchOutcome(outcome)))
       )

@@ -43,18 +43,53 @@ extension CoordinationStore {
   }
 
   func unlinkedReport(in id: String) throws -> MissionReportEvidence? {
-    guard let mission = try mission(id: id), mission.state != .closed, mission.parent == .person,
-      let brief = try currentBrief(of: id),
-      case .completed(let taskID, .succeeded, _, _, _) = brief.record,
-      let task = brief.binding?.task, task.giver == TaskParty.person.stored,
-      let report = task.current?.report,
-      report.mission == id, report.task == taskID, report.assignment == task.assignment,
-      report.submission == task.number,
-      mission.reportLink?.report != report, mission.worktree.isSame(as: report.worktree) == true,
-      try latestGate(taskID, submission: report.submission)?.attempt == report.gateAttempt,
+    guard let report = try pendingReport(in: id),
+      try mission(id: id)?.reportLink?.report != report,
       // The delivery snapshot ended the previous typing batch. A refresh only observes later input.
       pendingActivity.isEmpty, try storedActivity(of: id)?.humanInput == report.humanInput
     else { return nil }
     return report
+  }
+}
+
+nonisolated struct MissionMergeNotice: Equatable {
+  let report: MissionReportEvidence
+  let text: String
+}
+
+extension CoordinationStore {
+  /// The identity check also guards late responses after a return or manual decision.
+  func pendingReport(in id: String) throws -> MissionReportEvidence? {
+    guard let mission = try mission(id: id), mission.state != .closed, mission.parent == .person,
+      let brief = try currentBrief(of: id),
+      case .completed(let taskID, .succeeded, _, _, _) = brief.record,
+      let task = brief.binding?.task, task.giver == TaskParty.person.stored,
+      let report = task.current?.report, report.mission == id, report.task == taskID,
+      report.assignment == task.assignment, report.submission == task.number,
+      mission.worktree.isSame(as: report.worktree) == true,
+      try latestGate(taskID, submission: report.submission)?.attempt == report.gateAttempt
+    else { return nil }
+    return report
+  }
+
+  func mergeCloseReason(for mission: MissionRecord) throws -> String? {
+    guard mission.state != .closed, mission.parent == .person,
+      let brief = try currentBrief(of: mission.id),
+      case .completed(_, .succeeded, _, _, _) = brief.record,
+      let task = brief.binding?.task, task.giver == TaskParty.person.stored
+    else { return nil }
+    guard let report = task.current?.report else {
+      return MissionMergeReason.missing.text(afterMerge: false, gitlab: false)
+    }
+    if let notice = mergeReasons[mission.id], notice.report == report { return notice.text }
+    return nil
+  }
+
+  func showMergeReason(_ text: String?, for report: MissionReportEvidence) throws {
+    let id = report.mission
+    let next = text.map { MissionMergeNotice(report: report, text: $0) }
+    guard mergeReasons[id] != next, try pendingReport(in: id) == report else { return }
+    mergeReasons[id] = next
+    missionListChanged()
   }
 }

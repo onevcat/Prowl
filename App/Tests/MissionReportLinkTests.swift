@@ -141,17 +141,32 @@ struct MissionReportLinkTests {
         "pageInfo":{"hasNextPage":false}}}}}
         """
     }
-    let links = MissionReportLinks(store: team.store, enabled: true, client: client, git: git) {
-      _ in team.worktrees[0]
-    }
+    var now = ContinuousClock.now
+    let links = MissionReportLinks(
+      store: team.store, enabled: true, client: client, git: git, now: { now }, worktree: { _ in team.worktrees[0] })
     try await links.check(report)
     #expect(queries.value == 1)
     #expect(try team.store.mission(id: id)?.reportLink == nil)
+    now = now.advanced(by: .seconds(299))
+    try await links.check(report)
+    #expect(queries.value == 1)
+    now = now.advanced(by: .seconds(1))
+    try await links.check(report)
+    #expect(queries.value == 2)
+    try await links.check(report, forced: true)
+    #expect(queries.value == 3)
+    now = now.advanced(by: .seconds(300))
     available.setValue(true)
     let original = remotes.value
     remotes.setValue(original + "upstream\tgit@github.com:other/app.git (fetch)\n")
     try await links.check(report)
     #expect(try team.store.mission(id: id)?.reportLink == nil)
+    for unknown in ["/tmp/app", "git@gitea.example.org:org/app.git"] {
+      remotes.setValue(original + "other\t\(unknown) (fetch)\n")
+      try await links.check(report)
+      let pending = try await team.run(.status(id: id), from: team.person).get(MissionStatusPayload.self)
+      #expect(pending.missions.first?.summary?.mergeCloseReason?.contains("remotes") == true)
+    }
     remotes.setValue(original)
     let clean = status.value
     for changed in [
@@ -168,6 +183,8 @@ struct MissionReportLinkTests {
     try await team.decide(.accept, first.task, assignment: 1, submission: 1, from: team.person)
     try await links.check(report)
     #expect(try team.store.mission(id: id)?.state == .completed)
+    let decided = try await team.run(.status(id: id), from: team.person).get(MissionStatusPayload.self)
+    #expect(decided.missions.first?.summary?.mergeCloseReason == nil)
   }
 
   @Test func refreshingAnInvalidatedReportDoesNotEndTheTypingBatch() async throws {

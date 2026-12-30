@@ -33,3 +33,28 @@ Look up the original project and number. Match the host, source project and bran
 GitHub’s headRefOid or GitLab’s diffHeadSha with the delivered revision and clean local HEAD.
 Even one extra commit made through the web interface changes the revision and prevents closure.
 Squash merges are safe because the resulting merge commit does not enter the comparison.
+
+## The reason below a pending result
+
+Use one localized string for the expanded Mission row (`MissionSummary.mergeCloseReason`),
+the text of `prowl mission status` and its optional JSON field `summary.merge_close_reason`.
+It belongs to a submission. Clear it on a manual decision, a return or a replacement.
+A normal wait for an open request or the next search has no extra line. A confirmed merge
+adds “The Mission stayed open after the merge.” before the reason. A GitLab project uses
+“merge request” in the same sentences.
+
+| Condition | Example text |
+| --- | --- |
+| Unknown remote | Prowl can’t identify one of the remotes to confirm a unique pull request. Review the result manually. |
+| No earlier observation of the open request | Prowl couldn’t verify an open pull request for this result before the merge. Review it manually. |
+| Extra commit or branch change | The revision has changed since the result was reported. Review it manually. |
+| Worktree changed | The worktree changed or has uncommitted changes. Check it before closing. |
+| Service unavailable | Prowl couldn’t check the merge. It will try again on refresh. |
+| More than one match or a partial reply | Prowl couldn’t confirm a single match for this result. Review it manually. |
+| Closed without merging | The pull request closed without merging. Review the result manually. |
+| New input | Someone entered input after the report. Review the result manually. |
+| No evidence at delivery | Prowl couldn’t verify the reported revision. Review the result manually. |
+| Activity or a launch | The Mission is still active. |
+| Pause | The Mission is paused. |
+| Unfinished work | The Mission still has unfinished work. |
+| Protected pane | A pane still needs your attention before it can close. |

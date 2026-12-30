@@ -125,3 +125,77 @@ nonisolated struct MissionPullRequest: Codable, Equatable {
       branch: branch, head: head, number: number, url: node.url)
   }
 }
+
+extension MissionPullRequest {
+  enum Status: Equatable {
+    case open, closed, merged
+    case changed(afterMerge: Bool)
+  }
+
+  var reference: String { platform == .github ? "PR #\(number)" : "MR !\(number)" }
+
+  func matches(_ remote: GithubRemoteInfo, path: String) -> Bool {
+    host.lowercased() == remote.host.lowercased()
+      && path.lowercased() == "\(remote.owner)/\(remote.repo)".lowercased()
+  }
+
+  func detailQuery(_ remote: GithubRemoteInfo) -> String {
+    let owner = escapeGraphQLString(remote.owner)
+    let repo = escapeGraphQLString(remote.repo)
+    switch platform {
+    case .github:
+      return """
+        query {
+          target: repository(owner: "\(owner)", name: "\(repo)") {
+            path: nameWithOwner
+            request: pullRequest(number: \(number)) {
+              number state url branch: headRefName head: headRefOid
+              source: headRepository { path: nameWithOwner }
+            }
+          }
+        }
+        """
+    case .gitlab:
+      return """
+        query {
+          target: project(fullPath: "\(owner)/\(repo)") {
+            path: fullPath
+            request: mergeRequest(iid: "\(number)") {
+              number: iid state url: webUrl branch: sourceBranch head: diffHeadSha
+              source: sourceProject { path: fullPath }
+            }
+          }
+        }
+        """
+    }
+  }
+
+  private struct DetailProject: Decodable {
+    let path: String
+    let request: Node
+  }
+
+  private struct DetailPayload: Decodable { let target: DetailProject }
+  private struct Detail: Decodable {
+    let errors: [ErrorEntry]?
+    let data: DetailPayload
+  }
+
+  func status(in output: String) throws -> Status {
+    let response = try JSONDecoder().decode(Detail.self, from: Data(output.utf8))
+    let project = response.data.target
+    let item = project.request
+    guard response.errors?.isEmpty != false, project.path == target, item.number.value == number,
+      item.url == url, item.source.path == source
+    else { throw Failure.unconfirmed }
+    guard item.branch == branch, item.head == head else {
+      return .changed(afterMerge: item.state.lowercased() == "merged")
+    }
+    switch item.state.lowercased() {
+    case "merged": return .merged
+    case "closed": return .closed
+    case "open" where platform == .github, "opened" where platform == .gitlab: return .open
+    default: throw Failure.unconfirmed
+    }
+  }
+}

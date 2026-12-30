@@ -6,6 +6,7 @@ import ProwlCLIShared
 nonisolated struct MissionSummary: Equatable, Sendable {
   let state: MissionSummaryState
   let reason: Reason
+  let mergeCloseReason: String?
   private let pause: MissionStatusPause?
   /// Only for a completed Mission.
   var isSeen: Bool?
@@ -94,6 +95,7 @@ nonisolated struct MissionSummary: Equatable, Sendable {
   init?(_ facts: MissionFacts) {
     guard facts.state != .closed else { return nil }
     pause = facts.pause
+    mergeCloseReason = facts.mergeCloseReason
     if let reason = facts.needsYou {
       (state, self.reason) = (.needsYou, reason)
     } else if facts.state == .completed {
@@ -197,6 +199,7 @@ nonisolated struct MissionFacts: Equatable, Sendable {
   var isParentGone = false
   var isSeen = false
   var pause: MissionStatusPause?
+  var mergeCloseReason: String?
   /// Why an interrupted Mission is so.
   var interruption = Interruption.quit
   var members: [Member] = []
