@@ -25,7 +25,10 @@ extension RepositoriesFeature.State {
     var items: [SettingsRepositoryListItem] = []
     var listed: Set<Repository.ID> = []
     func loaded(_ ids: [Repository.ID]) -> [Repository.ID] {
-      ids.filter { repositories[id: $0] != nil && listed.insert($0).inserted }
+      // An old layout can still have the folder of the coordinators.
+      ids.filter {
+        repositories[id: $0] != nil && !Repository.isCoordinatorFolder($0) && listed.insert($0).inserted
+      }
     }
     for item in materializedSidebarLayout().items {
       switch item {
