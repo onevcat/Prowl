@@ -185,6 +185,10 @@ socket values of [below](#commands-without-a-question), by the check of the laun
 - **Where:** "Let It Decide" with the list of repositories, all selected; or the current worktree. The second one starts
   one Mission with a lead there and no coordinator, and the profile is the one of the lead. If a Mission uses this
   worktree, Start is disabled and the line names that Mission.
+  The Mission has the first line of the text as its name, and the person as its parent. The sheet waits until the lead has
+  its pane, because Prowl removes the Mission when the lead gets none. It then opens that pane. Any enabled Profile can
+  be the lead, also one whose sessions Prowl cannot continue. A retry does not offer this place, because its row is that
+  of a coordinator.
 - The repositories are a real limit: `mission start` refuses a different one, also for a child Mission.
 
 While all Missions are paused, Start is disabled and the sheet offers **Resume All**, because a start is refused then

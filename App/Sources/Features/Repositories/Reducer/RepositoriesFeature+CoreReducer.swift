@@ -63,8 +63,8 @@ extension RepositoriesFeature {
       return showPane(pane, state: &state)
 
     case .missions(.delegate(.newMissionRequested(let retryID))):
-      let repositories = state.newMissionRepositories
-      return .send(.missions(.newMissionOffered(repositories, retrying: retryID)))
+      return .send(
+        .missions(.newMissionOffered(state.newMissionRepositories, state.newMissionWorktree, retrying: retryID)))
 
     case .missions(.delegate(.newMissionSaved(let start))):
       return .run { [selection = state.selection, worktreeID = state.selectedTerminalWorktree?.id] send in

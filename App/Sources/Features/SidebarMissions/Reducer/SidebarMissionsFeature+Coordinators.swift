@@ -14,7 +14,7 @@ extension SidebarMissionsFeature {
     case .newMissionTapped:
       return .send(.delegate(.newMissionRequested(retrying: nil)))
 
-    case .newMissionOffered(let repositories, let retryID):
+    case .newMissionOffered(let repositories, let worktree, let retryID):
       if let retryID {
         return .run { send in
           guard let request = await terminalClient.newMissionRequest(retryID) else {
@@ -24,7 +24,7 @@ extension SidebarMissionsFeature {
         }
       }
       guard state.newMission == nil else { return .none }
-      state.newMission = .init(repositories: repositories, text: state.newMissionDraft)
+      state.newMission = .init(repositories: repositories, currentWorktree: worktree, text: state.newMissionDraft)
       return .none
 
     case .retryOffered(let id, let request, let repositories):
@@ -53,6 +53,24 @@ extension SidebarMissionsFeature {
           await send(.delegate(.newMissionOpened(pane, start: start)))
         }
       }
+
+    case .newMission(.presented(.delegate(.startLead(let lead)))):
+      // The pane of an earlier coordinator does not open over this one.
+      state.newMissionStart += 1
+      return .run { send in
+        switch await terminalClient.startMission(lead) {
+        case .refused(let message, let needsProfile):
+          await send(.newMission(.presented(.refused(message, needsProfile: needsProfile))))
+        case .started(let pane):
+          await send(.newMissionStarted(lead, pane))
+        }
+      }
+
+    case .newMissionStarted(let lead, let pane):
+      state.newMission = nil
+      state.dropDraft(lead.text, retrying: nil)
+      state.select(.missions)
+      return pane.map { .send(.delegate(.openPane($0))) } ?? .none
 
     case .newMissionSaved(let request, let retryID, let start):
       state.newMission = nil

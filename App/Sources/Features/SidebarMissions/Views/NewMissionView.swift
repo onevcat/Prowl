@@ -11,11 +11,17 @@ struct NewMissionView: View {
       VStack(alignment: .leading, spacing: 4) {
         Text(store.retryID == nil ? "New Mission" : "Edit and Retry")
           .font(.title3)
-        Text("A coordinator splits your text into Missions and chooses where each one works.")
+        introduction
           .foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)
       }
       requestField
+      if let user = store.worktreeUser {
+        Text("The Mission “\(user)” uses this worktree. Close it first, or let a coordinator decide.")
+          .foregroundStyle(.red)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("new-mission-in-use")
+      }
       if store.profiles.isEmpty { missingProfile } else { options }
       notes
       if store.endOfPause != nil { pause }
@@ -36,7 +42,7 @@ struct NewMissionView: View {
           .keyboardShortcut(.return, modifiers: .command)
           .buttonStyle(.borderedProminent)
           .disabled(!store.canStart)
-          .help("Start the coordinator (⌘Return)")
+          .help(store.leadWorktree == nil ? "Start the coordinator (⌘Return)" : "Start the Mission (⌘Return)")
           .accessibilityIdentifier("new-mission-start")
       }
     }
@@ -46,6 +52,13 @@ struct NewMissionView: View {
     .onAppear { isTextFocused = true }
     .task(id: store.profile) { await store.send(.profileShown).finish() }
     .task(id: store.codexProfiles) { await store.send(.codexProfilesShown).finish() }
+  }
+
+  private var introduction: Text {
+    guard let worktree = store.leadWorktree else {
+      return Text("A coordinator splits your text into Missions and chooses where each one works.")
+    }
+    return Text("One Mission starts in “\(worktree.name)”. Its lead gets your text, and no coordinator starts.")
   }
 
   private var requestField: some View {
@@ -68,15 +81,28 @@ struct NewMissionView: View {
   private var options: some View {
     DisclosureGroup(isExpanded: $store.showsOptions) {
       VStack(alignment: .leading, spacing: 12) {
-        Picker("Coordinator", selection: profileSelection) {
+        if let worktree = store.currentWorktree {
+          Picker("Where", selection: $store.usesCurrentWorktree) {
+            Text("Let It Decide").tag(false)
+            Text("Only “\(worktree.name)”").tag(true)
+          }
+          .fixedSize()
+          .help("Let a coordinator choose the worktrees, or start one Mission in the worktree that you look at")
+          .accessibilityIdentifier("new-mission-place")
+        }
+        Picker(store.leadWorktree == nil ? "Coordinator" : "Lead", selection: profileSelection) {
           ForEach(store.profiles) { profile in
             Text(verbatim: profile.name).tag(Optional(profile.id))
           }
         }
         .fixedSize()
-        .help("The Agent Profile of the coordinator")
+        .help(
+          store.leadWorktree == nil ? "The Agent Profile of the coordinator" : "The Agent Profile of the lead"
+        )
         .accessibilityIdentifier("new-mission-profile")
-        if !store.repositories.isEmpty {
+        if store.leadWorktree != nil {
+          EmptyView()
+        } else if !store.repositories.isEmpty {
           repositories
         } else if store.hasNoRepository {
           Text("The repositories for this request are not in Prowl. Add one first.")
@@ -145,6 +171,9 @@ struct NewMissionView: View {
   }
 
   private var optionsSummary: String {
+    if let worktree = store.leadWorktree {
+      return [store.profile?.name, worktree.name].compactMap(\.self).joined(separator: " · ")
+    }
     let count = store.repositories.count - store.excluded.count
     let all = store.repositories.count
     let places =
@@ -197,7 +226,9 @@ struct NewMissionView: View {
       VStack(alignment: .leading, spacing: 4) {
         if let trust {
           let name = AgentRuntimeAdapterRegistry.displayName(for: trust)
-          Text("\(name) may first ask if you trust the folder of the coordinator. Answer in its pane.")
+          store.leadWorktree == nil
+            ? Text("\(name) may first ask if you trust the folder of the coordinator. Answer in its pane.")
+            : Text("\(name) may first ask if you trust this folder. Answer in its pane.")
         }
         if store.lacksNetwork {
           Text(

@@ -56,10 +56,16 @@ struct TerminalClient {
   var startCoordinator: @MainActor @Sendable (NewMissionRequest, _ retrying: String?) -> NewMissionStart = { _, _ in
     .refused(NeedsYouFailure.other.message)
   }
-  /// The agent of this Profile (by ID) can ask if the person trusts the folder of the coordinators.
-  var asksCoordinatorTrust: @MainActor @Sendable (AgentProfile) -> Bool = { _ in false }
-  /// A Mission agent with one of these Profiles has no network.
-  var lacksNetwork: @MainActor @Sendable ([AgentProfile]) async -> Bool = { _ in false }
+  /// Starts one Mission of the person, without a coordinator.
+  var startMission: @MainActor @Sendable (NewMissionLead) async -> NewMissionLeadStart = { _ in
+    .refused(NeedsYouFailure.other.message)
+  }
+  /// The name of the Mission that uses the worktree (by ID).
+  var missionUsing: @MainActor @Sendable (Worktree.ID) -> String? = { _ in nil }
+  /// The agent of this Profile can ask if the person trusts the worktree. Nil is the folder of the coordinators.
+  var asksNewMissionTrust: @MainActor @Sendable (AgentProfile, NewMissionWorktree?) -> Bool = { _, _ in false }
+  /// A Mission agent with one of these Profiles has no network in the worktree. Nil is a different one.
+  var lacksNetwork: @MainActor @Sendable ([AgentProfile], NewMissionWorktree?) async -> Bool = { _, _ in false }
   /// Ends the pause of all Missions. Nil when there is none.
   var endOfFullPause: @MainActor @Sendable () -> MissionPauseCommand? = { nil }
   /// Closes the pane and the row of a coordinator. Returns nil then, or why both stay.

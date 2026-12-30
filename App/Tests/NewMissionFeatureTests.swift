@@ -110,7 +110,7 @@ struct NewMissionFeatureTests {
         isPaused.setValue(command.paused)
         return true
       }
-      $0.asksCoordinatorTrust = { $0 == Self.claude }
+      $0.asksNewMissionTrust = { profile, worktree in profile == Self.claude && worktree == nil }
     }
     await store.send(.newMission(.presented(.profileShown)))
     await store.receive(\.newMission.presented.checked)
@@ -195,7 +195,7 @@ struct NewMissionFeatureTests {
     #expect(store.state.newMission?.failure == "No" && store.state.newMission?.text == "Fix it")
     #expect(store.state.newMission?.showsOptions == false && store.state.newMission?.canStart == true)
     await store.send(.newMission(.dismiss))
-    await store.send(.newMissionOffered([], retrying: nil))
+    await store.send(.newMissionOffered([], nil, retrying: nil))
     #expect(store.state.newMission?.text == "Fix it")
   }
 
@@ -207,6 +207,72 @@ struct NewMissionFeatureTests {
     await store.send(.newMission(.presented(.startTapped)))
     await store.receive(\.newMission.presented.refused)
     #expect(store.state.newMission?.showsOptions == true)
+  }
+
+  // MARK: - One Mission in the current worktree
+
+  private static let worktree = NewMissionWorktree(id: "/a/w/", name: "fix", path: "/a/w", root: "/a")
+
+  @Test func theLeadCanBeAProfileThatACoordinatorCannotBe() throws {
+    let runtime = try #require(AgentProfileRuntime.allCases.first { !AgentRuntimeAdapterRegistry.canResume($0) })
+    let other = AgentProfile(name: "Other", runtime: runtime)
+    setProfiles([other, Self.codex, Self.claude])
+    var form = NewMissionFeature.State(
+      repositories: Self.repositories, currentWorktree: Self.worktree, text: "\n  Fix\tit \nMore")
+    form.chosenProfileID = other.id
+    #expect(form.lead == nil && form.request?.profileID == Self.codex.id.uuidString)
+    form.usesCurrentWorktree = true
+    #expect(form.request == nil && form.canStart && form.codexProfiles.isEmpty)
+    #expect(form.lead == .init(text: form.text, profileID: other.id.uuidString, worktreeID: "/a/w/"))
+    #expect(form.lead?.name == "Fix it")
+    // The repositories are the limit of a coordinator.
+    form.excluded = ["/a", "/b"]
+    #expect(form.canStart)
+    form.worktreeUser = "Old"
+    #expect(!form.canStart)
+    form.usesCurrentWorktree = false
+    form.excluded = []
+    #expect(form.canStart)
+  }
+
+  @Test func theChoiceOfTheWorktreeChecksThatPlace() async {
+    setProfiles([Self.codex])
+    let store = makeStore(.init(repositories: [], currentWorktree: Self.worktree, text: "Fix it")) {
+      $0.missionUsing = { $0 == Self.worktree.id ? "Old" : nil }
+      $0.asksNewMissionTrust = { _, worktree in worktree == Self.worktree }
+      $0.lacksNetwork = { profiles, worktree in profiles == [Self.codex] && worktree == Self.worktree }
+    }
+    for isWorktree in [true, false] {
+      await store.send(.newMission(.presented(.binding(.set(\.usesCurrentWorktree, isWorktree)))))
+      await store.receive(\.newMission.presented.checked)
+      await store.receive(\.newMission.presented.networkChecked)
+      let form = store.state.newMission
+      #expect(form?.worktreeUser == (isWorktree ? "Old" : nil) && form?.canStart == !isWorktree)
+      #expect(form?.asksTrust == isWorktree && form?.lacksNetwork == isWorktree)
+    }
+  }
+
+  @Test(arguments: [true, false]) func aStartedLeadClosesTheFormAndARefusalKeepsIt(isRefused: Bool) async {
+    setProfiles([Self.claude])
+    let leads = LockIsolated<[NewMissionLead]>([])
+    let store = makeStore(.init(repositories: [], currentWorktree: Self.worktree)) {
+      $0.startMission = { lead in
+        leads.withValue { $0.append(lead) }
+        return isRefused ? .refused("No") : .started(Self.pane)
+      }
+    }
+    await store.send(.newMission(.presented(.binding(.set(\.text, "Fix it")))))
+    await store.send(.newMission(.presented(.binding(.set(\.usesCurrentWorktree, true)))))
+    await store.send(.newMission(.presented(.startTapped)))
+    if isRefused {
+      await store.receive(\.newMission.presented.refused)
+      #expect(store.state.newMission?.failure == "No" && store.state.newMissionDraft == "Fix it")
+    } else {
+      await store.receive(\.newMissionStarted)
+      #expect(store.state.newMission == nil && store.state.newMissionDraft.isEmpty)
+      await store.receive(\.delegate.openPane)
+    }
+    #expect(leads.value.map(\.worktreeID) == [Self.worktree.id])
   }
 
   // MARK: - The row
@@ -221,24 +287,24 @@ struct NewMissionFeatureTests {
         return .saved { nil }
       }
     }
-    await store.send(.newMissionOffered([], retrying: nil))
+    await store.send(.newMissionOffered([], nil, retrying: nil))
     await store.send(.newMission(.presented(.binding(.set(\.text, "Draft")))))
     await store.send(.newMission(.dismiss))
     await store.send(.coordinatorActTapped("c", .retry))
     await store.receive(\.delegate.newMissionRequested)
-    await store.send(.newMissionOffered([], retrying: "c"))
+    await store.send(.newMissionOffered([], nil, retrying: "c"))
     await store.receive(\.retryOffered)
     #expect(store.state.newMission?.text == "Old text")
     await store.send(.newMission(.presented(.binding(.set(\.text, "New text")))))
     await store.send(.newMission(.dismiss))
-    await store.send(.newMissionOffered([], retrying: "c"))
+    await store.send(.newMissionOffered([], nil, retrying: "c"))
     await store.receive(\.retryOffered)
     #expect(store.state.newMission?.text == "New text")
     await store.send(.newMission(.presented(.startTapped)))
     await store.receive(\.newMissionSaved)
     #expect(ids.value == ["c"] && store.state.newMissionDraft == "Draft" && store.state.retryDrafts.isEmpty)
     // The text goes away with its row.
-    await store.send(.newMissionOffered([], retrying: "c"))
+    await store.send(.newMissionOffered([], nil, retrying: "c"))
     await store.receive(\.retryOffered)
     await store.send(.newMission(.presented(.binding(.set(\.text, "Newer text")))))
     await store.send(.rowsChanged([], coordinators: []))
