@@ -61,6 +61,8 @@ nonisolated enum MissionRefusal: Error, Equatable {
   case worktreeMissing
   /// The folder of the coordinators. No team can work there.
   case coordinatorFolder
+  /// The person permitted only `permitted` for this coordinator.
+  case repositoryNotPermitted(String, permitted: [String])
   /// The path has a different worktree than at the start of the Mission.
   case worktreeChanged
   /// Something else holds the worktree, for example an archive.

@@ -1,7 +1,7 @@
 import Foundation
 import ProwlCLIShared
 
-/// The JSON `body` of a `missions` row of the kind `team`. The body of a coordinator is empty.
+/// The JSON `body` of a `missions` row of the kind `team`. `CoordinationCoordinators` has the body of a coordinator.
 nonisolated private struct MissionBody: Codable, Equatable {
   let name: String
   let worktree: MissionWorktree
@@ -63,6 +63,7 @@ extension CoordinationStore {
     }
     guard !Repository.isCoordinatorFolder(request.worktree.id) else { throw MissionRefusal.coordinatorFolder }
     let worktree = try Self.currentWorktree(request.worktree)
+    try checkRepository(worktree.root, parent: request.parent)
     let users = try missions(using: worktree.id)
     guard users.isEmpty else { throw MissionRefusal.worktreeInUse(users) }
     if let refusal = worktreeRefusal(worktree) { throw refusal }
@@ -126,16 +127,12 @@ extension CoordinationStore {
     guard case .agent(let agentID) = parent else { return }
     let row = try database.run(
       """
-      SELECT m.id, m.state FROM mission_members a JOIN missions m ON m.id = a.mission_id WHERE a.agent_id = ?
+      SELECT m.id, m.state, m.kind FROM mission_members a JOIN missions m ON m.id = a.mission_id WHERE a.agent_id = ?
       """, [agentID]
     ).first
-    guard let row else {
-      guard let agent = try agent(id: agentID), agent.state == .live, agent.sessionID != nil else {
-        throw MissionRefusal.parentNotDurable
-      }
-      return
-    }
+    guard let row else { return try requireDurable(agentID) }
     guard row[1] != MissionState.closed.rawValue else { throw MissionRefusal.wrongState(.closed) }
+    if row[2] == "coordinator" { try requireDurable(agentID) }
     try pauses.checkLaunch(in: row[0])
     guard try missionDepth(row[0]) < MissionLimits.depth else { throw MissionRefusal.depthLimit }
   }
@@ -167,6 +164,7 @@ extension CoordinationStore {
     guard try !database.run("SELECT 1 FROM missions LIMIT 1").isEmpty else { return }
     let actor = AgentRecord.GoneReason.restart.actor
     try database.transaction {
+      try interruptCoordinatorStarts(actor: actor)
       for row in try database.run("SELECT id FROM missions WHERE state = 'starting' ORDER BY rowid") {
         try removeStartingMission(row[0], actor: actor)
       }
@@ -181,7 +179,12 @@ extension CoordinationStore {
         try missionWorkflowPanes(of: mission.id).map { (mission.id, $0.pane) }
       }
       try database.run("DELETE FROM mission_panes")
-      try database.run("DELETE FROM mission_members WHERE agent_id = ''")
+      // The place of a coordinator with no agent is for its next start.
+      try database.run(
+        """
+        DELETE FROM mission_members WHERE agent_id = ''
+          AND mission_id NOT IN (SELECT id FROM missions WHERE kind = 'coordinator')
+        """)
       for row in try database.run(
         "SELECT id FROM missions WHERE kind = 'team' AND state = 'running' ORDER BY rowid")
       {
@@ -518,7 +521,7 @@ extension CoordinationStore {
     return (id, name)
   }
 
-  private func insertMember(id: String, of missionID: String, name: String, seat: String, agentID: String = "") throws {
+  func insertMember(id: String, of missionID: String, name: String, seat: String, agentID: String = "") throws {
     try database.run("INSERT INTO mission_members VALUES (?, ?, ?, ?, ?)", [id, missionID, name, seat, agentID])
   }
 
@@ -535,10 +538,10 @@ extension CoordinationStore {
     }
     try database.run("DELETE FROM missions WHERE id = ?", [id])
     try event("mission.start_failed", id: id, actor: actor)
-    // A coordinator exists only because it started a Mission.
+    // A coordinator exists only because it started a Mission, or because the person made it in New Mission.
     let unused = try database.run(
       """
-      DELETE FROM missions WHERE id = ?1 AND kind = 'coordinator'
+      DELETE FROM missions WHERE id = ?1 AND kind = 'coordinator' AND body = ''
         AND NOT EXISTS (SELECT 1 FROM missions child WHERE child.parent_mission = ?1) RETURNING id
       """, [parent])
     guard !unused.isEmpty else { return }
@@ -547,18 +550,16 @@ extension CoordinationStore {
 
   // MARK: - Parent
 
-  /// The Mission of the parent agent. An agent in no Mission becomes a coordinator.
+  /// The Mission of the parent agent. A coordinator needs a native session at each start, also when it has a row.
   /// A part of a transaction. An agent in no Mission becomes a coordinator.
   func missionID(ofParent agentID: String, at now: Date) throws -> String {
     let row = try database.run(
       """
-      SELECT m.id, m.state FROM mission_members a JOIN missions m ON m.id = a.mission_id WHERE a.agent_id = ?
+      SELECT m.id, m.state, m.kind FROM mission_members a JOIN missions m ON m.id = a.mission_id WHERE a.agent_id = ?
       """, [agentID]
     ).first
     guard let row else {
-      guard let agent = try agent(id: agentID), agent.state == .live, agent.sessionID != nil else {
-        throw MissionRefusal.parentNotDurable
-      }
+      try requireDurable(agentID)
       let id = UUID().uuidString
       try database.run(
         "INSERT INTO missions VALUES (?1, ?2, ?2, 'coordinator', 'running', '', '', '', '')",
@@ -568,10 +569,18 @@ extension CoordinationStore {
       return id
     }
     guard row[1] != MissionState.closed.rawValue else { throw MissionRefusal.wrongState(.closed) }
+    if row[2] == "coordinator" { try requireDurable(agentID) }
     return row[0]
   }
 
-  private static let coordinatorName = "coordinator"
+  /// Without a native session, a restart loses the parent.
+  private func requireDurable(_ agentID: String) throws {
+    guard let agent = try agent(id: agentID), agent.state == .live, agent.sessionID != nil else {
+      throw MissionRefusal.parentNotDurable
+    }
+  }
+
+  static let coordinatorName = "coordinator"
 
   /// The number of levels from the root to this Mission. Zero when the parent is the person.
   func missionDepth(_ id: String) throws -> Int {

@@ -562,11 +562,12 @@ public struct MissionReportPayload: Codable, Sendable, Equatable {
 }
 
 public struct MissionCardPayload: Codable, Sendable, Equatable {
-  public let mission: String
+  /// Nil for the card of a coordinator that has no Mission yet.
+  public let mission: String?
   public let member: String
   public let text: String
 
-  public init(mission: String, member: String, text: String) {
+  public init(mission: String?, member: String, text: String) {
     self.mission = mission
     self.member = member
     self.text = text

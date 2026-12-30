@@ -10,7 +10,11 @@ final class MissionTeamCommands {
     /// A worktree by its ID, path or name.
     var resolveWorktree: @MainActor (String) -> Result<TabResolvedTarget, TargetResolverError>
     var worktree: @MainActor (Worktree.ID) -> Worktree?
-    var createWorktree: @MainActor (WorktreeCreateInput, CLICommandContext) async -> CommandResponse
+    /// Calls `check` with the root of the repository before it makes the worktree.
+    var createWorktree:
+      @MainActor (
+        WorktreeCreateInput, CLICommandContext, _ check: @escaping @MainActor @Sendable (_ root: String) throws -> Void
+      ) async -> CommandResponse
     var resolvePane: @MainActor (UUID) -> TabResolvedTarget?
     var currentBinding: @MainActor (TabResolvedTarget) throws -> AgentDispatchBinding
     /// The folder trust question that can stop a launch of the Profile in the worktree.
@@ -20,6 +24,8 @@ final class MissionTeamCommands {
         AgentDispatchCommandPayload, CommandFailure
       >
     var report: @MainActor (TaskInput, CallerPane, _ isForced: Bool) async throws -> DispatchCompleteCommandPayload
+    /// The agent in this pane has no network. A resumed session gets no card, but it can ask for it.
+    var reachesOnlyProwl: @MainActor (UUID) -> Bool = { _ in false }
     var closer: MissionCloser
     var clock: any Clock<Duration> = ContinuousClock()
   }
@@ -84,7 +90,13 @@ final class MissionTeamCommands {
       target = try environment.resolveWorktree(pane.worktreeID).get()
     case .existing(let reference): target = try environment.resolveWorktree(reference).get()
     case .new(let request):
-      let response = await environment.createWorktree(request, context)
+      let response = await environment.createWorktree(request, context) { [store] root in
+        do {
+          try store.checkRepository(root, parent: parent)
+        } catch {
+          throw Self.failure(error)
+        }
+      }
       if let error = response.error { throw CommandFailure(error) }
       guard let data = response.data, let value = try? data.decode(as: WorktreeCreateCommandPayload.self) else {
         throw CommandFailure(CLIErrorCode.worktreeCreateFailed, "The new worktree has no usable result.")
@@ -486,8 +498,9 @@ final class MissionTeamCommands {
     return CommandFailure(
       CLIErrorCode.dispatchAlreadyCompleted,
       "A different result of this brief waits for the decision of the person. When they asked here for changes, first "
-        + "pipe their words to `prowl task return \(id) --assignment \(task.assignment) --submission \(submission) "
-        + "--reason - --from-person`. Then send the new result with the new assignment number.")
+        + "give their words on stdin to `prowl task return \(id) --assignment \(task.assignment) "
+        + "--submission \(submission) --reason - --from-person`. Then send the new result with the new assignment "
+        + "number.")
   }
 
   // MARK: - Close
@@ -499,8 +512,21 @@ final class MissionTeamCommands {
 
   // MARK: - Card
 
+  /// For each caller, also for an agent that the person started by hand.
+  func coordinatorCard() -> MissionCardPayload {
+    .init(mission: nil, member: CoordinationStore.coordinatorName, text: CoordinatorCard.text())
+  }
+
   func card(context: CLICommandContext) throws -> MissionCardPayload {
-    guard let pane = try environment.caller(context).1, let member = try member(at: pane) else {
+    let pane = try environment.caller(context).1
+    if let pane, case .coordinator(let id) = try store.missionPane(at: pane.surfaceID) {
+      let repositories = try store.inboxOwner(at: pane.surfaceID).flatMap(store.coordinator(agentID:))?.request
+        .repositories
+      let text = CoordinatorCard.text(
+        repositories: repositories, hasNetwork: !environment.reachesOnlyProwl(pane.surfaceID))
+      return .init(mission: id, member: CoordinationStore.coordinatorName, text: text)
+    }
+    guard let pane, let member = try member(at: pane) else {
       throw CommandFailure(CLIErrorCode.missionContextRequired, "Run this command in the pane of a member.")
     }
     guard let mission = try store.mission(id: member.missionID) else { throw MissionRefusal.notFound }
@@ -509,7 +535,7 @@ final class MissionTeamCommands {
       text: MissionCard.text(
         mission: mission, member: .init(name: member.name, seat: member.seat),
         protocolText: try mission.protocolBody.map(store.readBody),
-        hasNetwork: !launcher.panesWithoutNetwork.contains(pane.surfaceID)))
+        hasNetwork: !environment.reachesOnlyProwl(pane.surfaceID)))
   }
 
   // MARK: - Helpers

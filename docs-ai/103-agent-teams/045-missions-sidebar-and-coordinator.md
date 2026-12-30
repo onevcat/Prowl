@@ -236,7 +236,7 @@ session. The Missions page shows the coordinator from the submit of the form. Th
   no request.
 - **A failed start keeps the row** with its cause, and has the state `interrupted`. The session decides what the person
   can do: with no session **Edit and Retry** or **Remove**, with a session **Resume**. Retry uses the same row with a
-  new agent.
+  new agent, and closes the pane of the failed one.
 - **This is the only case in which a coordinator is `interrupted`.** A coordinator that ran before a quit keeps its
   state, and its agent record says that it is gone, as in [029](029-b1a-mission-core.md).
 - **The first turn is a turn of the person**, because the person sent the request. Prowl must not record it as a
@@ -315,11 +315,11 @@ must think of it; the second run shows the result.
 ```text
 You are the coordinator of the person's Prowl app. You do not change code yourself. Split the request below into Missions, and let their teams do the work.
 1. Repositories: run `prowl worktree list` first and choose from it where the work starts. Do not search the disk. Never change a main checkout directly. If you cannot tell which repository is meant, ask the person before you start.
-2. Profiles: run `prowl profiles list`.
-3. For each separate piece of work run `prowl mission start --adhoc --seat lead=<profile> --seat <name>=<profile> --new-worktree <repository> --branch <name> --name "<short name>" --brief -` with the brief on stdin. Give a team more than the lead when the work has parts, or needs a review by a different model. The brief says the goal, the limits, what to check, and to commit the work on the branch.
-4. Then tell the person in a few lines what you started, and end your turn. Never poll or wait in a loop. Prowl types a line into your pane when a Mission has a result or a question.
-5. Check each result yourself, then accept it or return it with a reason. When a later Mission needs an earlier one, start it after you accepted the earlier one.
-6. When all is accepted, report to the person: what changed, in which worktree and branch, and all decisions that you need from the person, in this one report. Do not close Missions, push or merge without the person.
+2. Profiles: run `prowl profiles list`, and use the names exactly as it shows them.
+3. For each separate piece of work run `prowl mission start --adhoc --seat "lead=<profile>" --seat "<name>=<profile>" --new-worktree <repository> --branch <name> --name "<short name>" --brief -` with the brief in a heredoc (`<<'EOF'`). Run each `prowl` command alone, not after `cd`, `&&` or a pipe, or your runtime can stop and ask the person. Give a team more than the lead when the work has parts, or needs a review by a different model. The brief says the goal, the limits, and what to check. It also says to commit the work on the branch, and when a commit is not possible, to leave the changes in the worktree and to say so in the result.
+4. Then tell the person in a few lines what you started and what starts later, and end your turn. Never poll or wait in a loop. Prowl types a line into your pane when a Mission has a result or a question.
+5. A result is only a claim, and an accept is final. Before you accept it, read the changes in its worktree yourself (`git -C <worktree>` with `status`, `diff` or `log -p`) and compare them with each point of the brief. Return the result with a reason when nothing changed, when a point is missing, or when it does not say what was checked. Changes with no commit are no reason to return it when the lead said why. Never commit them yourself. When a later Mission needs an earlier one, start it after you accepted the earlier one. After each accepted result, read the request again and start the parts that have no Mission yet.
+6. In the turn in which you accept the last result, end with the report to the person. It is one text about all Missions and repeats what you told before: first each worktree and branch with changes that have no commit, then each part of the request that is not done and all other decisions that you need from the person, then what changed, in which worktree and branch. Do not close Missions, push or merge without the person.
 7. Write to the person in the language of their request.
 ```
 
@@ -327,7 +327,13 @@ You are the coordinator of the person's Prowl app. You do not change code yourse
 - The third run used a file for `--brief`, and did not have rule 7, the rule about a main checkout, or all decisions in
   one report. A real run must check these four changes.
 - When the person limits the repositories in the options, the card names them. `mission start` also refuses a different
-  repository, for each Mission below this coordinator (`MISSION_NOT_PERMITTED`).
+  repository, for each Mission below this coordinator (`MISSION_NOT_PERMITTED`). The refusal names the permitted ones
+  and comes before a worktree is made. The card says to do the other parts, to tell the person which repository is
+  needed, and not to go around the limit.
+- When the sandbox of Codex lets only the socket of Prowl through, the card has a rule 8: a step that needs the network
+  fails, and the coordinator tells the person which one.
+- **A lead in Codex often cannot commit.** The sandbox makes `.git` read-only, so the changes stay in the worktree. The
+  coordinator does not commit them for the lead. Its report starts with them, because the person must act.
 - `prowl mission card` prints the card again in the pane of a coordinator. `prowl mission card --coordinator` prints it
   for each caller.
 - A small skill, `prowl-coordinator`, is for an agent that the person started by hand. It has no rules of its own: it
@@ -368,15 +374,17 @@ that the card and the lines of Prowl name:
   second command after `;`, `&&` or a line break, a command substitution, and an output to a file ask too. A brief from
   a heredoc or a pipe from `printf` does not. An agent can also put a `prowl` command and a different command on one
   line. Then the manual mode asks for the different command, as it always does.
+- **The card says to run each `prowl` command alone, with a heredoc for a long text.** A real lead in Claude Code used
+  `cat <<'EOF' | prowl mission report …`, and the manual mode asked for it. The rule stays as narrow as it is.
 - **The settings of the person win.** A rule that denies `prowl` commands, or asks for them, keeps its effect.
 - **`prowl mission` includes `start` and `close`.** The rule only removes the question of the runtime. Prowl still
   checks the seat of the caller for each command, so a member cannot do more than before.
-- B18b gives the coordinator the same rule, with `prowl worktree list` and `prowl profiles list`.
+- The coordinator gets the same rule, with `prowl worktree list` and `prowl profiles list`, also at a resume.
 - Codex has no such rule for one launch. It gets a way to the socket of Prowl instead, see below.
 
 **Codex: only the socket of Prowl.** The sandbox of Codex blocks each socket while its network is off, so each `prowl`
 command needs the person. onevcat, 2026-12-30: 「可以放，问题不大。期望的还是尽量自主完成各种工作，不要人类介入」. Thus
-Prowl adds three `-c` values to the launch of a member, also to a resume: the network of the sandbox, the network proxy
+Prowl adds three `-c` values to the launch of a member or a coordinator, also to a resume: the network of the sandbox, the network proxy
 of Codex, and a list of permitted sockets with one path, the one of this Prowl. Only this socket is then open. TCP and
 all other sockets stay closed (measured with Codex 0.179.0).
 

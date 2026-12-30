@@ -1,0 +1,199 @@
+import Foundation
+import ProwlCLIShared
+
+/// The coordinators of New Mission (docs-ai 103.045). Each has a row in `missions` before its agent starts, so a start
+/// that fails does not lose the request. A coordinator that a person started by hand has a row with an empty body.
+extension CoordinationStore {
+  private struct Body: Codable {
+    /// The name of the body with the text of the person.
+    let request: String
+    let profileID: String
+    var repositories: [String]?
+    var failure: NewMissionCoordinator.Failure?
+  }
+
+  func registerCoordinator(_ request: NewMissionRequest) throws -> NewMissionCoordinator {
+    try pauses.checkLaunch()
+    let id = UUID().uuidString
+    let now = Date()
+    try saveRequest(request) { body in
+      try database.run(
+        "INSERT INTO missions VALUES (?1, ?2, ?2, 'coordinator', 'starting', '', '', '', ?3)",
+        [id, String(now.timeIntervalSinceReferenceDate), body])
+      try insertMember(id: UUID().uuidString, of: id, name: Self.coordinatorName, seat: Self.coordinatorName)
+      try event("coordinator.registered", id: id, actor: Self.actor, at: now)
+    }
+    // The commit is done, so a read that fails here must not look like a start that saved nothing.
+    return NewMissionCoordinator(id: id, state: .starting, agentID: nil, request: request, failure: nil)
+  }
+
+  /// The pane opened. Prowl makes the ID of the agent, so this is saved before the agent can run a command.
+  func bindCoordinator(_ id: String, agentID: String) throws {
+    try database.transaction {
+      try database.run(
+        """
+        UPDATE mission_members SET agent_id = ?1 WHERE mission_id = ?2 AND agent_id = ''
+          AND EXISTS (SELECT 1 FROM missions WHERE id = ?2 AND kind = 'coordinator' AND state = 'starting')
+        """, [agentID, id])
+      try requireChange()
+      try event("coordinator.launched", id: id, actor: Self.actor)
+    }
+  }
+
+  /// The start ended with no session. A coordinator with a session keeps its state.
+  func failCoordinator(_ id: String, _ failure: NewMissionCoordinator.Failure) throws {
+    try database.transaction { try fail(id, failure, actor: Self.actor) }
+  }
+
+  /// The same row for a new agent. The request can be different.
+  func retryCoordinator(_ id: String, with request: NewMissionRequest) throws -> NewMissionCoordinator {
+    try pauses.checkLaunch()
+    try checkRetry(of: coordinator(id: id))
+    let old = try requestBody(of: id)
+    try saveRequest(request) { body in
+      try setCoordinator(id, state: .starting, body: body)
+      try database.run("UPDATE mission_members SET agent_id = '' WHERE mission_id = ?", [id])
+      try event("coordinator.retried", id: id, actor: Self.actor)
+    }
+    removeBody(old)
+    return NewMissionCoordinator(id: id, state: .starting, agentID: nil, request: request, failure: nil)
+  }
+
+  func checkRetry(of coordinator: NewMissionCoordinator) throws {
+    guard coordinator.state == .interrupted else { throw NewMissionRefusal.notFailed }
+    guard try coordinator.agentID.flatMap(agent(id:))?.sessionID == nil else { throw NewMissionRefusal.hasSession }
+  }
+
+  // MARK: - Queries
+
+  func coordinator(id: String) throws -> NewMissionCoordinator {
+    guard let found = try coordinators(where: "m.id = ?", [id]).first else { throw NewMissionRefusal.notFound }
+    return found
+  }
+
+  /// Nil also for a coordinator that a person started by hand.
+  func coordinator(agentID: String) throws -> NewMissionCoordinator? {
+    try coordinators(where: "a.agent_id = ?", [agentID]).first
+  }
+
+  /// The oldest first.
+  func newMissionCoordinators() throws -> [NewMissionCoordinator] {
+    try coordinators(where: "m.state != 'closed'", [])
+  }
+
+  /// The person can limit the repositories of a coordinator. The limit counts at each level below it.
+  func checkRepository(_ root: String, parent: MissionParent) throws {
+    guard case .agent(let agentID) = parent, let permitted = try permittedRepositories(ofParent: agentID) else {
+      return
+    }
+    let root = PathPolicy.trimmingTrailingSlashes(root)
+    guard permitted.contains(where: { PathPolicy.trimmingTrailingSlashes($0) == root }) else {
+      throw MissionRefusal.repositoryNotPermitted(root, permitted: permitted)
+    }
+  }
+
+  /// Nil: each repository.
+  private func permittedRepositories(ofParent agentID: String) throws -> [String]? {
+    let rows = try database.run(
+      """
+      WITH RECURSIVE up(id) AS (
+        SELECT mission_id FROM mission_members WHERE agent_id = ?
+        UNION SELECT m.parent_mission FROM missions m JOIN up ON m.id = up.id WHERE m.parent_mission != '')
+      SELECT m.body FROM missions m JOIN up ON m.id = up.id WHERE m.kind = 'coordinator' AND m.body != ''
+      """, [agentID])
+    return try rows.first.flatMap { try decode($0[0]).repositories }
+  }
+
+  private func requestBody(of id: String) throws -> String {
+    guard let row = try database.run("SELECT body FROM missions WHERE id = ?", [id]).first else {
+      throw NewMissionRefusal.notFound
+    }
+    return try decode(row[0]).request
+  }
+
+  private func coordinators(where condition: String, _ values: [String]) throws -> [NewMissionCoordinator] {
+    try database.run(
+      """
+      SELECT m.id, m.state, a.agent_id, m.body FROM missions m JOIN mission_members a ON a.mission_id = m.id
+      WHERE m.kind = 'coordinator' AND m.body != '' AND \(condition) ORDER BY m.rowid
+      """, values
+    ).map { row in
+      guard let state = MissionState(rawValue: row[1]) else { throw Failure.invalidRecord }
+      let body = try decode(row[3])
+      return NewMissionCoordinator(
+        id: row[0], state: state, agentID: row[2].isEmpty ? nil : row[2],
+        request: .init(
+          text: try readBody(body.request), profileID: body.profileID, repositories: body.repositories),
+        failure: body.failure)
+    }
+  }
+
+  // MARK: - Parts of a transaction
+
+  /// The agent of a coordinator that starts has its native session now.
+  func startCoordinator(agentID: String) throws {
+    guard let id = try startingCoordinator(agentID: agentID) else { return }
+    try setCoordinator(id, state: .running)
+    try event("coordinator.started", id: id, actor: Self.actor)
+  }
+
+  func endCoordinatorStart(agentID: String, actor: String) throws {
+    guard let id = try startingCoordinator(agentID: agentID) else { return }
+    try fail(id, .ended, actor: actor)
+  }
+
+  /// No pane survives a quit, and an agent with no session cannot continue.
+  func interruptCoordinatorStarts(actor: String) throws {
+    for row in try database.run(
+      "SELECT id FROM missions WHERE kind = 'coordinator' AND state = 'starting' ORDER BY rowid")
+    {
+      try fail(row[0], .quit, actor: actor)
+    }
+  }
+
+  private func startingCoordinator(agentID: String) throws -> String? {
+    try database.run(
+      """
+      SELECT m.id FROM missions m JOIN mission_members a ON a.mission_id = m.id
+      WHERE m.kind = 'coordinator' AND m.state = 'starting' AND a.agent_id = ?
+      """, [agentID]
+    ).first?.first
+  }
+
+  private func fail(_ id: String, _ failure: NewMissionCoordinator.Failure, actor: String) throws {
+    guard
+      let row = try database.run(
+        "SELECT body FROM missions WHERE id = ? AND kind = 'coordinator' AND state = 'starting'", [id]
+      ).first
+    else { return }
+    var body = try decode(row[0])
+    body.failure = failure
+    try setCoordinator(id, state: .interrupted, body: try encode(body))
+    try event("coordinator.start_failed", id: id, actor: actor)
+  }
+
+  private func setCoordinator(_ id: String, state: MissionState, body: String? = nil) throws {
+    let now = String(Date().timeIntervalSinceReferenceDate)
+    try database.run(
+      "UPDATE missions SET state = ?1, changed = ?2, body = coalesce(nullif(?3, ''), body) WHERE id = ?4",
+      [state.rawValue, now, body ?? "", id])
+    try requireChange()
+  }
+
+  /// The text can be long, so it is a file, as the instructions of a team are.
+  private func saveRequest(_ request: NewMissionRequest, commit: (_ body: String) throws -> Void) throws {
+    let name = UUID().uuidString
+    let body = try encode(
+      Body(request: name, profileID: request.profileID, repositories: request.repositories, failure: nil))
+    try stageBody(request.text, name: name) { try database.transaction { try commit(body) } }
+  }
+
+  private func encode(_ body: Body) throws -> String {
+    guard let text = String(data: try JSONEncoder().encode(body), encoding: .utf8) else { throw Failure.invalidRecord }
+    return text
+  }
+
+  private func decode(_ body: String) throws -> Body {
+    try JSONDecoder().decode(Body.self, from: Data(body.utf8))
+  }
+}
