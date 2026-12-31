@@ -57,8 +57,20 @@ nonisolated enum MissionLimits {
 }
 
 /// The Mission runs, but Prowl could not read it for the answer. Nothing was refused.
-nonisolated struct MissionStartUnread: Error, Equatable {
+nonisolated struct MissionStartUnread: CommandErrorConvertible, Equatable {
   let id: String
+
+  var commandError: CommandError {
+    .init(
+      code: CLIErrorCode.missionFailed,
+      message: "The Mission \(id) started, but Prowl could not read it. Do not start it again. "
+        + "Look at it with prowl mission status \(id).")
+  }
+}
+
+/// An error that knows its answer on the command line.
+nonisolated protocol CommandErrorConvertible: Error {
+  var commandError: CommandError { get }
 }
 
 nonisolated enum MissionRefusal: Error, Equatable {

@@ -116,12 +116,16 @@ final class MissionTeamCommands {
     } catch {
       throw keeping(created, Self.failure(error))
     }
-    // The lead runs from here on. A failed read is not a failed start.
+    return try started(input.id, warnings: warnings)
+  }
+
+  /// The lead runs already, so a failed read is not a failed start.
+  private func started(_ id: String, warnings: [MissionWarning]) throws -> MissionStartPayload {
     do {
-      guard let mission = try store.mission(id: input.id) else { throw MissionRefusal.notFound }
+      guard let mission = try store.mission(id: id) else { throw MissionRefusal.notFound }
       return try payload(mission, warnings: warnings)
     } catch {
-      throw MissionStartUnread(id: input.id)
+      throw MissionStartUnread(id: id)
     }
   }
 
