@@ -1824,6 +1824,10 @@
         },
         "trust_project_folders": {
           "type": "boolean"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
         }
       }
     },

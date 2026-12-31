@@ -97,8 +97,8 @@ struct WorktreeArchiveIntegrationTests {
       RepositoriesFeature()
     } withDependencies: {
       $0[MissionWorktreeGuard.self] = guardClient
+      $0.terminalClient.hasProtectedPanes = { protectedPanes.value[$0]?.isEmpty == false }
       if let revision {
-        $0.terminalClient.hasProtectedPanes = { protectedPanes.value[$0]?.isEmpty == false }
         $0.gitClient.githubRemoteInfos = { _ in [.init(host: "github.com", owner: "org", repo: "app")] }
         $0.githubCLI.reportQuery = { _, _, _ in Self.mergeResponse(revision) }
       }
@@ -565,6 +565,203 @@ struct WorktreeArchiveIntegrationTests {
     #expect(store.state.deletingWorktreeIDs.isEmpty)
   }
 
+  /// A Mission of the person whose lead sent `outcome`. Nil: the lead still has the brief.
+  private func startMission(
+    _ id: String, in worktree: Worktree, of fixture: Fixture, outcome: DispatchCompletionOutcome?
+  ) throws -> (lead: UUID, brief: String) {
+    let lead = UUID()
+    let mission = try fixture.coordination.registerMission(
+      .init(id: id, name: id, worktree: worktree, parent: .person, seats: [.init(name: "lead", profileID: "p")]))
+    try fixture.coordination.bind(#require(mission.lead), to: lead, agentID: "\(id)-lead")
+    fixture.openPanes.withValue { $0.append(.init(id: lead)) }
+    let tasks = AgentDispatchStore(coordination: fixture.coordination)
+    let brief = try tasks.issue(
+      .init(missionID: id, isBrief: true, giver: .person, giverAgentID: nil), body: "Ship it"
+    ).record.id
+    let target = TabTarget(
+      worktree: .init(id: "w", name: "w", path: "/w", rootPath: "/w", kind: "git"),
+      tab: .init(id: "tab", title: "Tab", selected: true),
+      pane: .init(id: lead.uuidString, title: "Pane", cwd: "/w", focused: true))
+    try tasks.bind(dispatchID: brief, binding: .init(surfaceID: lead, target: target, evidenceEpoch: UUID()))
+    if let outcome {
+      _ = try tasks.answerTask(
+        id: brief, submitter: tasks.submitter(in: lead), assignment: 1, outcome: outcome, summary: "Shipped",
+        isReport: true)
+    }
+    return (lead, brief)
+  }
+
+  private func cleanUp(_ worktree: Worktree, in fixture: Fixture, delete: Bool) -> RepositoriesFeature.Action {
+    let repository = fixture.repository.id
+    return .worktreeLifecycle(
+      delete
+        ? .deleteWorktreeConfirmed(worktree.id, repository, deleteBranch: false)
+        : .archiveWorktreeConfirmed(worktree.id, repository))
+  }
+
+  @Test(.dependencies, arguments: [false, true])
+  func aResultWithNoDecisionEndsInTheStepOfTheCleanup(delete: Bool) async throws {
+    let fixture = try await makeFixture(script: "")
+    let topic = try fixture.worktree("topic")
+    let other = try fixture.worktree("other")
+    let store = fixture.store
+    let first = try startMission("first", in: topic, of: fixture, outcome: .succeeded)
+    let second = try startMission("second", in: other, of: fixture, outcome: .succeeded)
+    for worktree in [topic, other] { store.send(cleanUp(worktree, in: fixture, delete: delete)) }
+
+    let confirmed = try #require(store.state.missionProtection)
+    #expect(confirmed.results.mapValues(\.text) == ["first": "Shipped", "second": "Shipped"])
+    #expect(confirmed.nextCleanups.map(\.worktreeID) == [topic.id, other.id])
+    #expect(confirmed.nextCleanups.allSatisfy { $0.isDelete == delete })
+    let end = store.send(.worktreeLifecycle(.closeWorktreeMissions(confirmed)))
+    // The cleanup starts with the close, without a new request.
+    let busy = delete ? store.state.deletingWorktreeIDs : store.state.archivingWorktreeIDs
+    #expect(busy == [topic.id, other.id])
+    #expect(fixture.closedPanes.value == [first.lead, second.lead])
+    await end.finish()
+
+    #expect(store.state.missionProtection == nil && store.state.alert == nil)
+    for worktree in [topic, other] {
+      #expect(store.state.isWorktreeArchived(worktree.id) == !delete)
+      #expect(fileManager.fileExists(atPath: worktree.location.path) == !delete)
+    }
+    #expect(try fixture.coordination.openMissions().isEmpty)
+    // The person did not accept it.
+    #expect(try fixture.coordination.dispatch(id: first.brief)?.binding?.task?.decision == .cancelled)
+  }
+
+  enum OpenWork: CaseIterable {
+    case failedResult, noResult, protectedPane, otherTerminal, question, child, otherCleanup, otherClose, onlyTheClose
+  }
+
+  @Test(.dependencies, arguments: OpenWork.allCases)
+  func otherOpenWorkNeedsANewRequest(_ work: OpenWork) async throws {
+    let fixture = try await makeFixture(script: "")
+    let topic = try fixture.worktree("topic")
+    let other = try fixture.worktree("other")
+    let store = fixture.store
+    let outcome: DispatchCompletionOutcome? =
+      switch work {
+      case .noResult: nil
+      case .failedResult: .failed
+      default: .succeeded
+      }
+    let team = try startMission("team", in: topic, of: fixture, outcome: outcome)
+    switch work {
+    case .protectedPane: fixture.openPanes.setValue([.init(id: team.lead, reasons: [.agentActive])])
+    case .otherTerminal: fixture.protectedPanes.setValue([topic.id: [Self.busyTerminal]])
+    case .question:
+      fixture.coordination.locateInbox(agentID: "team-lead", at: team.lead)
+      _ = try fixture.coordination.reportQuestion(
+        id: "question", kind: .judgment, from: (team.lead, "lead"), taskID: nil, text: "Blue?")
+    case .child:
+      let child = try fixture.coordination.registerMission(
+        .init(
+          id: "child", name: "Child", worktree: other, parent: .agent(agentID: "team-lead"),
+          seats: [.init(name: "lead", profileID: "p")]))
+      try fixture.coordination.bind(#require(child.lead), to: UUID(), agentID: "child-lead")
+    case .otherCleanup:
+      _ = try startMission("other", in: other, of: fixture, outcome: .succeeded)
+      store.send(cleanUp(other, in: fixture, delete: true))
+    case .otherClose:
+      _ = try startMission("other", in: other, of: fixture, outcome: .succeeded)
+      store.send(.worktreeLifecycle(.requestCloseWorktreeMissions([other.id])))
+    case .failedResult, .noResult, .onlyTheClose: break
+    }
+    if work == .onlyTheClose {
+      store.send(.worktreeLifecycle(.requestCloseWorktreeMissions([topic.id])))
+    } else {
+      store.send(cleanUp(topic, in: fixture, delete: false))
+    }
+    let confirmed = try #require(store.state.missionProtection)
+    #expect(confirmed.nextCleanups.isEmpty)
+    #expect((confirmed.results["team"] != nil) == (outcome == .succeeded))
+    await store.send(.worktreeLifecycle(.closeWorktreeMissions(confirmed))).finish()
+    #expect(try fixture.coordination.openMissions().isEmpty)
+    for worktree in [topic, other] {
+      #expect(!store.state.isWorktreeArchived(worktree.id))
+      #expect(fileManager.fileExists(atPath: worktree.location.path))
+    }
+  }
+
+  /// A pane of no Mission. The archive or the delete of its worktree closes it.
+  private nonisolated static let busyTerminal = WorktreeProtectedPane(
+    id: UUID().uuidString, tabID: UUID().uuidString, reasons: [.longRunningCommand])
+
+  @Test(.dependencies, arguments: [false, true])
+  func aPaneThatIsInUseAgainStopsTheCleanup(ofMission: Bool) async throws {
+    let fixture = try await makeFixture(script: "")
+    let topic = try fixture.worktree("topic")
+    let store = fixture.store
+    let team = try startMission("team", in: topic, of: fixture, outcome: .succeeded)
+    store.send(cleanUp(topic, in: fixture, delete: true))
+    let confirmed = try #require(store.state.missionProtection)
+    #expect(!confirmed.nextCleanups.isEmpty)
+    // The person types to the lead, or starts a command in another terminal, while the dialog is open.
+    if ofMission {
+      fixture.openPanes.setValue([.init(id: team.lead, reasons: [.recentInput])])
+    } else {
+      fixture.protectedPanes.setValue([topic.id: [Self.busyTerminal]])
+    }
+    await store.send(.worktreeLifecycle(.closeWorktreeMissions(confirmed))).finish()
+    let updated = try #require(store.state.missionProtection)
+    #expect(updated.isUpdated && updated.nextCleanups.isEmpty)
+    #expect(fixture.closedPanes.value.isEmpty)
+    #expect(fileManager.fileExists(atPath: topic.location.path))
+    // The input is some seconds old now, or the command ended, and the person tries again.
+    fixture.openPanes.setValue([.init(id: team.lead)])
+    fixture.protectedPanes.setValue([:])
+    store.send(cleanUp(topic, in: fixture, delete: true))
+    #expect(store.state.missionProtection?.nextCleanups.count == 1)
+  }
+
+  enum Change: CaseIterable {
+    case branch, folder, closedMission
+  }
+
+  @Test(.dependencies, arguments: Change.allCases, [false, true])
+  func aChangeOfTheWorktreeNeedsANewRequest(_ change: Change, delete: Bool) async throws {
+    let fixture = try await makeFixture(script: "")
+    let topic = try fixture.worktree("topic")
+    let store = fixture.store
+    _ = try startMission("team", in: topic, of: fixture, outcome: .succeeded)
+    store.send(cleanUp(topic, in: fixture, delete: delete))
+    let confirmed = try #require(store.state.missionProtection)
+    switch change {
+    case .branch:
+      // A checkout in a terminal. The person agreed to delete the first branch, not this one.
+      store.send(.worktreeBranchNameLoaded(worktreeID: topic.id, name: "changed"))
+    case .folder:
+      // Another folder at the same path. The list of the app does not know it.
+      try fileManager.moveItem(atPath: topic.location.path, toPath: "\(home)/moved")
+      try fileManager.copyItem(atPath: "\(home)/moved", toPath: topic.location.path)
+      try fileManager.setAttributes([.creationDate: Date()], ofItemAtPath: topic.location.path)
+    case .closedMission:
+      // `prowl mission close` in a terminal, then a command in the worktree.
+      try fixture.coordination.closeMissions(["team"], actor: "person")
+      fixture.protectedPanes.setValue([topic.id: [Self.busyTerminal]])
+    }
+    await store.send(.worktreeLifecycle(.closeWorktreeMissions(confirmed))).finish()
+    #expect(store.state.missionProtection?.error != nil)
+    #expect(fixture.closedPanes.value.isEmpty)
+    #expect(try fixture.coordination.openMissions().count == (change == .closedMission ? 0 : 1))
+    #expect(!store.state.isWorktreeArchived(topic.id))
+    #expect(fileManager.fileExists(atPath: topic.location.path))
+  }
+
+  @Test(.dependencies) func aScriptThatFailsKeepsTheWorktreeOfTheClosedMission() async throws {
+    let fixture = try await makeFixture(script: "exit 3")
+    let topic = try fixture.worktree("topic")
+    let store = fixture.store
+    _ = try startMission("team", in: topic, of: fixture, outcome: .succeeded)
+    store.send(cleanUp(topic, in: fixture, delete: false))
+    let confirmed = try #require(store.state.missionProtection)
+    await store.send(.worktreeLifecycle(.closeWorktreeMissions(confirmed))).finish()
+    #expect(try fixture.coordination.openMissions().isEmpty)
+    #expect(!store.state.isWorktreeArchived(topic.id) && store.state.archivingWorktreeIDs.isEmpty)
+    #expect(store.state.alert != nil)
+  }
+
   @Test(.dependencies) func cleanupWinsUntilTheWorktreeIsAvailableAgain() async throws {
     let fixture = try await makeFixture(script: "")
     let topic = try fixture.worktree("topic")
@@ -704,8 +901,7 @@ struct WorktreeArchiveIntegrationTests {
     let fixture = try await makeFixture(script: "")
     let topic = try fixture.worktree("topic")
     let other = try fixture.worktree("other")
-    _ = try fixture.coordination.registerMission(
-      .init(id: "team", name: "Test", worktree: topic, parent: .person, seats: [.init(name: "lead", profileID: "p")]))
+    _ = try startMission("team", in: topic, of: fixture, outcome: .succeeded)
     let store = fixture.store
     await store.send(.mergedWorktreeCleanup(.requested(fixture.repository.id))).finish()
     for item in [topic, other] {
@@ -718,6 +914,9 @@ struct WorktreeArchiveIntegrationTests {
     #expect(!store.state.isWorktreeArchived(topic.id))
     #expect(store.state.missionProtection?.missions.map(\.id) == ["team"])
     #expect(store.state.missionProtection?.isRequested == false)
+    // The person tries this row again in the sheet.
+    #expect(store.state.missionProtection?.results.count == 1)
+    #expect(store.state.missionProtection?.nextCleanups.isEmpty == true)
     store.send(.worktreeLifecycle(.dismissMissionProtection))
     store.send(.worktreeLifecycle(.requestCloseWorktreeMissions([topic.id])))
     #expect(store.state.missionProtection?.isRequested == true)

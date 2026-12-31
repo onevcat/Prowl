@@ -53,9 +53,10 @@ struct CLIProfilesCommandHandlerTests {
   @Test func listCarriesModelEffortAndIconWhenSet() async throws {
     let tuned = AgentProfile(
       name: "Opus", runtime: .claude, icon: .sfSymbol("checkmark.seal"), model: "claude-opus-5-5",
-      reasoningEffort: "high")
+      reasoningEffort: "high", description: "Reviews a change.\nNot for new code.\n")
     let blank = AgentProfile(
-      name: "Plain", runtime: .codex, icon: .userImage(filename: "icon-a.png"), model: "", reasoningEffort: nil)
+      name: "Plain", runtime: .codex, icon: .userImage(filename: "icon-a.png"), model: "", reasoningEffort: nil,
+      description: " \n")
     let handler = ProfilesCommandHandler {
       ProfilesRuntimeSnapshot(profiles: [tuned, blank], probeResults: [:])
     }
@@ -68,6 +69,8 @@ struct CLIProfilesCommandHandlerTests {
     let payload = try data.decode(as: ProfilesCommandPayload.self)
     #expect(payload.profiles[0].model == "claude-opus-5-5")
     #expect(payload.profiles[0].reasoningEffort == "high")
+    #expect(payload.profiles[0].description == "Reviews a change.\nNot for new code.")
+    #expect(payload.profiles[1].description == nil)
     #expect(payload.profiles[0].icon == "checkmark.seal")
     #expect(payload.profiles[1].model == nil && payload.profiles[1].reasoningEffort == nil)
     #expect(payload.profiles[1].icon == nil)

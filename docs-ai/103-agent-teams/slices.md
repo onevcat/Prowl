@@ -853,7 +853,7 @@ Added on 2026-12-30 from the acceptance of release 2 by onevcat. The design is
 | B18b | The coordinator: record, start, card | M | B12, B18a | In review |
 | B19 | New Mission: the sheet and the states after the start | M | B15, B18b | Planned |
 | B20 | The coordinator asks the person | S–M | B18b | In review |
-| B21 | The description of a profile | S | B19 | Planned |
+| B21 | The description of a profile | S | B19 | In review |
 
 **Order.** B15 and B18a start at the same time. B16, B17 and B19 come after B15 and are free of each other; B19 also
 needs B18b, and B20 and B21 come after B19. The planned close in a row uses the automatic close of

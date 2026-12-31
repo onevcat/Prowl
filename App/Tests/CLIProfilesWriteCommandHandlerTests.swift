@@ -208,6 +208,7 @@ struct CLIProfilesWriteCommandHandlerTests {
   @Test(.dependencies) func duplicateKeepsTheMacOnlySettingsButNotTheDedicatedHome() async throws {
     var source = AgentProfile(
       name: "Work", isEnabled: false, runtime: .codex, icon: .sfSymbol("briefcase"), model: "gpt-5.6-sol")
+    source.description = "Writes code.\nNot for reviews."
     source.extraArguments = "--search"
     source.environmentOverrides = [AgentProfileEnvironmentOverride(name: "OPENAI_BASE_URL", value: "https://example")]
     source.bindsDedicatedHome = true

@@ -121,6 +121,7 @@ struct AgentProfileEditorFeatureTests {
     ]
     profile.executionMode = .unrestricted
     profile.icon = .sfSymbol("wand.and.stars")
+    profile.description = "Reviews a change."
     profile.placement = .split
     profile.splitDirection = .left
     profile.bindsDedicatedHome = true
@@ -138,6 +139,7 @@ struct AgentProfileEditorFeatureTests {
       $0.profile.environmentOverrides = []
       $0.profile.executionMode = .standard
       $0.profile.icon = .sfSymbol("wand.and.stars")
+      $0.profile.description = "Reviews a change."
       $0.profile.placement = .split
       $0.profile.splitDirection = .left
       $0.profile.bindsDedicatedHome = true

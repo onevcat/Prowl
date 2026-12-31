@@ -193,7 +193,10 @@ struct NewMissionView: View {
   }
 
   @ViewBuilder private var missionProfiles: some View {
-    checklist("The Missions can use", rows: store.missionProfiles.map { _ in 21 }, isEmpty: store.hasNoProfile) {
+    checklist(
+      "The Missions can use", rows: store.missionProfiles.map { $0.descriptionSummary == nil ? 21 : 36 },
+      isEmpty: store.hasNoProfile
+    ) {
       ForEach(store.missionProfiles) { profile in
         Toggle(
           isOn: Binding {
@@ -202,15 +205,26 @@ struct NewMissionView: View {
             store.send(.missionProfileToggled(profile.id))
           }
         ) {
-          HStack(spacing: 6) {
-            Text(verbatim: profile.name)
-              .truncationMode(.middle)
-            Text(verbatim: [profile.model, profile.reasoningEffort].compactMap(\.self).joined(separator: " · "))
-              .foregroundStyle(.secondary)
+          VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 6) {
+              Text(verbatim: profile.name)
+                .truncationMode(.middle)
+              Text(verbatim: [profile.model, profile.reasoningEffort].compactMap(\.self).joined(separator: " · "))
+                .foregroundStyle(.secondary)
+            }
+            if let summary = profile.descriptionSummary {
+              Text(verbatim: summary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
           }
           .lineLimit(1)
         }
-        .help("Let the coordinator use this Agent Profile for a member")
+        .help(
+          profile.descriptionSummary == nil
+            ? Text("Let the coordinator use this Agent Profile for a member")
+            : Text(verbatim: profile.description ?? "")
+        )
       }
     }
     .accessibilityIdentifier("new-mission-profiles")

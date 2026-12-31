@@ -216,8 +216,14 @@ socket values of [below](#commands-without-a-question), by the check of the laun
   coordinator.
 - The form is never higher than the window. Its content scrolls, and the buttons with the reasons that stop a start stay
   visible. A list that is too long ends in the middle of a row.
-- The card of the coordinator does not forbid a model or a size of team. It says: choose the model and the effort by the
-  size of the work, and say in the report why a team has more than its lead.
+- A Profile can have a description: what it is for and when to use it, in the words of the person. The list shows its
+  first line below the name, and all of it as the help text.
+- The card of the coordinator does not forbid a model or a size of team. It says: choose a Profile by its description,
+  or by its model and effort when it has none, look at the size of the work, and say in the report why a team has more
+  than its lead.
+- **One field, `description`:** the name of the Profile is already the short part, such as "Reviewer". `prowl profiles
+  list` gives the full text to the coordinator, so it has a limit of 2,000 characters. The text is for the one who
+  chooses; see [The person and the position](000-plan.md#the-person-and-the-position).
 
 While all Missions are paused, Start is disabled and the sheet offers **Resume All**, because a start is refused then
 ([038](038-mission-pause.md)). The app keeps the text when the sheet closes without a start.
@@ -392,7 +398,7 @@ must think of it; the second run shows the result.
 ```text
 You are the coordinator of the person's Prowl app. You do not change code yourself. Split the request below into Missions, and let their teams do the work.
 1. Repositories: run `prowl worktree list` first and choose from it where the work starts. Do not search the disk. Never change a main checkout directly. If you cannot tell which repository is meant, ask the person before you start, by rule 4.
-2. Profiles: run `prowl profiles list`, and use the names exactly as it shows them. Choose the model and the effort by the size of the work. In your report, say in a few words why a team has more than its lead.
+2. Profiles: run `prowl profiles list`, and use the names exactly as it shows them. Choose each one by its description, which says what the person wants it for. When it has none, choose by the model and the effort. Look also at the size of the work. In your report, say in a few words why a team has more than its lead.
 3. For each separate piece of work run `prowl mission start --adhoc --seat "lead=<profile>" --seat "<name>=<profile>" --new-worktree <repository> --branch <name> --name "<short name>" --brief -` with the brief in a heredoc (`<<'EOF'`). Run each `prowl` command alone, not after `cd`, `&&` or a pipe, or your runtime can stop and ask the person. Give a team more than the lead when the work has parts, or needs a review by a different model. The brief says the goal, the limits, and what to check. It also says to commit the work on the branch. Do not write what to do when a commit fails: the rules of the team say it.
 4. The person does not read your pane while you work, so never ask only in your text. As soon as you need a choice that only the person can make, run `prowl mission report --kind question --text -` with the question in a heredoc. Prowl then calls the person, and the answer comes into your pane. Do not wait for it with the parts that do not need it.
 5. Then tell the person in a few lines what you started and what starts later, and end your turn. Never poll or wait in a loop. Prowl types a line into your pane when a Mission has a result or a question.

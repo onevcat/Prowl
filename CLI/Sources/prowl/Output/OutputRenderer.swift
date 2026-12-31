@@ -1092,7 +1092,8 @@ enum OutputRenderer {
     return lines.joined(separator: "\n")
   }
 
-  private static func renderProfiles(_ payload: ProfilesCommandPayload) -> String {
+  /// One line per Profile, then its description. An agent chooses a member with this text (docs-ai 103.045).
+  static func renderProfiles(_ payload: ProfilesCommandPayload) -> String {
     guard !payload.profiles.isEmpty else { return "No Agent Profiles found." }
     return payload.profiles.map { profile in
       let enabled = profile.enabled ? "enabled".green : "disabled".dim
@@ -1106,7 +1107,12 @@ enum OutputRenderer {
         availability = "unknown".dim
       }
       let reason = profile.availability.reason.map { "  \($0.dim)" } ?? ""
-      return "\(profile.name.bold)  \(profile.runtime)  \(enabled)  \(availability)  \(profile.id.dim)\(reason)"
+      let tuning = [profile.model, profile.reasoningEffort].compactMap(\.self).joined(separator: " · ")
+      let model = tuning.isEmpty ? "" : "  \(tuning)"
+      let line =
+        "\(profile.name.bold)  \(profile.runtime)\(model)  \(enabled)  \(availability)  \(profile.id.dim)\(reason)"
+      let description = profile.description.map(readableText)?.split(separator: "\n", omittingEmptySubsequences: false) ?? []
+      return ([line] + description.map { $0.isEmpty ? "" : "    \($0)" }).joined(separator: "\n")
     }.joined(separator: "\n")
   }
 

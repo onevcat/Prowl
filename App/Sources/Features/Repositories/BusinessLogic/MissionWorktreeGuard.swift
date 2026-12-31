@@ -13,16 +13,55 @@ nonisolated struct MissionProtection: Equatable, Sendable {
     var title = ""
   }
 
+  /// The archive or the delete that the Missions stopped.
+  enum Cleanup: Equatable, Sendable {
+    case archive(Worktree.ID, Repository.ID)
+    case delete(Worktree.ID, Repository.ID, deleteBranch: Bool)
+
+    var worktreeID: Worktree.ID {
+      switch self {
+      case .archive(let id, _), .delete(let id, _, _): id
+      }
+    }
+
+    var isDelete: Bool { if case .delete = self { true } else { false } }
+  }
+
   var worktreeIDs: [Worktree.ID] = []
   var missions: [MissionRecord] = []
   /// By the ID of the Mission.
   var panes: [String: [Pane]] = [:]
   var openWork: [String: [MissionOpenWorkItem]] = [:]
+  /// The successful result that waits for the decision of the person. By the ID of the Mission.
+  var results: [String: NeedsYouItem] = [:]
+  /// Empty when each cleanup needs a new request after the close.
+  var cleanups: [Cleanup] = []
+  /// The worktrees of the cleanups at the request. A different branch or folder needs a new request.
+  var trees: [MissionWorktree] = []
+  /// A terminal in the worktrees is in use, also one of no Mission. The cleanup closes them all.
+  var isTreeInUse = false
   /// The person asked for the close itself. False when the Missions stop an archive or a delete.
   var isRequested = false
   /// The list shows again, because something is new after the person read it.
   var isUpdated = false
   var error: String?
+
+  /// What Prowl does directly after the close (docs-ai 103.050). Empty while the close also ends work that is not
+  /// finished: then the person looks at the worktree again before a new request.
+  var nextCleanups: [Cleanup] {
+    // One button has one name, and it must not close the Missions of a worktree that then stays.
+    guard !isTreeInUse, Set(cleanups.map(\.isDelete)).count == 1, cleanups.count == worktreeIDs.count,
+      cleanups.count == trees.count,
+      missions.allSatisfy({ isFinished($0) })
+    else { return [] }
+    return cleanups
+  }
+
+  private func isFinished(_ mission: MissionRecord) -> Bool {
+    let result = results[mission.id]
+    return (result != nil || mission.state == .completed)
+      && openWork[mission.id, default: []].allSatisfy { $0.kind == .task && $0.id == result?.id }
+  }
 
   /// What the person agreed to end with one item. Recent input alone is no work that runs.
   private static func facts(of item: MissionOpenWorkItem) -> [String] {
@@ -77,6 +116,8 @@ enum MissionWorktreeGuard: DependencyKey, Sendable {
       }
       // The list has the child Missions themselves.
       result.openWork[mission.id] = try closer.openWork(of: mission, in: scope).filter { $0.kind != .child }
+      result.results[mission.id] = try closer.tasks.coordination?.needsYouWithoutText(in: mission.id)
+        .last { $0.kind == .result(.succeeded) }
     }
     return result
   }
@@ -91,13 +132,25 @@ enum MissionWorktreeGuard: DependencyKey, Sendable {
   }
 
   /// A prompt cannot authorize the close of work that started after it appeared.
-  func close(_ confirmed: MissionProtection) throws -> MissionProtection? {
-    guard case .checking(let closer) = self, confirmed.error == nil,
-      var current = try protection(for: confirmed.worktreeIDs)
-    else { return nil }
-    guard current.isCovered(by: confirmed) else {
+  func close(
+    _ confirmed: MissionProtection, trees: [MissionWorktree] = [], isTreeInUse: Bool = false
+  ) throws -> MissionProtection? {
+    guard case .checking(let closer) = self, confirmed.error == nil else { return nil }
+    let protection = try protection(for: confirmed.worktreeIDs)
+    // The Missions can close in a terminal. Then there is no list to show again, but the cleanup needs its checks.
+    if !confirmed.nextCleanups.isEmpty, trees != confirmed.trees || (protection == nil && isTreeInUse) {
+      return MissionProtection(
+        error: String(
+          localized: "A worktree changed while this window was open. Nothing was closed. Make a new request."))
+    }
+    guard var current = protection else { return nil }
+    current.isRequested = confirmed.isRequested
+    current.cleanups = confirmed.cleanups
+    current.trees = confirmed.trees
+    current.isTreeInUse = isTreeInUse
+    let isSameStep = confirmed.nextCleanups.isEmpty || !current.nextCleanups.isEmpty
+    guard current.isCovered(by: confirmed), isSameStep else {
       current.isUpdated = true
-      current.isRequested = confirmed.isRequested
       return current
     }
     try closer.forceClose(current.missions, manualTargets: confirmed.isRequested ? [] : confirmed.worktreeIDs)
@@ -106,6 +159,14 @@ enum MissionWorktreeGuard: DependencyKey, Sendable {
 }
 
 extension RepositoriesFeature.State {
+  /// The folders on the disk now, with the branches of the list. Without a worktree that Prowl cannot identify.
+  func trees(of cleanups: [MissionProtection.Cleanup]) -> [MissionWorktree] {
+    cleanups.compactMap { cleanup in
+      let tree = worktree(for: cleanup.worktreeID).flatMap { try? CoordinationStore.currentWorktree($0) }
+      return tree?.created == nil ? nil : tree
+    }
+  }
+
   func missionWorktreeRefusal(_ saved: MissionWorktree) -> MissionRefusal? {
     // The filesystem can change the trailing slash of a location ID when the folder disappears.
     let matches: (String) -> Bool = { PathPolicy.trimmingTrailingSlashes($0) == saved.id }
@@ -135,10 +196,13 @@ extension RepositoriesFeature {
 
   /// Only a blocked automatic merge is reconsidered. A manual batch still settles each row, even if
   /// the user dismisses the dialog without closing a single Mission.
-  func blocksCleanup(_ id: Worktree.ID, automatic: Bool, afterMerge: Bool = true, state: inout State) -> Bool {
+  func blocksCleanup(
+    _ cleanup: MissionProtection.Cleanup, automatic: Bool, afterMerge: Bool = true, state: inout State
+  ) -> Bool {
+    let id = cleanup.worktreeID
     // Only a person in the app may proceed without a store. CLI requests use archiveFailure instead.
     if !automatic, case .unavailable(.openFailed(missionsEnabled: false)) = missionGuard { return false }
-    let problem: MissionProtection
+    var problem: MissionProtection
     do {
       guard try !missionGuard.missions(using: [id]).isEmpty else { return false }
       if automatic {
@@ -149,6 +213,12 @@ extension RepositoriesFeature {
       }
       let others = (state.missionProtection?.worktreeIDs ?? []).filter { $0 != id }
       problem = try missionGuard.protection(for: others + [id]) ?? MissionProtection()
+      // The cleanup sheet has the outcome of each row, and the person tries a row again there.
+      if state.mergedWorktreeCleanup == nil {
+        problem.cleanups = (state.missionProtection?.cleanups ?? []).filter { $0.worktreeID != id } + [cleanup]
+        problem.trees = state.trees(of: problem.cleanups)
+        problem.isTreeInUse = problem.worktreeIDs.contains(where: terminalClient.hasProtectedPanes)
+      }
     } catch {
       guard !automatic else { return true }
       problem = MissionProtection(error: Self.missionCheckError(error))
