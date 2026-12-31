@@ -50,6 +50,12 @@ struct SidebarMissionsFeature {
     /// The planned closes that the last click did not postpone, by the ID of their timer. A row can lose its notice for
     /// a moment, and then the same plan comes back.
     var keepOpenFailures: [MissionRow.ID: UUID] = [:]
+    var closed = ClosedMissionList()
+    /// The Missions that a click in Recently Closed opens, until they have a row.
+    var arriving: Set<MissionRow.ID> = []
+    /// Why such a Mission has no lead, or who did not come back.
+    var reopenNotes: [MissionRow.ID: String] = [:]
+    @Presents var closedLog: ClosedMissionLogFeature.State?
     @Presents var adoption: MissionAdoptionFeature.State?
     @Presents var newMission: NewMissionFeature.State?
     /// The text of a form that closed without a start.
@@ -71,7 +77,7 @@ struct SidebarMissionsFeature {
     var isWriting: Bool { writingID != nil }
 
     func failure(of row: MissionRow) -> String? {
-      var messages = [failures[row.id]].compactMap(\.self)
+      var messages = [failures[row.id], reopenNotes[row.id]].compactMap(\.self)
       if let timerID = row.closeNotice?.timerID, keepOpenFailures[row.id] == timerID {
         messages.append(
           String(
@@ -149,6 +155,8 @@ struct SidebarMissionsFeature {
     /// With the notice that the person saw.
     case keepOpenTapped(MissionRow.ID, MissionCloseNotice)
     case keepOpenFinished(MissionRow.ID, timerID: UUID, MissionKeepOpenResult)
+    case closed(ClosedAction)
+    case closedLog(PresentationAction<ClosedMissionLogFeature.Action>)
     case newParentTapped(MissionRow.ID)
     case adoptionOffered(MissionAdoptionOffer)
     case adoption(PresentationAction<MissionAdoptionFeature.Action>)
@@ -183,6 +191,7 @@ struct SidebarMissionsFeature {
     Reduce { state, action in
       switch action {
       case .rowsChanged(let rows, let coordinators):
+        let old = state.rows
         state.update(rows, coordinators: coordinators)
         state.expandedIDs.formIntersection(rows.map(\.id))
         state.closedCoordinatorIDs.formIntersection(coordinators.map(\.id))
@@ -195,7 +204,8 @@ struct SidebarMissionsFeature {
         state.keepOpenFailures = state.keepOpenFailures.filter { id, timerID in
           rows.contains { $0.id == id && ($0.closeNotice?.timerID ?? timerID) == timerID }
         }
-        return .none
+        state.dropReopenNotes(from: old)
+        return followClosed(&state, from: Set(old.map(\.id)))
 
       case .pageSelected(let page):
         state.select(page)
@@ -210,23 +220,17 @@ struct SidebarMissionsFeature {
           return .none
         }
         guard let row = state.rows.first(where: { $0.id == id }) else { return .none }
-        guard state.expandedIDs.remove(id) == nil else { return .none }
+        guard state.expandedIDs.remove(id) == nil else {
+          state.reopenNotes[id] = nil
+          return .none
+        }
         state.expandedIDs.insert(id)
         return markSeen(row)
 
       case .markTapped(let worktreeID):
         guard let id = state.mark(in: worktreeID)?.missionID else { return .none }
         state.select(.missions)
-        if let group = state.page.groups.first(where: { $0.children.contains { $0.id == id } }) {
-          state.closedCoordinatorIDs.remove(group.id)
-        }
-        state.reveal = .init(count: (state.reveal?.count ?? 0) + 1, missionID: id)
-        state.highlightedID = id
-        return .run { send in
-          try await clock.sleep(for: .milliseconds(1_500))
-          await send(.highlightEnded)
-        }
-        .cancellable(id: CancelID.highlight, cancelInFlight: true)
+        return reveal(id, state: &state)
 
       case .highlightEnded:
         state.highlightedID = nil
@@ -235,8 +239,9 @@ struct SidebarMissionsFeature {
       case .orderHeld(let isHeld):
         guard state.isOrderHeld != isHeld else { return .none }
         state.isOrderHeld = isHeld
-        if !isHeld { state.sort() }
-        return .none
+        guard !isHeld else { return .none }
+        state.sort()
+        return readOldClosed(&state)
 
       case .writingChanged(let id, let isWriting):
         state.setWriting(isWriting, in: id)
@@ -250,6 +255,7 @@ struct SidebarMissionsFeature {
           state.recovering.insert(id).inserted
         else { return .none }
         state.failures[id] = nil
+        state.reopenNotes[id] = nil
         return .run { send in
           await send(.recoveryFinished(id, failure: await terminalClient.recoverMission(id, recovery)))
         }
@@ -272,6 +278,9 @@ struct SidebarMissionsFeature {
         state.keepOpenFailures[id] = timerID
         return .none
 
+      case .closed(let action):
+        return reduceClosed(&state, action)
+
       case .newParentTapped(let id):
         guard state.rows.first(where: { $0.id == id })?.isParentGone == true else { return .none }
         return .run { send in
@@ -283,7 +292,7 @@ struct SidebarMissionsFeature {
         state.adoption = .init(offer: offer)
         return .none
 
-      case .adoption, .delegate:
+      case .adoption, .closedLog, .delegate:
         return .none
 
       case .newMissionTapped, .newMissionOffered, .retryOffered, .newMission, .newMissionSaved,
@@ -294,9 +303,24 @@ struct SidebarMissionsFeature {
         return reduceCoordinatorActs(&state, action)
       }
     }
+    .ifLet(\.$closedLog, action: \.closedLog) { ClosedMissionLogFeature() }
     .ifLet(\.$adoption, action: \.adoption) { MissionAdoptionFeature() }
     .ifLet(\.$newMission, action: \.newMission) { NewMissionFeature() }
     .ifLet(\.$removal, action: \.removal)
+  }
+
+  /// Scrolls to the row and marks it for a moment.
+  func reveal(_ id: MissionRow.ID, state: inout State) -> Effect<Action> {
+    if let group = state.page.groups.first(where: { $0.children.contains { $0.id == id } }) {
+      state.closedCoordinatorIDs.remove(group.id)
+    }
+    state.reveal = .init(count: (state.reveal?.count ?? 0) + 1, missionID: id)
+    state.highlightedID = id
+    return .run { send in
+      try await clock.sleep(for: .milliseconds(1_500))
+      await send(.highlightEnded)
+    }
+    .cancellable(id: CancelID.highlight, cancelInFlight: true)
   }
 
   /// Shows the pane of the row. With no agent in it, the row itself has what the person can do.

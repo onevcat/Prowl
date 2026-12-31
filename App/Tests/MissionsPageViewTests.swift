@@ -65,6 +65,25 @@ struct MissionsPageViewTests {
     #expect(await eventually { height() == closed })
   }
 
+  @Test func recentlyClosedOpensAndClosesAtOnce() async throws {
+    let worktree = MissionWorktree(id: "/r/w", path: "/r/w", root: "/r", branch: "w", created: nil)
+    let mission = ClosedMission(id: "c", name: "c", worktree: worktree, sequence: 1, time: .now, reason: nil)
+    let store = try withDependencies {
+      $0[TerminalClient.self].closedMissions = { _ in .init(rows: [.init(mission: mission)]) }
+    } operation: {
+      try makeStore(missions: ["a"])
+    }
+    let window = makeWindow(page(store))
+    func height() -> CGFloat { scrollView(in: window.contentView)?.documentView?.frame.height ?? 0 }
+    #expect(await eventually { height() > 0 })
+    let closed = height()
+    store.send(.missions(.closed(.headerTapped)))
+    // The title is there before the read ends, so the row itself must make the page longer.
+    #expect(await eventually { height() > closed + 40 })
+    store.send(.missions(.closed(.headerTapped)))
+    #expect(await eventually { height() == closed })
+  }
+
   private func result(
     in missionID: String, _ outcome: DispatchCompletionOutcome = .succeeded, id: String = "t"
   ) -> NeedsYouItem {

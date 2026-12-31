@@ -274,9 +274,13 @@ extension MissionTeamCommands {
   }
 
   func worktree(of mission: MissionRecord) throws -> (worktree: Worktree, target: TabResolvedTarget) {
-    let target = try environment.resolveWorktree(mission.worktree.id).get()
+    try worktree(mission.worktree)
+  }
+
+  func worktree(_ saved: MissionWorktree) throws -> (worktree: Worktree, target: TabResolvedTarget) {
+    let target = try environment.resolveWorktree(saved.id).get()
     guard let worktree = environment.worktree(target.worktreeID) else { throw MissionRefusal.worktreeMissing }
-    try store.checkWorktree(worktree, of: mission)
+    try store.checkWorktree(worktree, is: saved)
     return (worktree, target)
   }
 
