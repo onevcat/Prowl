@@ -1,7 +1,7 @@
 import Foundation
 import ProwlCLIShared
 
-nonisolated enum QuestionFailure: Error, Equatable {
+nonisolated enum QuestionFailure: CommandErrorConvertible, Equatable {
   case notFound, conflict, invalidTask, noGiver
   /// A text cannot answer a question about the return limit.
   case needsDecision(taskID: String)
