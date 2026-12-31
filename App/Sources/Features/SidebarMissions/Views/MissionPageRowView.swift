@@ -105,8 +105,8 @@ struct MissionCoordinatorRowView: View {
     MissionRowFrame(isSelected: isSelected, isHighlighted: false) {
       MissionRowHeader(
         name: name, rank: row.rank, reason: row.reason, showsAllOfReason: isOpen && row.showsQuestion,
-        time: row.lastEvent?.time, isOpen: isOpen, label: String(localized: "Coordinator \(name)"), help: row.reason, onTap: onTap,
-        onToggle: onToggle
+        time: row.lastEvent?.time, isOpen: isOpen, label: String(localized: "Coordinator \(name)"), help: row.reason,
+        onTap: onTap, onToggle: onToggle
       ) {
         MissionAgentIcon(profileID: row.profileID, runtime: row.runtime)
       } place: {
