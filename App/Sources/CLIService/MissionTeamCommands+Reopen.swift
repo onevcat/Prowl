@@ -26,23 +26,34 @@ extension MissionTeamCommands {
     var launchID: String? { place?.id ?? member.launchID }
   }
 
-  /// The lead can come back without all members. Report that separately from a refusal.
-  func reopenInApp(_ row: ClosedMission) async -> MissionReopenResult {
+  func reopen(_ id: String, context: CLICommandContext) async throws -> MissionReopenPayload {
+    let (starts, pause): ([TeamStart], MissionStatusPause?)
     do {
-      guard try store.isCurrentClose(row) else {
-        return .failed(String(localized: "This Mission changed after you opened the list. Check its latest state."))
-      }
-      let result = try await reopen(row.id, context: .app)
-      let problems = result.members.compactMap { member in
-        member.problem.map { member.name + ": " + $0 }
-      }
-      return .reopened(warnings: problems + result.warnings.map(\.message))
-    } catch {
-      return .failed(MissionCommandHandler.failure(error).error.message)
+      (starts, pause) = try await reopenTeam(id, context: context)
+    } catch MissionRefusal.worktreeInUse(let missions) {
+      // A reopen cannot move to a new worktree.
+      throw CommandFailure(
+        CLIErrorCode.missionWorktreeInUse, MissionCommandHandler.worktreeInUse(missions, canUseNew: false))
     }
+    try requireLead(in: starts, of: id, pause: pause)
+    return MissionReopenPayload(
+      mission: id,
+      members: starts.map { start in
+        // Prowl knows the next step for a pane that waits. For a member with no pane, only the lead can start it.
+        let advice =
+          start.target == nil
+          ? " The lead can start it with prowl mission assign \(start.member) --resume --prompt -"
+            + Self.newSessionAdvice(paused: pause != nil)
+          : ""
+        return .init(name: start.member, target: start.target, problem: start.failure.map { $0.error.message + advice })
+      },
+      warnings: starts.flatMap(\.warnings), pause: pause)
   }
 
-  func reopen(_ id: String, context: CLICommandContext) async throws -> MissionReopenPayload {
+  /// The lead is the first one, also when it did not start.
+  func reopenTeam(
+    _ id: String, context: CLICommandContext
+  ) async throws -> (starts: [TeamStart], pause: MissionStatusPause?) {
     let (caller, pane) = try environment.caller(context)
     guard let mission = try store.mission(id: id) else { throw MissionRefusal.notFound }
     let parent = try parent(caller, pane: pane)
@@ -58,27 +69,15 @@ extension MissionTeamCommands {
     }
     // Also those that do not start now: the lead could give them a second session later.
     try store.missionMembers(of: id).forEach(requireNoSession)
-    let (opened, places) = try reserveAll(of: mission)
+    let (opened, places) = try store.reopenMission(
+      mission, in: worktree(of: mission).worktree, actor: CoordinationStore.actor)
 
     let seats = places.map { TeamSeat(member: $0.member, place: $0.launch) }
     var starts = await resumeTeam(seats, of: opened, context: context)
     try endReopen(of: id, lead: places[0])
     try updatePanes(of: &starts, at: seats, in: id)
     // A person can change either pause while the native sessions start.
-    let pause = try store.pauseStatus(of: opened)
-    try requireLead(in: starts, of: id, pause: pause)
-    return MissionReopenPayload(
-      mission: id,
-      members: starts.map { start in
-        // Prowl knows the next step for a pane that waits. For a member with no pane, only the lead can start it.
-        let advice =
-          start.target == nil
-          ? " The lead can start it with prowl mission assign \(start.member) --resume --prompt -"
-            + Self.newSessionAdvice(paused: pause != nil)
-          : ""
-        return .init(name: start.member, target: start.target, problem: start.failure.map { $0.error.message + advice })
-      },
-      warnings: starts.flatMap(\.warnings), pause: pause)
+    return (starts, try store.pauseStatus(of: opened))
   }
 
   private static func newSessionAdvice(paused: Bool) -> String {
@@ -98,17 +97,6 @@ extension MissionTeamCommands {
       + "\(Self.leadCommand(missionID)) --resume --prompt -" + Self.newSessionAdvice(paused: pause != nil)
     throw CommandFailure(
       CommandError(code: failure.error.code, message: failure.error.message + advice, details: failure.error.details))
-  }
-
-  private func reserveAll(of mission: MissionRecord) throws -> (mission: MissionRecord, places: [MissionMemberPlace]) {
-    do {
-      return try store.reopenMission(
-        mission, in: worktree(of: mission).worktree, actor: CoordinationStore.actor)
-    } catch MissionRefusal.worktreeInUse(let missions) {
-      // A reopen cannot move to a new worktree.
-      throw CommandFailure(
-        CLIErrorCode.missionWorktreeInUse, MissionCommandHandler.worktreeInUse(missions, canUseNew: false))
-    }
   }
 
   /// Starts members whose places were reserved together. When the lead is one of them, it is the first: the others

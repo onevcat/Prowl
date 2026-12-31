@@ -155,7 +155,7 @@ struct MissionCoordinatorRowView: View {
   }
 }
 
-private enum MissionRowLayout {
+enum MissionRowLayout {
   static let chevronWidth: CGFloat = 20
   /// All lines of a row start here.
   static let textLeading: CGFloat = chevronWidth
@@ -265,7 +265,7 @@ private struct MissionRowHeader<Icon: View, Place: View>: View {
   }
 }
 
-private struct MissionEventTime: View {
+struct MissionEventTime: View {
   let time: Date
 
   var body: some View {

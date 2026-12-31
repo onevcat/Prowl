@@ -159,6 +159,23 @@ enum MissionWorktreeGuard: DependencyKey, Sendable {
 }
 
 extension RepositoriesFeature.State {
+  /// What `missionWorktreeRefusal` depends on.
+  struct MissionWorktreeInputs: Equatable {
+    let repositories: IdentifiedArrayOf<Repository>
+    let archived: [ArchivedWorktree]
+    let archiving: Set<Worktree.ID>
+    let deleting: Set<Worktree.ID>
+    let removing: Set<Repository.ID>
+  }
+
+  /// It is nil while Recently Closed is closed, so that other changes cost nothing then.
+  var closedMissionInputs: MissionWorktreeInputs? {
+    guard missions.closed.isOpen else { return nil }
+    return .init(
+      repositories: repositories, archived: archivedWorktrees, archiving: archivingWorktreeIDs,
+      deleting: deletingWorktreeIDs, removing: removingRepositoryIDs)
+  }
+
   /// The folders on the disk now, with the branches of the list. Without a worktree that Prowl cannot identify.
   func trees(of cleanups: [MissionProtection.Cleanup]) -> [MissionWorktree] {
     cleanups.compactMap { cleanup in

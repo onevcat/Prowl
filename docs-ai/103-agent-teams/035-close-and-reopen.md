@@ -66,8 +66,8 @@ the delete: a new request, or the next step of the same button ([050](050-old-re
 
 ## Reopen
 
-`prowl mission reopen <id>` is for the parent agent and the person. The app has no menu item for it: a closed Mission
-has no row before B5.
+`prowl mission reopen <id>` is for the parent agent and the person. In the app the person uses
+[Recently Closed](045-missions-sidebar-and-coordinator.md#recently-closed).
 
 - **Who comes back.** The close saves the members that had a pane at that moment in the JSON of the Mission
   (`membersAtClose`). They come back, and the lead always. The others stay gone or dismissed, also a member whose start

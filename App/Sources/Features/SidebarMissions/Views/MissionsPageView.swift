@@ -31,6 +31,7 @@ struct MissionsPageView: View {
       ScrollView {
         // Not lazy, as the list of repositories: a jump needs the place of each row.
         VStack(spacing: 1) {
+          if page.groups.isEmpty { MissionsEmptyView { store.send(.missions(.newMissionTapped)) } }
           ForEach(page.groups) { group in
             rootView(group, names: names, focusedPane: focusedPane)
             if !store.missions.closedCoordinatorIDs.contains(group.id), !group.children.isEmpty {
@@ -49,6 +50,7 @@ struct MissionsPageView: View {
               }
             }
           }
+          ClosedMissionsView(store: store, names: names)
         }
         // A scroll view is only as wide as its content, and an empty list has no width for its text.
         .frame(maxWidth: .infinity)
@@ -69,9 +71,6 @@ struct MissionsPageView: View {
       }
       .onAppear { pointer.onChange = { store.send(.missions(.orderHeld($0))) } }
       .onDisappear { pointer.left() }
-      .overlay {
-        if page.groups.isEmpty { MissionsEmptyView { store.send(.missions(.newMissionTapped)) } }
-      }
       .task(id: store.missions.reveal) {
         guard let id = store.missions.reveal?.missionID else { return }
         // A group that opens for this row must have its rows first.
@@ -199,7 +198,7 @@ private struct MissionsEmptyView: View {
         .accessibilityIdentifier("new-mission-empty")
     }
     .padding(.horizontal, 24)
-    .offset(y: -40)
+    .padding(.vertical, 48)
   }
 }
 

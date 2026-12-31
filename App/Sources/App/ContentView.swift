@@ -117,6 +117,9 @@ struct ContentView: View {
         NewMissionSheet(
           store: $repositoriesStore.scope(state: \.missions.newMission, action: \.missions.newMission))
       )
+      .sheet(item: $repositoriesStore.scope(state: \.missions.closedLog, action: \.missions.closedLog)) {
+        ClosedMissionLogView(store: $0)
+      }
       .alert($repositoriesStore.scope(state: \.missions.removal, action: \.missions.removal))
       .sheet(item: groupTitlePrompt) { prompt in
         GroupTitlePromptView(

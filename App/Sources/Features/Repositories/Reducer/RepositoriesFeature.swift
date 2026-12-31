@@ -942,6 +942,12 @@ struct RepositoriesFeature {
         return .none
       }
     }
+    .onChange(of: \.closedMissionInputs) { old, new in
+      Reduce { _, _ in
+        // The click that opens the section reads the history itself.
+        old == nil || new == nil ? .none : .send(.missions(.closed(.worktreesChanged)))
+      }
+    }
     .ifLet(\.$worktreeCreationPrompt, action: \.worktreeCreationPrompt) {
       WorktreeCreationPromptFeature()
     }

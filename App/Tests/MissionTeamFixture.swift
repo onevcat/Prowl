@@ -49,6 +49,8 @@ final class MissionTeamFixture {
   private(set) var heldResumes: [CheckedContinuation<Void, Never>] = []
   /// The agents whose sessions cannot continue.
   var failingResumes: Set<String> = []
+  /// What the resume of such an agent says. Nil for a text without a meaning.
+  var resumeError: CommandError?
   /// The agents whose sessions Prowl never knew.
   var sessionless: Set<String> = []
   /// The records of agents cannot be read.
@@ -641,7 +643,10 @@ final class MissionTeamFixture {
     }
     while dispatches.isSettlingLoss(agentID: id) { try? await Task.sleep(for: .milliseconds(20)) }
     if waiting[id] == nil {
-      guard !failingResumes.contains(id) else { return refused(CLIErrorCode.agentResumeUnsupported) }
+      guard !failingResumes.contains(id) else {
+        guard let resumeError else { return refused(CLIErrorCode.agentResumeUnsupported) }
+        return CommandResponse(ok: false, command: "agents.resume", schemaVersion: "", error: resumeError)
+      }
       guard case .ready(let worktree) = member.worktree() else { return refused("WORKTREE") }
       guard AgentRuntimeAdapterRegistry.canResume(profile.runtime) else {
         return refused(CLIErrorCode.agentResumeUnsupported)
