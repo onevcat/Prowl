@@ -186,6 +186,11 @@ final class MissionCommandHandler: CommandHandler {
     switch error {
     case let error as CommandFailure: error
     case let error as MissionRefusal: failure(error)
+    case let error as MissionStartUnread:
+      CommandFailure(
+        CLIErrorCode.missionFailed,
+        "The Mission \(error.id) started, but Prowl could not read it. Do not start it again. "
+          + "Look at it with prowl mission status \(error.id).")
     case let error as MissionReportFailure: CommandFailure(error.commandError)
     case let error as QuestionFailure: CommandFailure(error.commandError)
     case NewMissionRefusal.folderMissing:

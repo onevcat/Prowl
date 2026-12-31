@@ -112,11 +112,16 @@ final class MissionTeamCommands {
       }
     }
     do {
-      let (mission, launchWarnings) = try await startLead(
-        input, parent: parent, seats: profiles, profile: leadProfile, target: target)
-      return try payload(mission, warnings: warnings + launchWarnings)
+      warnings += try await startLead(input, parent: parent, seats: profiles, profile: leadProfile, target: target)
     } catch {
       throw keeping(created, Self.failure(error))
+    }
+    // The lead runs from here on. A failed read is not a failed start.
+    do {
+      guard let mission = try store.mission(id: input.id) else { throw MissionRefusal.notFound }
+      return try payload(mission, warnings: warnings)
+    } catch {
+      throw MissionStartUnread(id: input.id)
     }
   }
 
@@ -133,7 +138,7 @@ final class MissionTeamCommands {
     _ input: MissionStartInput, parent: MissionParent, seats: [(seat: String, profile: AgentProfile)],
     profile: AgentProfile,
     target: TabResolvedTarget
-  ) async throws -> (MissionRecord, [MissionWarning]) {
+  ) async throws -> [MissionWarning] {
     guard let worktree = environment.worktree(target.worktreeID) else { throw MissionRefusal.worktreeMissing }
     guard worktree.location.localURL != nil else {
       throw CommandFailure(CLIErrorCode.invalidArgument, "A Mission cannot use a remote folder.")
@@ -145,7 +150,7 @@ final class MissionTeamCommands {
         id: input.id, name: input.name ?? worktree.name, worktree: worktree, parent: parent,
         seats: seats.map { MissionSeat(name: $0.seat, profileID: $0.profile.id.uuidString) },
         protocolText: input.protocolText, submitGates: input.gates))
-    guard let place = reservation.lead else { return (reservation.mission, []) }
+    guard let place = reservation.lead else { return [] }
     let mission = reservation.mission
     var request = MissionLauncher.Request(
       place: place, mission: mission, member: .init(name: MissionSeat.lead, seat: MissionSeat.lead), profile: profile,
@@ -161,8 +166,7 @@ final class MissionTeamCommands {
       store.removeMissionFiles(mission.id)
       throw error
     }
-    guard let started = try store.mission(id: mission.id) else { throw MissionRefusal.notFound }
-    return (started, warnings)
+    return warnings
   }
 
   /// A member that waits for the answer to a folder trust question does no work, and nothing else tells the person.

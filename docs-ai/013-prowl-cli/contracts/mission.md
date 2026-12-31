@@ -455,4 +455,4 @@ Prints the rules and commands of the calling member again. `data` has `mission`,
 | `MISSION_BRIEF_OPEN` | The last brief has no decision |
 | `MISSION_OPEN_WORK` | The result cannot be sent or accepted, or the Mission cannot close: it has open work |
 | `MISSION_STATE_CONFLICT` | The state of the Mission, of its parent Mission or of the member does not permit it, a session would have nothing to do, the worktree was replaced, or a different request used the same ID |
-| `MISSION_FAILED` | The store cannot be read, or this is a second instance of Prowl |
+| `MISSION_FAILED` | The store cannot be read, or this is a second instance of Prowl. After `start`, the message says when the Mission started all the same: do not start it again |

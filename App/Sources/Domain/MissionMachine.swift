@@ -56,6 +56,11 @@ nonisolated enum MissionLimits {
   static let live = 20
 }
 
+/// The Mission runs, but Prowl could not read it for the answer. Nothing was refused.
+nonisolated struct MissionStartUnread: Error, Equatable {
+  let id: String
+}
+
 nonisolated enum MissionRefusal: Error, Equatable {
   case worktreeInUse([MissionRecord])
   case worktreeMissing

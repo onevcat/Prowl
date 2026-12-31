@@ -217,6 +217,28 @@ struct MissionTeamTests {
     #expect(try team.store.missionTasks(of: request.id).isEmpty)
   }
 
+  @Test func aStartThatCannotBeReadIsNotARefusal() async throws {
+    let team = try MissionTeamFixture()
+    var other: OpaquePointer?
+    #expect(sqlite3_open(team.root.appending(path: "state/coordination.sqlite").path, &other) == SQLITE_OK)
+    defer { sqlite3_close(other) }
+    let breaksRecord = """
+      CREATE TRIGGER unreadable AFTER UPDATE OF state ON missions WHEN NEW.state = 'running'
+      BEGIN UPDATE missions SET body = '{}' WHERE id = NEW.id; END
+      """
+    #expect(sqlite3_exec(other, breaksRecord, nil, nil, nil) == SQLITE_OK)
+    let request = team.request()
+    let error = try #require(await team.run(.start(request), from: team.person).error)
+    #expect(error.code == CLIErrorCode.missionFailed && error.message.contains("\(request.id) started"))
+    // The lead keeps its pane and its place.
+    #expect(team.launches.count == 1)
+    var running: OpaquePointer?
+    #expect(
+      sqlite3_prepare_v2(other, "SELECT 1 FROM missions WHERE state = 'running'", -1, &running, nil) == SQLITE_OK)
+    defer { sqlite3_finalize(running) }
+    #expect(sqlite3_step(running) == SQLITE_ROW)
+  }
+
   @Test func aFailedStartIsNoAnswerWhileALockDelaysItsRemoval() async throws {
     let team = try MissionTeamFixture()
     let parent = try team.openAgent("root")
