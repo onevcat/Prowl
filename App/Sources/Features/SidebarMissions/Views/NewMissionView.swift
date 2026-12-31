@@ -4,9 +4,33 @@ import SwiftUI
 /// The form of New Mission (docs-ai 103.045).
 struct NewMissionView: View {
   @Bindable var store: StoreOf<NewMissionFeature>
+  /// The height of the window. A small screen could otherwise hide the buttons.
+  var maximumHeight = CGFloat.infinity
   @FocusState private var isTextFocused: Bool
 
   var body: some View {
+    HeightLimit(maximum: maximumHeight) {
+      VStack(alignment: .leading, spacing: 0) {
+        ScrollView {
+          form
+            .padding([.horizontal, .top], 20)
+            .padding(.bottom, 14)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        Divider()
+        footer
+          .padding([.horizontal, .bottom], 20)
+          .padding(.top, 14)
+      }
+    }
+    .frame(width: 520)
+    .interactiveDismissDisabled(store.isStarting)
+    .onAppear { isTextFocused = true }
+    .task(id: store.profile) { await store.send(.profileShown).finish() }
+    .task(id: store.codexProfiles) { await store.send(.codexProfilesShown).finish() }
+  }
+
+  private var form: some View {
     VStack(alignment: .leading, spacing: 14) {
       VStack(alignment: .leading, spacing: 4) {
         Text(store.retryID == nil ? "New Mission" : "Edit and Retry")
@@ -16,12 +40,6 @@ struct NewMissionView: View {
           .fixedSize(horizontal: false, vertical: true)
       }
       requestField
-      if let user = store.worktreeUser {
-        Text("The Mission “\(user)” uses this worktree. Close it first, or let a coordinator decide.")
-          .foregroundStyle(.red)
-          .fixedSize(horizontal: false, vertical: true)
-          .accessibilityIdentifier("new-mission-in-use")
-      }
       if store.profiles.isEmpty {
         // A Profile that cannot be the coordinator can still be a lead.
         place
@@ -30,6 +48,26 @@ struct NewMissionView: View {
         options
       }
       notes
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  /// Always visible: the note about the last list, what stops the start, and the buttons.
+  private var footer: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      if store.showsOptions, let coordinator = store.coordinatorOutsideLimit {
+        Text("This list is only for the members of the Missions. The coordinator still uses “\(coordinator.name)”.")
+          .font(.callout)
+          .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("new-mission-coordinator-profile")
+      }
+      if let user = store.worktreeUser {
+        Text("The Mission “\(user)” uses this worktree. Close it first, or let a coordinator decide.")
+          .foregroundStyle(.red)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("new-mission-in-use")
+      }
       if store.endOfPause != nil { pause }
       if let failure = store.failure {
         Text(verbatim: failure)
@@ -52,12 +90,6 @@ struct NewMissionView: View {
           .accessibilityIdentifier("new-mission-start")
       }
     }
-    .padding(20)
-    .frame(width: 520)
-    .interactiveDismissDisabled(store.isStarting)
-    .onAppear { isTextFocused = true }
-    .task(id: store.profile) { await store.send(.profileShown).finish() }
-    .task(id: store.codexProfiles) { await store.send(.codexProfilesShown).finish() }
   }
 
   private var introduction: Text {
@@ -75,7 +107,8 @@ struct NewMissionView: View {
         .font(.body)
         .scrollContentBackground(.hidden)
         .padding(6)
-        .frame(height: 130)
+        // Less in a short window, so that more of Options is visible.
+        .frame(height: min(130, max(60, maximumHeight / 5)))
         .background(.background, in: .rect(cornerRadius: 6))
         .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.separator) }
         .focused($isTextFocused)
@@ -147,7 +180,7 @@ struct NewMissionView: View {
   }
 
   private var repositories: some View {
-    checklist("The Missions can work in", count: store.repositories.count, isEmpty: store.hasNoRepository) {
+    checklist("The Missions can work in", rows: store.repositories.map { _ in 21 }, isEmpty: store.hasNoRepository) {
       ForEach(store.repositories) { repository in
         Toggle(isOn: isSelected(repository.id)) {
           Text(verbatim: repository.name)
@@ -159,8 +192,8 @@ struct NewMissionView: View {
     }
   }
 
-  private var missionProfiles: some View {
-    checklist("The Missions can use", count: store.missionProfiles.count, isEmpty: store.hasNoProfile) {
+  @ViewBuilder private var missionProfiles: some View {
+    checklist("The Missions can use", rows: store.missionProfiles.map { _ in 21 }, isEmpty: store.hasNoProfile) {
       ForEach(store.missionProfiles) { profile in
         Toggle(
           isOn: Binding {
@@ -184,16 +217,17 @@ struct NewMissionView: View {
   }
 
   private func checklist(
-    _ title: LocalizedStringKey, count: Int, isEmpty: Bool, @ViewBuilder rows: () -> some View
+    _ title: LocalizedStringKey, rows heights: [CGFloat], isEmpty: Bool, @ViewBuilder content: () -> some View
   ) -> some View {
     VStack(alignment: .leading, spacing: 6) {
       Text(title)
       ScrollView {
-        VStack(alignment: .leading, spacing: 4, content: rows)
+        VStack(alignment: .leading, spacing: 4, content: content)
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(8)
       }
-      .frame(height: min(CGFloat(count) * 21 + 16, 150))
+      .scrollIndicatorsFlash(onAppear: true)
+      .frame(height: Self.listHeight(rows: heights))
       .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.separator) }
       if isEmpty {
         Text("Select at least one.")
@@ -201,6 +235,20 @@ struct NewMissionView: View {
           .foregroundStyle(.red)
       }
     }
+  }
+
+  /// The height of a list with these rows. A list that does not show all of them ends in the middle of one, so that a
+  /// person sees that more follow.
+  static func listHeight(rows: [CGFloat]) -> CGFloat {
+    let padding: CGFloat = 8
+    let all = rows.reduce(0, +) + 2 * padding
+    guard all > 150 else { return all }
+    var (top, height) = (padding, padding)
+    for row in rows where top + row / 2 <= 150 {
+      height = top + row / 2
+      top += row
+    }
+    return height
   }
 
   private func isSelected(_ id: String) -> Binding<Bool> {
@@ -294,5 +342,32 @@ struct NewMissionView: View {
       .foregroundStyle(.secondary)
       .fixedSize(horizontal: false, vertical: true)
     }
+  }
+}
+
+/// Its content at its own height, up to a maximum. A `ScrollView` in it then gets less.
+private struct HeightLimit: Layout {
+  let maximum: CGFloat
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    guard let content = subviews.first else { return .zero }
+    let size = content.sizeThatFits(.init(width: proposal.width, height: nil))
+    return CGSize(width: size.width, height: min(size.height, maximum))
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    subviews.first?.place(at: bounds.origin, proposal: .init(bounds.size))
+  }
+}
+
+/// Shows the form over the window, and never higher than the window.
+struct NewMissionSheet: ViewModifier {
+  @Binding var store: StoreOf<NewMissionFeature>?
+  @State private var windowHeight = CGFloat.infinity
+
+  func body(content: Content) -> some View {
+    content
+      .onGeometryChange(for: CGFloat.self, of: \.size.height) { windowHeight = $0 }
+      .sheet(item: $store) { NewMissionView(store: $0, maximumHeight: windowHeight) }
   }
 }

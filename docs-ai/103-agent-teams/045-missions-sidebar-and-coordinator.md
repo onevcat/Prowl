@@ -202,7 +202,11 @@ socket values of [below](#commands-without-a-question), by the check of the laun
 - This is a real limit too. `mission start` refuses a different Profile before it makes a worktree, for each seat and
   also for a child Mission, and names the seat and the permitted Profiles. The request of the coordinator keeps the limit,
   so a restart and Edit and Retry have it. A Profile that is new since then stays without a check mark. The Profile of the
-  coordinator itself does not need to be one of them.
+  coordinator itself does not need to be one of them. The form then says that the coordinator still uses it.
+- The next form has all Profiles selected again, because the limit is for one request. The form keeps the Profile of the
+  coordinator.
+- The form is never higher than the window. Its content scrolls, and the buttons with the reasons that stop a start stay
+  visible. A list that is too long ends in the middle of a row.
 - The card of the coordinator does not forbid a model or a size of team. It says: choose the model and the effort by the
   size of the work, and say in the report why a team has more than its lead.
 

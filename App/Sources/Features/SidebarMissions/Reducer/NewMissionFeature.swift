@@ -110,6 +110,12 @@ struct NewMissionFeature {
 
     func isPermitted(_ profile: AgentProfile) -> Bool { permittedProfiles?.contains(profile.id) ?? true }
 
+    /// The Profile of the coordinator when its Missions cannot use it. A person can think that it is not used at all.
+    var coordinatorOutsideLimit: AgentProfile? {
+      guard leadWorktree == nil, !hasNoProfile, let profile, !isPermitted(profile) else { return nil }
+      return profile
+    }
+
     /// Without a Profile, the coordinator could start no Mission.
     var hasNoProfile: Bool { permittedProfiles != nil && !missionProfiles.contains(where: isPermitted) }
 

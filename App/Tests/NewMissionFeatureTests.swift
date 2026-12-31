@@ -1,6 +1,6 @@
 import ComposableArchitecture
 import DependenciesTestSupport
-import Foundation
+import SwiftUI
 import Testing
 
 @testable import Prowl
@@ -237,10 +237,31 @@ struct NewMissionFeatureTests {
     form.permittedProfiles = [Self.claude.id]
     form.chosenProfileID = Self.codex.id
     #expect(form.codexProfiles == [Self.codex] && form.request?.profiles == [Self.claude.id.uuidString])
+    // The form says that this Profile is used all the same.
+    #expect(form.coordinatorOutsideLimit == Self.codex)
     form.chosenProfileID = Self.claude.id
-    #expect(form.codexProfiles.isEmpty)
+    #expect(form.codexProfiles.isEmpty && form.coordinatorOutsideLimit == nil)
+    form.permittedProfiles = []
+    #expect(form.hasNoProfile && form.coordinatorOutsideLimit == nil)
     form.permittedProfiles = nil
     #expect(form.codexProfiles == [Self.codex])
+  }
+
+  @Test func aListThatIsTooLongEndsInTheMiddleOfARow() {
+    #expect(NewMissionView.listHeight(rows: [21, 21]) == 58)
+    let height = NewMissionView.listHeight(rows: Array(repeating: 21, count: 9))
+    #expect(height <= 150 && (height - 8).truncatingRemainder(dividingBy: 21) == 10.5)
+  }
+
+  @Test func theFormIsNeverHigherThanTheWindow() {
+    setProfiles([Self.claude, Self.codex])
+    var form = NewMissionFeature.State(repositories: Self.repositories, text: "Fix it")
+    form.showsOptions = true
+    let store = Store(initialState: form) { NewMissionFeature() }
+    let full = NSHostingView(rootView: NewMissionView(store: store)).fittingSize.height
+    #expect(full > 400)
+    #expect(NSHostingView(rootView: NewMissionView(store: store, maximumHeight: 400)).fittingSize.height == 400)
+    #expect(NSHostingView(rootView: NewMissionView(store: store, maximumHeight: 2_000)).fittingSize.height == full)
   }
 
   @Test func aRetryKeepsTheLimitOfTheProfiles() {
