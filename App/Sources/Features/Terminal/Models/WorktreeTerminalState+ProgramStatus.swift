@@ -206,6 +206,7 @@ extension WorktreeTerminalState {
     surfaceAgentStates[surfaceID] = next
     if previous.isBusy, !next.isBusy { turnAuthors[surfaceID]?.turnEnded() }
     if !previous.isBusy, next.isBusy {
+      askingTurns.removeValue(forKey: surfaceID)
       if turnAuthors[surfaceID]?.isUnknownInNextTurn == true { turnAuthors.removeValue(forKey: surfaceID) }
       turnAuthors[surfaceID]?.turnStarted()
     }

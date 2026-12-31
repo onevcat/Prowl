@@ -378,6 +378,7 @@ final class WorktreeTerminalState {
   /// Who gave each pane its present work (docs-ai 103.039).
   var turnAuthors: [UUID: PaneTurnAuthor] = [:]
   var missionPrompts: [UUID: MissionPromptReminder] = [:]
+  var askingTurns: [UUID: MissionAskingTurn] = [:]
   var onPersonInput: ((UUID) -> Void)?
   /// Nil for a pane that has no part in an open Mission.
   var missionPaneRole: (UUID) -> MissionPaneRole? = { _ in nil }

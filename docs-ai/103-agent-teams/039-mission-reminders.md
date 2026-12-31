@@ -26,6 +26,8 @@ person takes part in it.
 - The end of a quiet turn is Idle and not Done. It makes no notification, no bell, no number, and no move of the
   worktree. Prowl also drops the notifications that the agent sends itself, and a phone gets no "completed" push.
 - A line that Prowl types does not mark the notifications of the pane as read.
+- The turn in which a coordinator asked the person is quiet too, because
+  [the question](045-missions-sidebar-and-coordinator.md#a-question-of-the-coordinator) is the reminder.
 - **The agent that started a Mission and waits for it is a coordinator.** Its turn is quiet only when a delivery started
   it. Prowl does not see each way in which a person starts this agent, for example a prompt in its launch command, and
   a missing reminder is worse than an extra one. When the Mission needs the coordinator, or has ended, the reminders of

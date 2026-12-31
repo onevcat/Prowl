@@ -3688,25 +3688,49 @@ class NewMissionReplay(GateReplay):
         branches = subprocess.check_output(["git", "-C", self.repos["other"], "branch"], text=True, env=app.env)
         require("hello" not in branches, branches)
 
-        first = self.start_team("one")
+        first, second = self.start_team("one"), self.start_team("two")
         self.finish("one", "1")
-        second = self.start_team("two")
+        question = self.ask_person()
         app.stop()
         app.start()
         self.open_shell()
         require(self.row(key)[0] == "running", self.row(key))
-        self.resume(key, first, second)
+        self.resume(key, first, second, question)
+
+    def ask_person(self):
+        """The first Mission ended and the second one runs. The question is the only reminder of this turn."""
+        title, pane = "The coordinator of “Say hello in both repositories.” has a question", self.panes["coordinator"]
+        before = len(self.reminders())
+        result = self.ask("coordinator", "Loud or quiet?", "mission", "report", "--kind", "question", "--text", "-")
+        require("mission" not in result and result["person_answers_in"] == "pane", result)
+        self.one_reminder(title)
+        self.write_script("coordinator", "end", [["state", "done"]])
+        self.app.send(pane, "end")
+        self.last_send["coordinator"] = time.monotonic()
+        self.state("coordinator", "done")
+        self.one_reminder(title)
+        ends = [entry for entry in self.reminders()[before:] if entry.get("pane") == pane]
+        require(not ends, ends)
+        return result["question"]["id"]
+
+    def pass_answer(self, question):
+        """The person types the answer into the pane of the coordinator, also after a restart."""
+        result = self.ask("coordinator", "Quiet.", "mission", "reply", question, "--text", "-", "--from-person")
+        require(result["state"] == "answered", result)
+        event = ("question.answered", question, "person via pane:" + self.panes["coordinator"])
+        require(event in self.inspect()[0], self.inspect()[0])
 
     def wait_for_open_work(self, role):
         """Prowl types the open work of a resumed agent. An input between its paste and its Enter joins that line."""
         wait_for(f"The open work did not reach {role}", lambda: self.sql(
             "SELECT 1 FROM events WHERE kind='agent.redelivered' AND record_id=?", self.agent_ids[role]))
 
-    def resume(self, key, first, second):
+    def resume(self, key, first, second, question):
         """The row, its Missions and its limit are the same after a restart."""
         pane = self.app.run_as_person("agents", "resume", self.agent_ids["coordinator"], text="")["pane"]["id"]
         self.enter("coordinator", pane, self.agent_ids["coordinator"])
         self.wait_for_open_work("coordinator")
+        self.pass_answer(question)
         card = self.command("coordinator", ["prowl", "mission", "card"])
         require(card["mission"] == key and str(self.repos["two"]) in card["text"], card)
         self.app.run_as_person("mission", "resume", second, text="")

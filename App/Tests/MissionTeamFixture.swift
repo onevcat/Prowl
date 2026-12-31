@@ -155,11 +155,14 @@ final class MissionTeamFixture {
   }
 
   private func end(_ pane: UUID, reason: AgentRecord.GoneReason) {
+    // As in the app, the record of the agent ends first.
+    defer {
+      if reason == .paneClosed { store.closeCoordinatorPane(pane, pendingWrites: dispatches.pendingWrites) }
+    }
     store.endMissionLaunch(at: pane, reason: reason, pendingWrites: dispatches.pendingWrites)
     if reason == .paneClosed {
       dispatches.surfaceClosed(surfaceID: pane)
       queue.targetClosed(pane.uuidString)
-      store.closeCoordinatorPane(pane, pendingWrites: dispatches.pendingWrites)
     } else {
       queue.targetAgentGone(pane.uuidString)
     }

@@ -73,6 +73,7 @@ extension CoordinationStore {
     let old = try requestBody(of: id)
     try saveRequest(request) { body in
       try setCoordinator(id, state: .starting, body: body)
+      try withdrawQuestions(ofCoordinator: id)
       try database.run("UPDATE mission_members SET agent_id = '' WHERE mission_id = ?", [id])
       try event("coordinator.retried", id: id, actor: Self.actor)
     }
@@ -91,6 +92,7 @@ extension CoordinationStore {
     guard try openMissions().allSatisfy({ $0.parentMissionID != id }) else { throw NewMissionRefusal.hasOpenMissions }
     try database.transaction {
       try setCoordinator(id, state: .closed)
+      try withdrawQuestions(ofCoordinator: id)
       try event("coordinator.removed", id: id, actor: Self.actor)
     }
     missionListChanged()
@@ -112,6 +114,17 @@ extension CoordinationStore {
           [
             AgentRecord.GoneReason.paneClosed.rawValue, AgentRecord.GoneReason.agentExit.rawValue, surfaceID.uuidString,
           ])
+        // The item can go away with the row, so the log says why.
+        for row in try self.database.run(
+          """
+          SELECT q.id FROM questions q JOIN inbox_items i ON i.id = q.id
+            JOIN agents ON agents.id = q.asker AND agents.state = 'gone' AND agents.detail = ?1
+              AND json_extract(agents.body, '$.last_pane') = ?2
+          WHERE q.state = 'open' AND q.receiver = ?3 AND json_extract(i.header, '$.mission') IS NULL ORDER BY q.rowid
+          """, [AgentRecord.GoneReason.paneClosed.rawValue, surfaceID.uuidString, Self.personID])
+        {
+          try self.event("question.asker_pane_closed", id: row[0], actor: "app")
+        }
       }
     }
   }
@@ -159,6 +172,31 @@ extension CoordinationStore {
         work: row[5].isEmpty ? .none : row[5] == "1" ? .open : .completed, hasOpenMission: row[4] == "1",
         title: body?.title, profileID: body?.profileID, failure: body?.failure, isSeen: body?.isSeen,
         isFromNewMission: body != nil)
+    }
+  }
+
+  /// The coordinator that asked the person. `hasRow` is false when nobody can get the answer: the person closed its
+  /// pane, and no Mission of it is open. A resume brings the row and the question back.
+  struct Asker {
+    let id: String
+    let title: String?
+    let hasRow: Bool
+
+    var name: String {
+      title.map { String(localized: "The coordinator of “\($0)”") } ?? String(localized: "A coordinator")
+    }
+  }
+
+  func asker(agentID: String) throws -> Asker? {
+    try database.run(
+      """
+      SELECT m.id, m.body, m.state != 'closed' AND (coalesce(agent.state, '') != 'gone' OR agent.detail != ?2
+        OR EXISTS (SELECT 1 FROM missions WHERE parent_mission = m.id AND state != 'closed'))
+      FROM missions m JOIN mission_members a ON a.mission_id = m.id LEFT JOIN agents agent ON agent.id = a.agent_id
+      WHERE m.kind = 'coordinator' AND a.agent_id = ?1
+      """, [agentID, AgentRecord.GoneReason.paneClosed.rawValue]
+    ).first.map { row in
+      Asker(id: row[0], title: row[1].isEmpty ? nil : try decode(row[1]).title, hasRow: row[2] == "1")
     }
   }
 
@@ -251,6 +289,19 @@ extension CoordinationStore {
       "SELECT id FROM missions WHERE kind = 'coordinator' AND state = 'starting' ORDER BY rowid")
     {
       try fail(row[0], .quit, actor: actor)
+    }
+  }
+
+  /// Its agent is not coming back, so no answer can reach it.
+  private func withdrawQuestions(ofCoordinator id: String) throws {
+    for row in try database.run(
+      """
+      SELECT id FROM questions WHERE state = 'open' AND receiver = ?1
+        AND asker != '' AND asker IN (SELECT agent_id FROM mission_members WHERE mission_id = ?2) ORDER BY rowid
+      """, [Self.personID, id])
+    {
+      let question = try question(id: row[0])
+      _ = try withdrawChain(from: question, actor: Self.actor, caller: question.asker)
     }
   }
 

@@ -4,7 +4,7 @@ import ProwlCLIShared
 /// Why the lead cannot pass on an answer of the person. The lead can repeat the words to the person.
 nonisolated enum PersonAnswerRefusal {
   static let notAsker =
-    "Only the lead that asked this question uses --from-person, in its own pane."
+    "Only the agent that asked this question uses --from-person, in its own pane."
   /// `receiver` starts the sentence. See `CoordinationStore.title(ofAgent:)`.
   static func agentReceiver(_ receiver: String) -> String {
     "\(receiver) got this question and answers it. Tell the person that, and that they can tell that agent the answer."
@@ -120,7 +120,7 @@ final class MissionCommandHandler: CommandHandler {
     _ input: MissionMessageInput, from sender: (pane: UUID, label: String)?, in store: CoordinationStore
   ) throws -> MissionMessagePayload {
     if let problem = input.validationErrorMessage { throw CommandFailure(CLIErrorCode.invalidArgument, problem) }
-    guard let sender else { throw MissionReportFailure.notLead }
+    guard let sender else { throw input.kind == .question ? MissionReportFailure.noAsker : .notLead }
     switch input.kind {
     case .progress:
       return .init(mission: try store.reportProgress(from: sender, text: input.text))
@@ -158,11 +158,12 @@ final class MissionCommandHandler: CommandHandler {
     }
   }
 
-  /// The person answered in the pane of the lead. The rules are those of `TaskCommandHandler.checkDecisionOfPerson`.
+  /// The person answered in the pane of the agent that asked. The rules are those of
+  /// `TaskCommandHandler.checkDecisionOfPerson`.
   private func checkAnswerOfPerson(_ id: String, by agent: String, at pane: UUID, in store: CoordinationStore) throws {
     func refuse(_ message: String) -> CommandFailure { CommandFailure(CLIErrorCode.missionNotPermitted, message) }
     let question = try store.question(id: id)
-    guard question.asker == agent, try store.openMissionMember(agentID: agent)?.isLead == true else {
+    guard question.asker == agent, try store.canAskPerson(at: pane) else {
       throw refuse(PersonAnswerRefusal.notAsker)
     }
     guard question.receiver == CoordinationStore.personID else {

@@ -25,13 +25,26 @@ struct MissionPromptReminder {
   }
 }
 
+/// The turn in which a coordinator asked the person (docs-ai 103.045). The question is the reminder of this turn.
+struct MissionAskingTurn {
+  struct Notice {
+    let title: String
+    let body: String
+    let date: Date
+  }
+
+  /// The last notification of the agent, which it can send before Prowl sees its prompt.
+  var held: Notice?
+}
+
 /// The reminders of the panes of a Mission (docs-ai 103.039). The Mission reports what it needs, so the turns that
 /// Prowl started there end with no sign.
 extension WorktreeTerminalState {
   /// Prowl starts the members, so a turn there is quiet until the person takes part. The person can start a coordinator
   /// with no Return that Prowl sees, so a turn there is quiet only when a delivery started it.
   func isQuietTurn(_ surfaceID: UUID) -> Bool {
-    switch missionPaneRole(surfaceID) {
+    if askingTurns[surfaceID] != nil { return true }
+    return switch missionPaneRole(surfaceID) {
     case .agent: turnAuthors[surfaceID]?.isPerson != true
     case .coordinator: turnAuthors[surfaceID]?.isPerson == false
     case nil: false
@@ -43,6 +56,8 @@ extension WorktreeTerminalState {
   func notePersonSubmit(hadText: Bool, surfaceID: UUID) {
     let isResting = isAgentResting(surfaceID)
     guard hadText || isResting else { return }
+    // The person waits for the end of this turn now.
+    askingTurns.removeValue(forKey: surfaceID)
     turnAuthors[surfaceID, default: .init()].personSubmitted(isResting: isResting, textTime: hadText ? .now : nil)
   }
 
@@ -57,8 +72,17 @@ extension WorktreeTerminalState {
     surfaceAgentStates[surfaceID]?.isBusy != true
   }
 
+  /// The person got the question that the agent of this pane asked.
+  func noteQuestion(surfaceID: UUID) {
+    askingTurns[surfaceID] = .init()
+  }
+
   /// A notification that the program in the pane sent.
   func receiveNotification(title: String, body: String, surfaceID: UUID, at date: Date = .now) {
+    if askingTurns[surfaceID] != nil {
+      askingTurns[surfaceID]?.held = .init(title: title, body: body, date: date)
+      return
+    }
     guard missionPaneRole(surfaceID) != nil else {
       appendNotification(title: title, body: body, surfaceId: surfaceID)
       return
@@ -134,6 +158,12 @@ extension WorktreeTerminalState {
 
   /// Prowl sees a prompt that its workflow run reported before.
   func beginMissionPrompt(surfaceID: UUID) {
+    // The question is no reminder of a prompt.
+    if let held = askingTurns.removeValue(forKey: surfaceID)?.held,
+      Date.now.timeIntervalSince(held.date) < MissionPromptReminder.reportLead
+    {
+      receiveNotification(title: held.title, body: held.body, surfaceID: surfaceID, at: held.date)
+    }
     guard let notice = missionPrompts[surfaceID]?.recentNotice(at: .now), notice.isPrompt else { return }
     missionPrompts[surfaceID] = .init(sent: notice.id)
   }

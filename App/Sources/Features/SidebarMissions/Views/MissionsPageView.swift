@@ -117,6 +117,7 @@ struct MissionsPageView: View {
         row: row, missionCount: group.children.count, isOpen: !store.missions.closedCoordinatorIDs.contains(row.id),
         isSelected: focusedPane != nil && row.pane?.surfaceID == focusedPane,
         isActing: store.missions.recovering.contains(row.id), failure: store.missions.failures[row.id],
+        needsYou: needsYou,
         onTap: { send(.rowTapped(row.id)) }, onToggle: { send(.chevronTapped(row.id)) },
         onAct: { store.send(.missions(.coordinatorActTapped(row.id, $0))) }
       )

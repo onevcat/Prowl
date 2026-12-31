@@ -23,6 +23,7 @@ The lead of a Mission speaks to the party above it with `prowl mission report`, 
 | | a lead | the parent of its Mission |
 | | a coordinator | the person |
 | `approval` | the lead, at each depth | the person |
+| `judgment`, `approval` | a coordinator, with no Mission ([045](045-missions-sidebar-and-coordinator.md#a-question-of-the-coordinator)) | the person |
 
 - The tree of Missions gives the next party, not the `serves` links of the tasks. A question then goes up also
   when it names no task. Agents outside Missions, and a coordinator with a question that is not from a lead,

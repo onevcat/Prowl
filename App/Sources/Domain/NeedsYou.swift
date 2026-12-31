@@ -25,6 +25,8 @@ nonisolated struct NeedsYouItem: Equatable, Identifiable, Sendable {
   let task: InboxItem.TaskVersion?
   let text: String
   var missionName: String?
+  /// The row of the coordinator that asked. The item is then in no Mission, and `missionName` names it.
+  var coordinatorID: String?
   /// The outcome of the submission that waits for a decision. Nil when a text is the answer.
   var outcome: DispatchCompletionOutcome?
   /// The gate attempt of the submission. An answer must name it too. Nil when the submission has no gate.

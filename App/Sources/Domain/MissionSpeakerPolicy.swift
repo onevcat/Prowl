@@ -69,6 +69,8 @@ nonisolated enum MissionSpeakerAction: Sendable, Equatable {
   case task
   /// `mission report`: the lead to its parent. The target is the lead of the Mission.
   case report
+  /// `mission report --kind question`. A coordinator has this too, and the store knows which agent is one.
+  case ask
   /// `mission reply`: the parent to the lead. The target is the lead of the Mission.
   case reply
   /// `agents dispatch-abandon`. The target is the holder of the task.
@@ -125,7 +127,7 @@ nonisolated enum MissionSpeakerPolicy {
       return .init(
         message: "An agent does not close a pane of a Mission. "
           + "Use prowl mission dismiss for a member, or prowl mission close for the Mission.")
-    case .report, .reply, .cancelTask:
+    case .report, .ask, .reply, .cancelTask:
       return authorityRefusal(action, from: sender, isItself: isItself, to: target)
     case .type, .message, .dispatch, .moveTask:
       guard let target else { return nil }
@@ -141,6 +143,8 @@ nonisolated enum MissionSpeakerPolicy {
     switch action {
     case .report where !(isItself && isLead(sender, target)):
       .init(message: "Only the lead of a Mission reports to its parent, from its own pane.")
+    case .ask where !isItself || sender.membership != nil && !isLead(sender, target):
+      .init(message: "Only a coordinator or the lead of a Mission asks with this command, from its own pane.")
     case .reply where !(isItself && isParent(sender, target)):
       .init(
         message: "Only the parent of a Mission replies to its lead, from its own pane."

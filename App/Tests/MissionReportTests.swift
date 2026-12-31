@@ -90,8 +90,8 @@ struct MissionReportTests {
 
   @Test func onlyALeadReports() throws {
     defer { cleanUp() }
+    #expect(throws: MissionReportFailure.noAsker) { try report(.judgment, from: "dev") }
     for agent in ["dev", "root"] {
-      #expect(throws: MissionReportFailure.notLead) { try report(.judgment, from: agent) }
       #expect(throws: MissionReportFailure.notLead) {
         _ = try store.reportProgress(from: (try #require(panes[agent]), agent), text: "Half")
       }
@@ -162,7 +162,7 @@ struct MissionReportTests {
     try store.closeMissions(["solo"], actor: "app")
     #expect(try store.needsYou().isEmpty)
     #expect(try store.question(id: "q").state == .withdrawn)
-    #expect(throws: MissionReportFailure.notLead) { try report(.judgment, from: "alone", id: "q2") }
+    #expect(throws: MissionReportFailure.noAsker) { try report(.judgment, from: "alone", id: "q2") }
   }
 
   // MARK: - The task of a question
@@ -277,7 +277,8 @@ struct MissionReportTests {
     defer { cleanUp() }
     for kind in MissionMessageInput.Kind.allCases {
       let report = Command.mission(.message(.init(kind: kind, text: "Half")))
-      for other in ["root", "dev"] {
+      // A coordinator asks the person with the same command.
+      for other in kind == .question ? ["dev"] : ["root", "dev"] {
         #expect(try await run(report, from: other).error?.code == CLIErrorCode.missionBoundary)
       }
       #expect(try await run(report, from: nil).error?.code == CLIErrorCode.missionContextRequired)

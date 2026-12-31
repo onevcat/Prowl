@@ -486,6 +486,13 @@ struct NewMissionFeatureTests {
     #expect(store.state.failures.isEmpty)
   }
 
+  @Test(arguments: [0, 1, 2]) func removeNamesTheQuestionsThatEnd(count: Int) throws {
+    var row = Self.coordinator(actions: [.remove])
+    row.questionCount = count
+    let message = String(state: try #require(AlertState.removal(of: row).message))
+    #expect(message.contains("withdrawn") == (count > 0) && message.contains("\(count) question") == (count > 0))
+  }
+
   @Test func resumeRunsOnceAndOnlyWhenTheRowHasIt() async {
     let resumed = LockIsolated<[String]>([])
     let answer = AsyncStream<Void>.makeStream()

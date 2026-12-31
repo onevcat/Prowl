@@ -194,7 +194,18 @@ extension AlertState where Action == SidebarMissionsFeature.RemovalAlert {
       ButtonState(role: .destructive, action: .confirmed(row.id)) { TextState("Remove") }
       ButtonState(role: .cancel) { TextState("Cancel") }
     } message: {
-      TextState("Its pane closes, and its request goes away. The worktrees of its Missions stay.")
+      TextState(removalEffect(of: row))
+    }
+  }
+
+  private static func removalEffect(of row: MissionCoordinator) -> String {
+    let effect = String(localized: "Its pane closes, and its request goes away. The worktrees of its Missions stay.")
+    return switch row.questionCount {
+    case 0: effect
+    case 1: effect + " " + String(localized: "It has 1 question without an answer, which is withdrawn.")
+    default:
+      effect + " "
+        + String(localized: "It has \(row.questionCount) questions without an answer, which are withdrawn.")
     }
   }
 }

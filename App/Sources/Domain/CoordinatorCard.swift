@@ -56,11 +56,15 @@ nonisolated enum CoordinatorCard {
         + "have no commit, then each part of the request that is not done and all other decisions that you need "
         + "from the person, then what changed, in which worktree and branch. Do not close Missions, push or merge "
         + "without the person.",
-      "7. Write to the person in the language of their request.",
+      "7. When you need a choice that only the person can make, at any time, ask with `prowl mission report "
+        + "--kind question --text -` and the question in a heredoc. Prowl then calls the person. A question that is "
+        + "only in your text can stay unseen. Go on with the parts that do not need the answer, and end your turn "
+        + "when there are none.",
+      "8. Write to the person in the language of their request.",
     ]
     if !hasNetwork {
       lines.append(
-        "8. This session has no network. A step that needs it fails. Do not skip it in silence: tell the person which "
+        "9. This session has no network. A step that needs it fails. Do not skip it in silence: tell the person which "
           + "step it is.")
     }
     return lines.joined(separator: "\n")

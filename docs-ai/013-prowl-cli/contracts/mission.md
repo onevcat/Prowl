@@ -257,7 +257,7 @@ gets `DISPATCH_SOURCE_MISMATCH`. The events of the decision have the actor `pers
 ## `prowl mission report --kind question|progress --text <file or -> [--task <id>] [--approval]`
 
 The lead reports to the parent of the Mission. The caller is the lead, so the command names no Mission. The text
-has the limits of `prowl message`.
+has the limits of `prowl message`. **A coordinator** can use only `question`: see below.
 
 - `progress` is information and wakes nobody.
 - `question` goes to the parent: an agent or the person. `--approval` sends it to the person from each depth.
@@ -273,7 +273,17 @@ has the limits of `prowl message`.
 [return](agents-wait.md) of a task).
 
 `person_answers_in` is there only when the question goes to the person. It is `app` for an approval, and `pane` when the
-person can also answer with a message in the pane of the lead.
+person can also answer with a message in the pane of the agent that asked.
+
+**The question of a coordinator** goes to the person. A coordinator is an agent from New Mission, or an agent that
+started a Mission and is in none itself. The question is in no Mission: it holds none, it is no open work, and `mission`
+is absent from the data. `--task` can name only a task that is in no Mission. The person answers in Needs You or in the
+pane of the coordinator. The row of the coordinator in the sidebar has the question too. A coordinator that the person
+started by hand has a row only while a Mission of it is open.
+
+When the agent is gone, the question stays open and the answer waits in its inbox for a resume. When its pane closed and
+no Mission of it is open, Needs You does not show the question until the agent is resumed. The question then has the
+event `question.asker_pane_closed`. When the person removes the row, Prowl withdraws the question.
 
 ## `prowl mission reply <question> --text <file or -> [--from-person]`
 
@@ -281,12 +291,12 @@ The parent agent answers a question of the lead. The data is the question receip
 [`prowl message --reply`](message.md). To pass the question up, use `prowl message --forward <question>`. The
 person answers in the app and not with this command.
 
-**The answer of the person.** After the person answered in the pane of the lead, the lead that asked sends their exact
-words with `--from-person`. The question is then `answered`, its event has the actor `person via pane:<pane ID>`, and the
-lead gets no line about the answer. The same answer again gives the same receipt. Prowl refuses the flag with
+**The answer of the person.** After the person answered in the pane of the agent that asked, a lead or a coordinator,
+that agent sends their exact words with `--from-person`. The question is then `answered`, its event has the actor `person via pane:<pane ID>`, and the
+agent gets no line about the answer. The same answer again gives the same receipt. Prowl refuses the flag with
 `MISSION_NOT_PERMITTED` when:
 
-- the caller is not the lead that asked, in its own pane;
+- the caller is not the agent that asked, in its own pane;
 - the question went to an agent, is an approval, or is about the return limit;
 - the question is closed, for example because the person answered it in the app;
 - the present turn has no text that the person typed, or that text is older than the question.

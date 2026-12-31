@@ -883,7 +883,7 @@ enum OutputRenderer {
 
   static func missionMessageText(_ payload: MissionMessagePayload) -> String {
     guard let question = payload.question else {
-      return readableText("Reported progress of the Mission \(payload.mission).")
+      return readableText("Reported progress of the Mission \(payload.mission ?? "").")
     }
     let advice: [String] =
       switch payload.personAnswersIn {

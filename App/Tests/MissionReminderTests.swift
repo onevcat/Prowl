@@ -94,6 +94,45 @@ struct MissionReminderTests {
     #expect(pane.display == .done && pane.unread == 1 && pane.received == ["Agent"])
   }
 
+  /// The question itself called the person.
+  @Test(arguments: [MissionPaneRole.coordinator, nil])
+  func theTurnOfAQuestionEndsWithNoSecondSign(role: MissionPaneRole?) throws {
+    let pane = Pane()
+    pane.role = role
+    try pane.show(.working)
+    pane.state.noteQuestion(surfaceID: pane.view.id)
+    try pane.finishTurn()
+    #expect(pane.display == .idle && pane.received.isEmpty)
+    // Only this turn is quiet, also while the question is open.
+    try pane.show(.working)
+    try pane.finishTurn()
+    #expect(pane.display == .done && pane.received == ["Agent"])
+  }
+
+  @Test func thePersonWhoTypesAfterTheQuestionGetsTheEndOfTheTurn() throws {
+    let pane = Pane()
+    pane.role = nil
+    try pane.show(.working)
+    pane.state.noteQuestion(surfaceID: pane.view.id)
+    pane.type("Wait")
+    pane.pressReturn()
+    try pane.finishTurn()
+    #expect(pane.display == .done && pane.received == ["Agent"])
+  }
+
+  /// The agent can report its prompt before Prowl sees it.
+  @Test(arguments: [true, false]) func aPromptAfterTheQuestionIsNotQuiet(isAgentFirst: Bool) throws {
+    let pane = Pane()
+    pane.role = nil
+    try pane.show(.working)
+    pane.state.noteQuestion(surfaceID: pane.view.id)
+    if isAgentFirst { pane.report(.agent, at: .now) }
+    #expect(pane.received.isEmpty)
+    try pane.show(.blocked)
+    if !isAgentFirst { pane.report(.agent, at: .now) }
+    #expect(pane.received.count == 1)
+  }
+
   /// Prowl does not see each way in which a person starts a coordinator.
   @Test func aCoordinatorIsQuietOnlyInTheTurnOfADelivery() throws {
     let pane = Pane()

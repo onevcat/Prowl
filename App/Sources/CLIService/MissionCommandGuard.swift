@@ -232,8 +232,9 @@ struct MissionCommandGuard {
     case .status, .log, .card, .coordinatorCard: []
     // `MissionTeamCommands` checks which agent is the parent or the lead.
     case .start, .assign, .dismiss, .close, .reopen, .resume: [(.task, nil)]
+    case .message(let input) where input.kind == .question: [(.ask, .caller)]
     case .report, .message: [(.report, .caller)]
-    // `MissionCommandHandler` checks that the lead asked the person.
+    // `MissionCommandHandler` checks that the caller asked the person.
     case .reply(let input) where input.fromPerson == true: [(.task, nil)]
     case .reply(let input): [(.reply, .asker(questionID: input.id))]
     }

@@ -22,6 +22,20 @@ struct MissionRowItems: View {
   }
 }
 
+/// The questions of a coordinator, which belong to no Mission.
+struct MissionCoordinatorItems: View {
+  let id: MissionCoordinator.ID
+  let store: StoreOf<NeedsYouFeature>
+
+  var body: some View {
+    ForEach(store.items.filter { $0.coordinatorID == id && $0.isQuestion }, id: \.version) { item in
+      MissionRowItem(
+        item: item, blocker: nil, answers: item.answers.reversed(), showsBlocker: false, closeReason: nil,
+        store: store, onWriting: { _ in })
+    }
+  }
+}
+
 extension MissionRow {
   /// Open work stops the accept of a result, so the row does not offer it. The usual answer is the first, because the
   /// buttons of the row start at its leading edge.

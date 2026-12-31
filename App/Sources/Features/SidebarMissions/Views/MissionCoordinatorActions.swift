@@ -12,7 +12,9 @@ struct MissionCoordinatorActions: View {
   private var actions: [MissionCoordinatorAction] {
     switch row.state {
     case .problem, .completed: row.actions
-    case .needsYou, .running, .waiting: []
+    // An agent that ended with an open question must come back to get the answer.
+    case .needsYou: row.actions.filter { if case .resume = $0 { true } else { false } }
+    case .running, .waiting: []
     }
   }
 

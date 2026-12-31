@@ -723,11 +723,12 @@ public struct MissionMessagePayload: Codable, Sendable, Equatable {
   /// Where the person can answer.
   public enum PersonPlace: String, Codable, Sendable {
     case app
-    /// In the app, or with text in the pane of the lead.
+    /// In the app, or with text in the pane of the agent that asked.
     case pane
   }
 
-  public let mission: String
+  /// Absent for the question of a coordinator.
+  public let mission: String?
   public let kind: MissionMessageInput.Kind
   /// Only for a question.
   public let question: QuestionReceipt?
@@ -739,7 +740,7 @@ public struct MissionMessagePayload: Codable, Sendable, Equatable {
     case personAnswersIn = "person_answers_in"
   }
 
-  public init(mission: String, question: QuestionReceipt? = nil, personAnswersIn: PersonPlace? = nil) {
+  public init(mission: String?, question: QuestionReceipt? = nil, personAnswersIn: PersonPlace? = nil) {
     self.mission = mission
     kind = question == nil ? .progress : .question
     self.question = question

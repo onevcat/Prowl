@@ -17,7 +17,7 @@ Needs You. The lead now passes the answer on too:
 prowl mission reply <question-id> --text - --from-person
 ```
 
-- The caller is the lead that asked, in its current pane, and the question went to the person. The rules about the text
+- The caller is the lead that asked, or a coordinator that asked, in its current pane, and the question went to the person. The rules about the text
   of the person are those below, with the time of the question in place of the time of the result.
 - The question is answered, so the item goes away in each place that shows it. The answer stays in the inbox of the lead
   as a read item, and no line wakes the lead: it knows the answer.

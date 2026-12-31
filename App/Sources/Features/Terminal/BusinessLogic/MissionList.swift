@@ -162,6 +162,8 @@ final class MissionList {
     }
   }
 
+  func surface(of agentID: String) -> UUID? { store?.inboxPane(for: agentID) }
+
   /// A pane or an agent of an open Mission.
   func hasMember(_ maker: PaneMaker) -> Bool {
     guard let id = (try? store?.missionParty(of: maker))?.membership?.missionID else { return false }
@@ -229,6 +231,9 @@ final class MissionList {
     of missions: [MissionRecord], in store: CoordinationStore
   ) throws -> [MissionCoordinator] {
     try store.listedCoordinators().map { coordinator in
+      let questions = try coordinator.agentID.map(store.questions(ofCoordinator:)) ?? []
+      // A file that cannot be read must not hide the question.
+      let question = questions.first.map { ((try? store.questionText(id: $0)) ?? nil) ?? "" }
       let agent = try coordinator.agentID.flatMap(store.agent(id:))
       let surfaceID = coordinator.agentID.flatMap(store.inboxPane)
       let isGone = agent?.state != .live
@@ -245,10 +250,11 @@ final class MissionList {
         runtime: agent?.runtime,
         status: .init(
           state: coordinator.state, failure: coordinator.failure,
-          activity: surfaceID.map(store.memberActivity) ?? .init(), isGone: isGone, work: coordinator.work),
+          activity: surfaceID.map(store.memberActivity) ?? .init(), isGone: isGone, work: coordinator.work,
+          question: question),
         pane: surfaceID.flatMap(pane),
         lastEvent: events.compactMap { lastEvents[$0] }.max { $0.sequence < $1.sequence },
-        isSeen: coordinator.isSeen, actions: actions)
+        isSeen: coordinator.isSeen, questionCount: questions.count, actions: actions)
     }
   }
 

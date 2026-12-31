@@ -95,6 +95,8 @@ struct MissionCoordinatorRowView: View {
   let isSelected: Bool
   let isActing: Bool
   let failure: String?
+  /// Nil in the previews.
+  let needsYou: StoreOf<NeedsYouFeature>?
   let onTap: () -> Void
   let onToggle: () -> Void
   let onAct: (MissionCoordinatorAction) -> Void
@@ -112,6 +114,11 @@ struct MissionCoordinatorRowView: View {
           .lineLimit(1)
           .truncationMode(.middle)
         Spacer(minLength: 0)
+      }
+      if isOpen, let needsYou {
+        MissionCoordinatorItems(id: row.id, store: needsYou)
+          .padding(.leading, MissionRowLayout.textLeading)
+          .padding(.trailing, MissionRowLayout.trailing)
       }
       if isOpen || failure != nil || row.rank == .problem {
         MissionCoordinatorActions(row: row, isActing: isActing, failure: failure, onAct: onAct)
