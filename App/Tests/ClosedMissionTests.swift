@@ -122,6 +122,94 @@ struct ClosedMissionTests {
     #expect(try commands.closedMissions(limit: 1).rows.isEmpty)
   }
 
+  /// The texts of `AgentResumeCommandHandler`, which tell an agent what to run next.
+  private static let resumeErrors: [(error: CommandError, text: String)] = {
+    func error(_ code: String, _ message: String, _ details: AgentsResumeErrorDetails? = nil) -> CommandError {
+      CommandError(code: code, message: message, details: details.flatMap { try? RawJSON(encoding: $0) })
+    }
+    return [
+      (
+        error(
+          CLIErrorCode.agentResumeUnsupported,
+          "The runtime 'x' of the agent has no resume form. Use --new for a new session with its open tasks."),
+        "The runtime of this agent cannot continue a session."
+      ),
+      (
+        error(
+          CLIErrorCode.agentResumeRefused,
+          "Prowl never knew the session of the agent with exact confidence. Use --new for a new session with its open "
+            + "tasks.", .init(reason: "session-unknown")),
+        "Prowl does not know the session of this agent."
+      ),
+      (
+        error(
+          CLIErrorCode.agentResumeRefused,
+          "The previous agent process (PID 7) has not exited. End that process, then run prowl mission assign lead "
+            + "--resume.", .init(reason: "live", pid: 7)),
+        "The last process of this agent (PID 7) did not end. End it first."
+      ),
+      (
+        error(
+          CLIErrorCode.agentResumeFailed, "The agent process (PID 7) is suspended.", .init(pid: 7, cause: "suspended")),
+        "The last process of this agent (PID 7) did not end. End it first."
+      ),
+      (
+        error(
+          CLIErrorCode.agentResumeFailed, "To continue to wait, run prowl mission assign lead --resume again.",
+          .init(cause: "timeout")),
+        "The agent did not continue in its new pane in time. Look there for a prompt."
+      ),
+      // A cause without a command stays as it is.
+      (
+        error(
+          CLIErrorCode.agentResumeRefused, "The Profile of the agent no longer exists.",
+          .init(reason: "profile-deleted")),
+        "The Profile of the agent no longer exists."
+      ),
+    ]
+  }()
+
+  @Test(arguments: 0..<6, ["lead", "dev-1"])
+  func theAppSaysWhyAnAgentDidNotComeBackWithoutACommand(index: Int, name: String) async throws {
+    let (error, text) = Self.resumeErrors[index]
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission
+    _ = try await team.assign("dev", "Work", from: team.pane(of: "lead", in: mission.id))
+    let members = try team.store.missionMembers(of: mission.id)
+    team.failingResumes = [try #require(members.first { $0.name == name }?.agentID)]
+    team.resumeError = error
+    try #require(team.closer).forceClose([#require(try team.store.mission(id: mission.id))])
+    let commands = try #require(team.teamCommands)
+    let row = try #require(try commands.closedMissions(limit: 1).rows.first)
+    let expected: MissionReopenResult = name == "lead" ? .interrupted(text) : .reopened(warnings: ["dev-1: \(text)"])
+    #expect(await commands.reopenInApp(row.mission) == expected)
+  }
+
+  @Test func theAppNamesTheMissionThatUsesTheWorktree() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission
+    _ = try await team.run(.close(id: mission.id), from: team.person).get(MissionClosePayload.self)
+    let user = try await team.start(from: team.person).mission
+    let commands = try #require(team.teamCommands)
+    let row = try #require(try commands.closedMissions(limit: 1).rows.first)
+    guard case .failed(let cause) = await commands.reopenInApp(row.mission) else {
+      Issue.record("Two Missions use one worktree")
+      return
+    }
+    #expect(cause == "This worktree is in use by “\(user.name)”. Close that Mission first.")
+  }
+
+  /// The reason of the guard is a word for the CLI.
+  @Test func aWorktreeThatGoesAwayNowHasASentence() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission
+    _ = try await team.run(.close(id: mission.id), from: team.person).get(MissionClosePayload.self)
+    let commands = try #require(team.teamCommands)
+    team.store.worktreeRefusal = { _ in .worktreeBusy("archiving") }
+    #expect(
+      try commands.closedMissions(limit: 1).rows.first?.blocker == "Prowl archives or removes this worktree now.")
+  }
+
   @Test func aPageSaysIfThereAreMore() async throws {
     let team = try MissionTeamFixture()
     for _ in 0..<3 {

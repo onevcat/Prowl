@@ -25,6 +25,8 @@ extension SidebarMissionsFeature {
     case headerTapped
     case showMoreTapped
     case pageRead(ClosedMissionPage?)
+    /// The check of a worktree can have a different answer now.
+    case worktreesChanged
     case reopenTapped(ClosedMission.ID)
     case reopenFinished(ClosedMission, MissionReopenResult)
     case logTapped(ClosedMission.ID)
@@ -51,6 +53,9 @@ extension SidebarMissionsFeature {
       state.closed.didFail = page == nil
       state.closed.page = page
       return .none
+
+    case .worktreesChanged:
+      return readClosedAtRest(&state)
 
     case .reopenTapped(let id):
       guard let row = state.closed.page?.rows.first(where: { $0.id == id }), row.blocker == nil,
@@ -90,17 +95,20 @@ extension SidebarMissionsFeature {
     state.arriving.subtract(arrived)
     for id in arrived where state.reopenNotes[id] != nil { state.expandedIDs.insert(id) }
     // The person waits for this change, so the pointer does not hold it back.
-    guard let id = arrived.first else {
-      guard state.closed.isOpen, state.isOrderHeld else { return readClosed(&state) }
-      state.closed.isOld = true
-      return .none
-    }
+    guard let id = arrived.first else { return readClosedAtRest(&state) }
     return .merge(reveal(id, state: &state), readClosed(&state))
   }
 
   /// The pointer rests again or left the list.
   func readOldClosed(_ state: inout State) -> Effect<Action> {
     state.closed.isOld ? readClosed(&state) : .none
+  }
+
+  /// A change that the person did not ask for waits for the pointer.
+  private func readClosedAtRest(_ state: inout State) -> Effect<Action> {
+    guard state.closed.isOpen, state.isOrderHeld else { return readClosed(&state) }
+    state.closed.isOld = true
+    return .none
   }
 
   private func readClosed(_ state: inout State) -> Effect<Action> {

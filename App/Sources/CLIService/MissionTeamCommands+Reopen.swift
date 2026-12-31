@@ -27,7 +27,14 @@ extension MissionTeamCommands {
   }
 
   func reopen(_ id: String, context: CLICommandContext) async throws -> MissionReopenPayload {
-    let (starts, pause) = try await reopenTeam(id, context: context)
+    let (starts, pause): ([TeamStart], MissionStatusPause?)
+    do {
+      (starts, pause) = try await reopenTeam(id, context: context)
+    } catch MissionRefusal.worktreeInUse(let missions) {
+      // A reopen cannot move to a new worktree.
+      throw CommandFailure(
+        CLIErrorCode.missionWorktreeInUse, MissionCommandHandler.worktreeInUse(missions, canUseNew: false))
+    }
     try requireLead(in: starts, of: id, pause: pause)
     return MissionReopenPayload(
       mission: id,
@@ -62,7 +69,8 @@ extension MissionTeamCommands {
     }
     // Also those that do not start now: the lead could give them a second session later.
     try store.missionMembers(of: id).forEach(requireNoSession)
-    let (opened, places) = try reserveAll(of: mission)
+    let (opened, places) = try store.reopenMission(
+      mission, in: worktree(of: mission).worktree, actor: CoordinationStore.actor)
 
     let seats = places.map { TeamSeat(member: $0.member, place: $0.launch) }
     var starts = await resumeTeam(seats, of: opened, context: context)
@@ -89,17 +97,6 @@ extension MissionTeamCommands {
       + "\(Self.leadCommand(missionID)) --resume --prompt -" + Self.newSessionAdvice(paused: pause != nil)
     throw CommandFailure(
       CommandError(code: failure.error.code, message: failure.error.message + advice, details: failure.error.details))
-  }
-
-  private func reserveAll(of mission: MissionRecord) throws -> (mission: MissionRecord, places: [MissionMemberPlace]) {
-    do {
-      return try store.reopenMission(
-        mission, in: worktree(of: mission).worktree, actor: CoordinationStore.actor)
-    } catch MissionRefusal.worktreeInUse(let missions) {
-      // A reopen cannot move to a new worktree.
-      throw CommandFailure(
-        CLIErrorCode.missionWorktreeInUse, MissionCommandHandler.worktreeInUse(missions, canUseNew: false))
-    }
   }
 
   /// Starts members whose places were reserved together. When the lead is one of them, it is the first: the others

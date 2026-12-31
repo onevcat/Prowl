@@ -165,9 +165,9 @@ A section at the end of the list, closed at first. It reads the history of
 of all closed Missions says nothing.
 
 - A row has the name, the time of the close, the reason, the repository and the worktree. The section shows 20 teams and
-  **Show More**. While it is open, it reads the history again when a Mission opens or closes. It always reads from the
-  newest close, because a new one moves the others. While the pointer moves above the list, the read waits: a new row
-  would move a different button below the pointer.
+  **Show More**. While it is open, it reads the history again when a Mission opens or closes, and when a worktree
+  comes, goes, or is archived or restored. It always reads from the newest close, because a new one moves the others.
+  While the pointer moves above the list, the read waits: a new row would move a different button below the pointer.
 - **Reopen** uses the checks of 043. It is disabled with the reason when the worktree is gone, archived or replaced.
   The page shows the row of the Mission when it opens, and does not move the focus to a pane. After a
   failure the section reads the history again. If the Mission is still closed, the cause is in its row here. If its lead

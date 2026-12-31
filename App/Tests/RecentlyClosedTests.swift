@@ -144,6 +144,51 @@ struct RecentlyClosedTests {
     #expect(history.reads == [20])
   }
 
+  /// The Missions stay the same, but the check of a worktree has a new answer.
+  @Test func aWorktreeThatComesBackReadsTheHistoryAgain() async throws {
+    let history = History([Self.closed("a", blocker: "Archived")])
+    let root = URL(filePath: "/r")
+    let worktree = Worktree(
+      id: "/r/a", name: "a", detail: "", workingDirectory: root.appending(path: "a"), repositoryRootURL: root)
+    var state = RepositoriesFeature.State()
+    state.repositories = [Repository(id: "/r", rootURL: root, name: "r", worktrees: [worktree])]
+    state.archivedWorktrees = [ArchivedWorktree(id: worktree.id, archivedAt: Date(timeIntervalSince1970: 0))]
+    let store = TestStore(initialState: state) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.date.now = Date(timeIntervalSince1970: 0)
+      $0[TerminalClient.self].closedMissions = { history.read($0) }
+    }
+    store.exhaustivity = .off
+    // Nothing reads the history while the section is closed.
+    await store.send(.worktreeLifecycle(.unarchiveWorktree(worktree.id)))
+    await store.finish()
+    #expect(history.reads.isEmpty)
+
+    await store.send(.missions(.closed(.headerTapped)))
+    await store.finish()
+    #expect(history.reads == [20])
+    history.rows = [Self.closed("a", blocker: "Archived")]
+    await store.send(.worktreeLifecycle(.archiveWorktreeApply(worktree.id, "/r")))
+    await store.finish()
+    await store.skipReceivedActions()
+    #expect(store.state.missions.closed.page?.rows.first?.blocker == "Archived")
+    let reads = history.reads.count
+
+    // The pointer holds this read too.
+    await store.send(.missions(.orderHeld(true)))
+    history.rows = [Self.closed("a")]
+    await store.send(.worktreeLifecycle(.unarchiveWorktree(worktree.id)))
+    await store.finish()
+    await store.skipReceivedActions()
+    #expect(history.reads.count == reads)
+    await store.send(.missions(.orderHeld(false)))
+    await store.finish()
+    await store.skipReceivedActions()
+    #expect(history.reads.count == reads + 1)
+    #expect(store.state.missions.closed.page?.rows.first?.blocker == nil)
+  }
+
   // MARK: - Reopen
 
   @Test func aReopenedMissionShowsItsRow() async throws {

@@ -23,8 +23,9 @@ Check the displayed close sequence again before reserving places. Use the same c
 person in the app as the caller. The checks and the recovery of sessions remain those of 035. No worktree is
 created, no child Mission starts and no cancelled work is restored. A partial reopen returns
 the name and problem of each member that could not return. A lead that could not resume is a different result
-from a refusal, because the Mission is open and interrupted then. The app gets only the cause. The CLI adds the
-commands that start the lead or the member. After each result the caller reads the history again.
+from a refusal, because the Mission is open and interrupted then. The app gets only the cause, in its own words
+where the text of the CLI names a command. The CLI adds the commands that start the lead or the member. After each
+result the caller reads the history again.
 
 ## Verification
 

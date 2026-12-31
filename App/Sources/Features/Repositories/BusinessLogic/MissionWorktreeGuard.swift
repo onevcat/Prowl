@@ -106,6 +106,23 @@ enum MissionWorktreeGuard: DependencyKey, Sendable {
 }
 
 extension RepositoriesFeature.State {
+  /// What `missionWorktreeRefusal` depends on.
+  struct MissionWorktreeInputs: Equatable {
+    let repositories: IdentifiedArrayOf<Repository>
+    let archived: [ArchivedWorktree]
+    let archiving: Set<Worktree.ID>
+    let deleting: Set<Worktree.ID>
+    let removing: Set<Repository.ID>
+  }
+
+  /// It is nil while Recently Closed is closed, so that other changes cost nothing then.
+  var closedMissionInputs: MissionWorktreeInputs? {
+    guard missions.closed.isOpen else { return nil }
+    return .init(
+      repositories: repositories, archived: archivedWorktrees, archiving: archivingWorktreeIDs,
+      deleting: deletingWorktreeIDs, removing: removingRepositoryIDs)
+  }
+
   func missionWorktreeRefusal(_ saved: MissionWorktree) -> MissionRefusal? {
     // The filesystem can change the trailing slash of a location ID when the folder disappears.
     let matches: (String) -> Bool = { PathPolicy.trimmingTrailingSlashes($0) == saved.id }
