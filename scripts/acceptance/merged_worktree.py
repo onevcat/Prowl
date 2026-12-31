@@ -33,6 +33,8 @@ def open_team(app, repo):
     for name in ("team", "control"):
         subprocess.run(["git", "-C", repo, "worktree", "add", "-q", "-b", name, app.root / name],
                        check=True, env=app.env)
+    head = subprocess.check_output(["git", "-C", repo, "rev-parse", "HEAD"], env=app.env, text=True).strip()
+    (app.root / "merged-head").write_text(head)
     app.run("open", str(repo))
     rows = app.run("worktree", "list", str(repo))["items"]
     team, = [row["worktree"] for row in rows if row["worktree"]["name"] == "team"]
@@ -72,6 +74,39 @@ def check(replay, action, wait_for, require):
     require(replay.status() == before, "Cleanup changed the Mission or its members")
 
 
+def close(replay, action, wait_for, require):
+    """After a restart the person can release the clean tree. No second merge transition is needed."""
+    app = replay.app
+    team = app.root / "team"
+    proof = team / "proof"
+    require(proof.read_text() == "keep", "The draft was lost during restart")
+    # Wait until the initial batch has gone through the repo view barrier.
+    # Only the detail query needs a real remote name. Keep network access disabled.
+    for args in (["config", "protocol.https.allow", "never"],
+                 ["remote", "add", "origin", "https://github.com/prowl-test/fixture.git"]):
+        subprocess.run(["git", "-C", replay.repo, *args], check=True, env=app.env)
+    proof.unlink()
+    # Use a person shell outside the checkout that the action can remove.
+    main = app.run("open", str(replay.repo))["target"]["worktree"]["id"]
+    app.person_shell = app.run("create", "tab", "--worktree", main)["target"]["pane"]["id"]
+    closed = replay.ask("person", "", "mission", "close", replay.mission)
+    require(not closed["replayed"], closed)
+
+    def cleaned():
+        rows = app.run("worktree", "list", str(replay.repo), "--include-archived")["items"]
+        by_name = {item["worktree"]["name"]: item["archived"] for item in rows}
+        if action == "archive":
+            return by_name.get("team") and team.exists()
+        return "team" not in by_name and not team.exists()
+
+    wait_for(f"The released worktree did not {action}", cleaned, 30)
+    require(replay.ask("person", "", "mission", "close", replay.mission)["replayed"], "The close ran twice")
+    archives = app.logs / "archives"
+    runs = archives.read_text().splitlines() if archives.exists() else []
+    require(runs.count(str(team)) == int(action == "archive"), runs)
+    require((app.logs / "detail").read_text().splitlines() == ["team"], "Expected one merge check")
+
+
 def respond(root, args):
     if args == ["--version"]:
         print("gh version 2.80.0")
@@ -90,6 +125,17 @@ def respond(root, args):
                               url="https://github.com/prowl-test/fixture")))
     elif args[:2] == ["api", "graphql"]:
         query = next(arg for arg in args if arg.startswith("query="))
+        if "request: pullRequest(number: 71)" in query:
+            with (root / "logs/detail").open("a") as log:
+                print("team", file=log)
+            request = dict(number=71, state="MERGED", url="https://github.com/prowl-test/fixture/pull/71",
+                           branch="team", head=(root / "merged-head").read_text(), source=dict(path="prowl-test/fixture"))
+            output = json.dumps(dict(data=dict(target=dict(path="prowl-test/fixture", request=request))))
+            if "--include" in args or "-i" in args:
+                print("HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n" + output)
+            else:
+                print(output)
+            return
         fields = re.findall(r'(r\d+)_b(\d+): pullRequests\([^)]*headRefName: "([^"]+)"', query)
         both = {"team", "control"} <= {branch for _, _, branch in fields}
         merged = both and (root / "merge").exists()
@@ -97,10 +143,10 @@ def respond(root, args):
             (root / "logs/both").touch()
         data = {}
         for repo, index, branch in fields:
-            number = int(index) + 1
+            number = 71 if branch == "team" else 72
             node = dict(number=number, title="Merged", state="MERGED", additions=1, deletions=0,
                         isDraft=False, url=f"https://github.com/prowl-test/fixture/pull/{number}",
-                        headRefName=branch, baseRefName="main",
+                        headRefName=branch, headRefOid=(root / "merged-head").read_text(), baseRefName="main",
                         headRepository=dict(name="fixture", owner=dict(login="prowl-test")))
             nodes = [node] if merged and branch in ("team", "control") else []
             data.setdefault(repo, {})[f"{repo}_b{index}"] = {"nodes": nodes}

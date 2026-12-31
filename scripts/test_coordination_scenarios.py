@@ -1,6 +1,7 @@
 import copy
 import io
 import itertools
+import json
 from contextlib import redirect_stdout
 from pathlib import Path
 import tempfile
@@ -17,6 +18,7 @@ class MergeFixtureTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         (self.root / "logs").mkdir()
+        (self.root / "merged-head").write_text("a" * 40)
         self.query = ["api", "graphql", 'query=r0_b0: pullRequests(headRefName: "team") '
                       'r0_b1: pullRequests(headRefName: "control")']
 
@@ -33,6 +35,20 @@ class MergeFixtureTests(unittest.TestCase):
             self.assertTrue(cue.exists())
             self.assertEqual(self.reply(*self.query).count('"MERGED"'), 2)
         self.assertTrue((self.root / "logs/both").exists())
+
+    def test_detail_corresponds_to_the_original_team_request(self):
+        (self.root / "merge").touch()
+        batch = json.loads(self.reply(*self.query).split("\r\n\r\n")[1])
+        team, = batch["data"]["r0"]["r0_b0"]["nodes"]
+        query = f'query=request: pullRequest(number: {team["number"]})'
+        detail = json.loads(self.reply("api", "graphql", query))["data"]["target"]
+        request = detail["request"]
+        self.assertEqual(request["source"]["path"], detail["path"])
+        for name in ("number", "url", "state"):
+            self.assertEqual(request[name], team[name])
+        self.assertEqual(request["head"], team["headRefOid"])
+        self.assertEqual(request["branch"], team["headRefName"])
+        self.assertEqual((self.root / "logs/detail").read_text().splitlines(), ["team"])
 
     def test_missing_merge_signal_fails_repository_lookup_instead_of_reporting_no_pr(self):
         with patch.object(run.merged_worktree.time, "monotonic", side_effect=[0, 999]), \

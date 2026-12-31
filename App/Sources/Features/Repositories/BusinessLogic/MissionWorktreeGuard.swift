@@ -100,7 +100,7 @@ enum MissionWorktreeGuard: DependencyKey, Sendable {
       current.isRequested = confirmed.isRequested
       return current
     }
-    try closer.forceClose(current.missions)
+    try closer.forceClose(current.missions, manualTargets: confirmed.isRequested ? [] : confirmed.worktreeIDs)
     return nil
   }
 }
@@ -133,15 +133,20 @@ extension RepositoriesFeature {
     }
   }
 
-  /// Automatic cleanup drops the request. A manual batch still settles each row, even if
+  /// Only a blocked automatic merge is reconsidered. A manual batch still settles each row, even if
   /// the user dismisses the dialog without closing a single Mission.
-  func blocksCleanup(_ id: Worktree.ID, automatic: Bool, state: inout State) -> Bool {
+  func blocksCleanup(_ id: Worktree.ID, automatic: Bool, afterMerge: Bool = true, state: inout State) -> Bool {
     // Only a person in the app may proceed without a store. CLI requests use archiveFailure instead.
     if !automatic, case .unavailable(.openFailed(missionsEnabled: false)) = missionGuard { return false }
     let problem: MissionProtection
     do {
       guard try !missionGuard.missions(using: [id]).isEmpty else { return false }
-      guard !automatic else { return true }
+      if automatic {
+        if afterMerge, case .checking(let closer) = missionGuard, let merge = state.blockedMerge(for: id) {
+          try closer.tasks.coordination?.rememberBlockedMerge(merge)
+        }
+        return true
+      }
       let others = (state.missionProtection?.worktreeIDs ?? []).filter { $0 != id }
       problem = try missionGuard.protection(for: others + [id]) ?? MissionProtection()
     } catch {

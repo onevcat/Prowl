@@ -110,6 +110,12 @@ struct NewMissionFeature {
 
     func isPermitted(_ profile: AgentProfile) -> Bool { permittedProfiles?.contains(profile.id) ?? true }
 
+    /// The Profile of the coordinator when its Missions cannot use it. A person can think that it is not used at all.
+    var coordinatorOutsideLimit: AgentProfile? {
+      guard leadWorktree == nil, !hasNoProfile, let profile, !isPermitted(profile) else { return nil }
+      return profile
+    }
+
     /// Without a Profile, the coordinator could start no Mission.
     var hasNoProfile: Bool { permittedProfiles != nil && !missionProfiles.contains(where: isPermitted) }
 
@@ -202,8 +208,8 @@ struct NewMissionFeature {
 
       case .checked(let asksTrust, let worktreeUser, let endOfPause):
         (state.asksTrust, state.worktreeUser, state.endOfPause) = (asksTrust, worktreeUser, endOfPause)
-        // The line with Resume All says the same.
-        if endOfPause != nil { state.failure = nil }
+        // The line with Resume All and the line of a used worktree say the same, for a person.
+        if endOfPause != nil || worktreeUser != nil { state.failure = nil }
         return .none
 
       case .repositoryToggled(let id):

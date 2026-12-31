@@ -1,6 +1,6 @@
 import ComposableArchitecture
 import DependenciesTestSupport
-import Foundation
+import SwiftUI
 import Testing
 
 @testable import Prowl
@@ -136,6 +136,24 @@ struct NewMissionFeatureTests {
     #expect(store.state.newMission?.failure != nil)
   }
 
+  @Test func aWorktreeThatIsUsedAtTheStartIsSaidOnce() async {
+    setProfiles([Self.claude])
+    let isUsed = LockIsolated(false)
+    let store = makeStore(.init(repositories: [], currentWorktree: Self.worktree, text: "Fix it")) {
+      $0.missionUsing = { _ in isUsed.value ? "Old" : nil }
+      $0.startMission = { _ in .refused("The Mission m1 uses this worktree. Use --new-worktree.") }
+    }
+    await store.send(.newMission(.presented(.binding(.set(\.usesCurrentWorktree, true)))))
+    await store.receive(\.newMission.presented.checked)
+    // A Mission takes the worktree while the form is open.
+    isUsed.setValue(true)
+    await store.send(.newMission(.presented(.startTapped)))
+    await store.receive(\.newMission.presented.refused)
+    await store.receive(\.newMission.presented.checked)
+    #expect(store.state.newMission?.worktreeUser == "Old" && store.state.newMission?.failure == nil)
+    #expect(store.state.newMission?.canStart == false)
+  }
+
   // MARK: - The start
 
   @Test func aSavedStartClosesTheFormBeforeThePaneOpens() async {
@@ -237,10 +255,31 @@ struct NewMissionFeatureTests {
     form.permittedProfiles = [Self.claude.id]
     form.chosenProfileID = Self.codex.id
     #expect(form.codexProfiles == [Self.codex] && form.request?.profiles == [Self.claude.id.uuidString])
+    // The form says that this Profile is used all the same.
+    #expect(form.coordinatorOutsideLimit == Self.codex)
     form.chosenProfileID = Self.claude.id
-    #expect(form.codexProfiles.isEmpty)
+    #expect(form.codexProfiles.isEmpty && form.coordinatorOutsideLimit == nil)
+    form.permittedProfiles = []
+    #expect(form.hasNoProfile && form.coordinatorOutsideLimit == nil)
     form.permittedProfiles = nil
     #expect(form.codexProfiles == [Self.codex])
+  }
+
+  @Test func aListThatIsTooLongEndsInTheMiddleOfARow() {
+    #expect(NewMissionView.listHeight(rows: [21, 21]) == 58)
+    let height = NewMissionView.listHeight(rows: Array(repeating: 21, count: 9))
+    #expect(height <= 150 && (height - 8).truncatingRemainder(dividingBy: 21) == 10.5)
+  }
+
+  @Test func theFormIsNeverHigherThanTheWindow() {
+    setProfiles([Self.claude, Self.codex])
+    var form = NewMissionFeature.State(repositories: Self.repositories, text: "Fix it")
+    form.showsOptions = true
+    let store = Store(initialState: form) { NewMissionFeature() }
+    let full = NSHostingView(rootView: NewMissionView(store: store)).fittingSize.height
+    #expect(full > 400)
+    #expect(NSHostingView(rootView: NewMissionView(store: store, maximumHeight: 400)).fittingSize.height == 400)
+    #expect(NSHostingView(rootView: NewMissionView(store: store, maximumHeight: 2_000)).fittingSize.height == full)
   }
 
   @Test func aRetryKeepsTheLimitOfTheProfiles() {
@@ -466,6 +505,26 @@ struct NewMissionFeatureTests {
     await store.receive(\.coordinatorActFinished)
     #expect(resumed.value == ["agent"] && store.state.recovering.isEmpty)
     #expect(store.state.failures["c"] == AgentResumeFailure.worktreeMissing.coordinatorMessage)
+  }
+
+  @Test(arguments: [nil, AgentResumeFailure.other])
+  func aResumeOpensItsNewPaneAsAStartDoes(failure: AgentResumeFailure?) async {
+    let store = makeStore(coordinators: [Self.coordinator(.gone, actions: [.resume(agentID: "agent")])]) {
+      $0.resumeAgent = { _ in failure }
+      $0.agentPane = { $0 == "agent" ? Self.pane : nil }
+    }
+    store.exhaustivity = .on
+    await store.send(.coordinatorActTapped("c", .resume(agentID: "agent"))) {
+      $0.recovering = ["c"]
+      $0.newMissionStart = 1
+    }
+    await store.receive(\.delegate.newMissionSaved, 1)
+    await store.receive(\.coordinatorActFinished) {
+      $0.recovering = []
+      $0.failures["c"] = failure?.coordinatorMessage
+    }
+    if failure == nil { await store.receive(\.delegate.newMissionOpened) }
+    await store.finish()
   }
 
   // MARK: - The focus

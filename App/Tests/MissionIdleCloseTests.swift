@@ -153,6 +153,27 @@ struct MissionIdleCloseTests {
     }
   }
 
+  /// A pause is an act of the person, so the three days start again at its end. The old reason goes with the old plan.
+  @Test(arguments: [false, true]) func aPauseStartsTheThreeDaysAgain(ofAllMissions: Bool) async throws {
+    let run = try await Run()
+    run.inspect = { .noRemote }
+    run.advance(day)
+    await run.finish()
+    await waitUntil { run.notice?.blockedReason != nil }
+    let missionID = ofAllMissions ? nil : run.id
+    try run.team.store.setPaused(true, missionID: missionID)
+    await waitUntil { run.notice == nil }
+    run.advance(4 * day)
+    try run.team.store.setPaused(false, missionID: missionID)
+    run.list.refresh()
+    run.advance(2 * day - 1)
+    #expect(run.notice == nil)
+    run.advance(1)
+    let notice = try #require(run.notice)
+    #expect(notice.blockedReason == nil)
+    #expect(run.inspections == 1 && run.team.ended.isEmpty)
+  }
+
   @Test func theRetryAndReasonSurviveRestartAndCanBePostponed() async throws {
     let team: MissionTeamFixture
     let id: String

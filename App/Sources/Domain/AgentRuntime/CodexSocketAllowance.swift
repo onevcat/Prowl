@@ -48,17 +48,24 @@ nonisolated enum CodexSocketAllowance {
   }
 }
 
-/// The part of the settings that decides about the network of the sandbox.
+/// The part of the settings that decides about the sandbox.
 nonisolated struct CodexSandboxSettings: Equatable, Sendable {
   /// Nil when nothing sets it. Codex then uses `workspace-write` as soon as the person answered its folder question.
   var mode: String?
   var opensNetwork = false
   /// A permission profile, a network proxy, or settings of a folder that Codex does not use yet.
   var hasOtherRules = false
+  /// The folders that the person added, with full paths. Nil when a Codex profile makes them unclear.
+  var writableRoots: [String]? = []
 
   /// True only when the sandbox can write in the worktree and has no network. Then nothing of the person gets lost.
   var needsSocketAllowance: Bool {
     (mode == nil || mode == "workspace-write") && !opensNetwork && !hasOtherRules
+  }
+
+  /// The folders that must stay writable when Prowl adds its own. Nil when Prowl must not change the list.
+  var extendableWritableRoots: [String]? {
+    (mode == nil || mode == "workspace-write") && !hasOtherRules ? writableRoots : nil
   }
 
   /// A profile of Codex adds to the base. Each value that forbids the allowance counts, also when the other
@@ -67,7 +74,9 @@ nonisolated struct CodexSandboxSettings: Equatable, Sendable {
     CodexSandboxSettings(
       mode: profile.mode ?? mode,
       opensNetwork: opensNetwork || profile.opensNetwork,
-      hasOtherRules: hasOtherRules || profile.hasOtherRules)
+      hasOtherRules: hasOtherRules || profile.hasOtherRules,
+      // An empty list of the profile can replace the base or say nothing. Codex answers both in the same way.
+      writableRoots: profile.writableRoots == [] && writableRoots != [] ? nil : profile.writableRoots)
   }
 
   /// Nil when the answer of `config/read` is not readable.
@@ -87,6 +96,10 @@ nonisolated struct CodexSandboxSettings: Equatable, Sendable {
       if isSet(values["network_access"]) {
         guard let isOpen = values["network_access"] as? Bool else { return nil }
         settings.opensNetwork = isOpen
+      }
+      if isSet(values["writable_roots"]) {
+        guard let roots = values["writable_roots"] as? [String] else { return nil }
+        settings.writableRoots = roots
       }
     }
     let features = config["features"] as? [String: Any]

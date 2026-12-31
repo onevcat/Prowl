@@ -3223,6 +3223,8 @@ class MissionReplay(InboxCommands):
         self.check_person()
         if merge and deferred:
             merged_worktree.check(self, merge, wait_for, require)
+        if merge and not stop:
+            merged_worktree.close(self, merge, wait_for, require)
         if paused_loop:
             self.resume_paused_loop()
         if (stop or self.app.label == "timers") and before["state"] == "closed":

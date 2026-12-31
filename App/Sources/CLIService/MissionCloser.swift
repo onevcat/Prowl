@@ -165,22 +165,38 @@ struct MissionCloser {
     }
     guard try store.openWork(of: id).isEmpty else { throw MissionMergeReason.work }
     guard try stillDue() else { throw MissionMergeReason.busy }
-    try tasks.closeIdleMission(id, activity: activity, cause: cause)
-    for entry in scope.panes { closePane(entry.pane.id) }
+    let merges = try tasks.closeIdleMission(id, activity: activity, cause: cause)
+    closePanes(scope.panes, thenCheck: merges)
   }
 
   /// The person closes the Missions with their open work, in the app. The children are before their parents.
-  func forceClose(_ missions: [MissionRecord]) throws {
-    _ = try end(missions, by: .person, actor: TaskParty.person.stored)
+  func forceClose(_ missions: [MissionRecord], manualTargets: [Worktree.ID] = []) throws {
+    _ = try end(missions, by: .person, actor: TaskParty.person.stored, manualTargets: manualTargets)
   }
 
   /// After the store, no launch that is in progress can open a pane in the Missions.
-  private func end(_ missions: [MissionRecord], by closer: MissionParent, actor: String) throws -> [UUID] {
+  private func end(
+    _ missions: [MissionRecord], by closer: MissionParent, actor: String, manualTargets: [Worktree.ID] = []
+  ) throws -> [UUID] {
     let scopes = try missions.map(scope)
-    try tasks.closeMissions(missions.map(\.id), by: closer, actor: actor)
+    let merges = try tasks.closeMissions(missions.map(\.id), by: closer, actor: actor)
     scopes.flatMap(\.runs).forEach(cancelRun)
-    for entry in scopes.flatMap(\.panes) { closePane(entry.pane.id) }
+    // A manual archive or delete owns its targets, even if its script fails immediately.
+    let manual = Set(manualTargets.map { PathPolicy.trimmingTrailingSlashes($0) })
+    closePanes(scopes.flatMap(\.panes), thenCheck: merges.filter { !manual.contains($0.evidence.tree.id) })
     return scopes.flatMap(\.openPanes).map(\.pane.id)
+  }
+
+  private func closePanes(_ closing: [ScopedPane], thenCheck merges: [ReleasedMerge]) {
+    for entry in closing { closePane(entry.pane.id) }
+    guard !merges.isEmpty else { return }
+    // A close removes the surface and its undo record synchronously, even if the process exits later.
+    let ids = Set(closing.map(\.pane.id))
+    guard ids.isEmpty || !panes().contains(where: { ids.contains($0.id) }) else {
+      ProwlLogger("Mission").warning("Skipped merge cleanup because a Mission pane survived its close.")
+      return
+    }
+    for merge in merges { tasks.coordination?.reconsiderMerge(merge) }
   }
 
   private static func endsSoon(_ reasons: [WorktreeProtectedPane.Reason]) -> Bool {

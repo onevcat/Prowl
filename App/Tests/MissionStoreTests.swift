@@ -7,6 +7,49 @@ import Testing
 
 @MainActor
 struct MissionStoreTests {
+  @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+  func aBlockedMergeBelongsToOneCloseOnly(otherTeam: Bool) throws {
+    defer { cleanUp() }
+    let worktree = try makeWorktree("one")
+    let saved = try CoordinationStore.currentWorktree(worktree)
+    let reminder = ResultReminder(version: "first-result", shown: 600)
+    let blocked = "SELECT id FROM missions WHERE json_extract(body, '$.blockedMerge') IS NOT NULL"
+    let merge = BlockedMerge(tree: saved, number: 1, url: "https://github.com/org/app/pull/1", head: "abc")
+    do {
+      let store = try CoordinationStore(baseDirectory: root)
+      let lead = try #require(try store.registerMission(registration("first", worktree)).lead)
+      try store.bind(lead, to: UUID(), agentID: "lead")
+      try store.rememberBlockedMerge(merge)
+      try store.saveResultReminder(reminder, in: "first")
+      #expect(try store.database.run(blocked) == [["first"]])
+      try store.rememberBlockedMerge(merge)
+      if otherTeam {
+        // Registration and reopen both enforce exclusive use. Simulate a conflicting record.
+        try launch(registration("second", makeWorktree("two")), in: store) { ("another", UUID()) }
+        try store.database.run("UPDATE missions SET worktree_id = ? WHERE id = 'second'", [saved.id])
+      }
+    }
+    let store = try CoordinationStore(baseDirectory: root)
+    #expect(try store.missions(using: saved.id).count == (otherTeam ? 2 : 1))
+    #expect(try store.resultReminder(in: "first") == reminder)
+    let closed = try store.closeMissions(["first"], actor: "person")
+    #expect(try store.resultReminder(in: "first") == reminder)
+    #expect(closed.blockedMerges.map(\.evidence) == (otherTeam ? [] : [merge]))
+    #expect(try store.database.run(blocked).isEmpty)
+    if !otherTeam {
+      let release = try #require(closed.blockedMerges.first)
+      #expect(try store.isLatestClose(release))
+      try launch(registration("elsewhere", makeWorktree("three")), in: store) { ("elsewhere-lead", UUID()) }
+      _ = try store.closeMissions(["elsewhere"], actor: "person")
+      #expect(try store.isLatestClose(release))
+      let mission = try #require(try store.mission(id: "first"))
+      _ = try store.reopenMission(mission, in: worktree, actor: "person")
+      let second = try store.closeMissions(["first"], actor: "person")
+      #expect(second.blockedMerges.isEmpty)
+      #expect(try !store.isLatestClose(release))
+    }
+  }
+
   // MARK: - Start
 
   @Test func aStartRegistersTheUseThenRunsWhenTheLeadHasItsPane() throws {

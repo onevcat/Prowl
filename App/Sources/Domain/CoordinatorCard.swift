@@ -42,8 +42,8 @@ nonisolated enum CoordinatorCard {
         + "with the brief in a heredoc (`<<'EOF'`). Run each `prowl` command alone, not after `cd`, `&&` or a pipe, "
         + "or your runtime can stop and ask the person. Give a team more than the lead when the work has parts, or "
         + "needs a review by a different model. The brief says the goal, the limits, and what to check. It also says "
-        + "to commit the work on the branch, and when a commit is not possible, to leave the changes in the worktree "
-        + "and to say so in the result.",
+        + "to commit the work on the branch. Do not write what to do when a commit fails: the rules of the team "
+        + "say it.",
       "4. Then tell the person in a few lines what you started and what starts later, and end your turn. Never poll "
         + "or wait in a loop. Prowl types a line into your pane when a Mission has a result or a question.",
       "5. A result is only a claim, and an accept is final. Before you accept it, read the changes in its "
