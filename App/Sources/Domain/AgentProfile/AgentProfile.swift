@@ -279,7 +279,8 @@ nonisolated struct AgentProfile: Codable, Equatable, Sendable, Identifiable {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     id = try container.decode(UUID.self, forKey: .id)
     name = try container.decode(String.self, forKey: .name)
-    description = try container.decodeIfPresent(String.self, forKey: .description)
+    // The file can come from a different Mac or an editor, so the limit applies here too.
+    description = try container.decodeIfPresent(String.self, forKey: .description).flatMap(Self.limitedDescription)
     isEnabled = try container.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
     runtime = try container.decode(AgentProfileRuntime.self, forKey: .runtime)
     // A blank icon is "no icon", not an unreadable profile.

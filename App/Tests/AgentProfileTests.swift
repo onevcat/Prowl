@@ -70,6 +70,10 @@ struct AgentProfileTests {
     // The spaces of a person who still types stay.
     #expect(AgentProfile.limitedDescription("Reviews ") == "Reviews ")
     #expect(AgentProfile.limitedDescription(String(repeating: "x", count: 2_001))?.count == 2_000)
+    // A settings file that was changed by hand has the same limit.
+    reviewer.description = String(repeating: "猫", count: 2_001)
+    let long = try JSONDecoder().decode(AgentProfile.self, from: JSONEncoder().encode(reviewer))
+    #expect(long.description == String(repeating: "猫", count: 2_000))
   }
 
   @Test func encodingRoundTripPreservesEnvironmentOverrides() throws {
