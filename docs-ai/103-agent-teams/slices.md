@@ -853,9 +853,10 @@ Added on 2026-12-30 from the acceptance of release 2 by onevcat. The design is
 | B18b | The coordinator: record, start, card | M | B12, B18a | In review |
 | B19 | New Mission: the sheet and the states after the start | M | B15, B18b | Planned |
 | B20 | The coordinator asks the person | S–M | B18b | Planned |
+| B21 | The description of a profile | S | B19 | Planned |
 
 **Order.** B15 and B18a start at the same time. B16, B17 and B19 come after B15 and are free of each other; B19 also
-needs B18b, and B20 comes after B19. The planned close in a row uses the automatic close of
+needs B18b, and B20 and B21 come after B19. The planned close in a row uses the automatic close of
 [046](046-mission-close-timers.md) (the early part of B3b, which uses `044-mission-activity.md`). The reason "Closed when the pull request merged" waits for the close after a
 merge. See [047](047-mission-report-pull-request.md) for delivery evidence and [048](048-mission-close-after-merge.md)
 for the close.
@@ -950,6 +951,22 @@ have no sign.
   coordinator that is gone before the answer, and a restart with an open question. A scenario with stub agents: the
   first of two Missions ends, the coordinator asks, and the person gets one notification. A live run in which the
   request has a choice that only the person can make.
+
+#### B21 — The description of a profile
+
+The design is in the plan, [The person and the position](000-plan.md#the-person-and-the-position).
+
+- **Scope.** One optional text on the Agent Profile, `description`: one or more lines, at most 2,000 characters. It is
+  a field in the editor in Settings. `prowl profiles list` shows the full text below each profile and as `description`
+  in JSON, and its text output also shows the model and the effort. The card of the coordinator says: choose by the
+  description; when there is none, by the model and the effort. The list of permitted profiles in New Mission shows the
+  first line below the name and all of it as help. A profile that was saved before this slice loads as it is.
+- **Out.** A role that instructs its agent, a choice by Prowl, and the description in the card of the member. `profiles
+  add` and `profiles update` do not set it.
+- **Verify.** Unit tests: an old profile, a text with more than one line, a text over the limit, a duplicate, and a
+  change of the runtime. The text output escapes control characters. By hand: the editor and the list in New Mission.
+  Live: a coordinator with three profiles, where only the descriptions say which one reviews and which one does small
+  work, gives the seats by them.
 
 ## Release 3 — Teams that learn
 

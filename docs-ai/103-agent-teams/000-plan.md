@@ -104,7 +104,7 @@ learned. A Mission is one piece of work in that place, as a thread is in a chann
 
 | Term | Meaning |
 | --- | --- |
-| Agent Profile | The person: runtime, model, home, instructions, skills, memory. Exists; memory is new. |
+| Agent Profile | The person: runtime, model, home, instructions, skills, memory. Exists; memory is new, and so is a description for those who choose a member (see [The person and the position](#the-person-and-the-position)). |
 | Agent Team | A lasting place: seats, a protocol text, optional gates, and a store with facts and records. A bundle `*.pwlteam`. An ad hoc team has no bundle and no store until it is saved. |
 | Protocol text | The text of a team that each of its members gets as an instruction. An ad hoc Mission can have one for that Mission only. A new or changed protocol text of a saved team needs the approval of the person. |
 | Seat | A position in a team: its name, its profile or a rule that finds one, and who it reports to. A charter for the seat is optional. |
@@ -620,6 +620,32 @@ A profile without a Dedicated Home can hold a seat and has Prowl memory. It has 
 or skills of its own, because a runtime loads those from its home. A later slice adds "clone
 this profile with a Dedicated Home".
 
+### The person and the position
+
+A coordinator chooses profiles for the seats of an ad hoc team, and a lead chooses them for its
+child Missions. The first plan did not say how. Today they see only the name, the runtime, the
+model, and the effort. A profile thus gets a **description**: a text of the person that says what
+the profile is good for and when to use it. Three texts can now say something about a member. Each
+one has one owner and one reader:
+
+| Text | Says | Reader | Where |
+| --- | --- | --- | --- |
+| Description of a profile | What it is good for, and when to use it | The one who chooses: the person, a coordinator, a lead | The profile. New (B21) |
+| Instructions of a profile | How this agent always works | The agent | `CLAUDE.md` or `AGENTS.md` in its Dedicated Home. The runtime loads it, and Prowl adds nothing ([053](../053-agent-profiles/000-plan.md)) |
+| Charter of a seat | What the member does in this team | The agent | The team bundle (C2). In an ad hoc team, the brief and the tasks say it |
+
+- **The profile is the person, and the seat is the position.** This does not change. One profile
+  can hold a different seat in each team. When its description and the charter of its seat are not
+  the same, the charter is right for this team.
+- **The description is not an instruction.** Prowl does not give it to the agent that runs with the
+  profile, at the launch or in its card. The agent can still read it with `prowl profiles list`, as
+  each one who chooses does. A person who writes "never change files" there has not set a limit.
+- **Confirmed by onevcat (2026-12-30, question card `f4aa7afb`):** the responsibility in a team
+  stays with the seat, and the profile gets only the description. A role that also instructs its
+  agent is a later decision. It then needs a field of its own, a rule for a home that has an
+  `AGENTS.md` already, and a way for a profile without a Dedicated Home. The description keeps its
+  meaning and its format in each case.
+
 ### Memory
 
 | Memory | Content | Store | Key |
@@ -843,6 +869,8 @@ Mission runs normally; a drill-down does not leave the view.
 | A note belongs to the brief that was open when it was written | Each record copies all notes of the Mission | A Mission with ten briefs copied its first note ten times, and the size limit cut the newest notes. |
 | The records of an ad hoc Mission go away with its archive | Move them to a store with no team | A store with no owner needs a retention rule and a delete path of its own. `team save` before the archive keeps them, and the reminder names the date. |
 | The reviewed version is measured at the verdict, not at the end of the gate | The clean commit at the end of the gate | Review Loop writes a summary after its last review. A commit in that time gave a clean tree that no reviewer read. |
+| A profile has a description for the one who chooses; the charter of a seat says what the member does | A role on the profile that is also the instruction of its agent; the `AGENTS.md` of its home as the description | onevcat, 2026-12-30. A profile sits in many teams, so its text cannot say what it does in one of them. The `AGENTS.md` is for the agent, exists only with a Dedicated Home, and can be long. |
+| One text field | A short role and a text | The name of the profile is already the short part, such as "Reviewer". Two fields make the person decide where a sentence goes. |
 | SQLite for coordination state | JSON files; one JSONL log for each Mission | Claims, deliveries, and receipts change together, and the state must survive a restart. |
 | Push from the host, pull by the agent | Polling; a patrol agent | See the research in [proposal.html](proposal.html), section 17. |
 | Limits with no approval | Approval for each start | The aim is less work for the person. |
@@ -1050,3 +1078,6 @@ Mission runs normally; a drill-down does not leave the view.
   the Missions page. See [050](050-old-results.md).
 - Updated 2026-12-30: One button ends a Mission with only a finished result and continues the archive or the delete. See
   [050](050-old-results.md).
+- Updated 2026-12-30: A profile gets a description, so that a coordinator or a lead can choose a member by it. The
+  seat keeps the responsibility in a team. See [The person and the position](#the-person-and-the-position) and slice
+  B21 in [slices.md](slices.md).
