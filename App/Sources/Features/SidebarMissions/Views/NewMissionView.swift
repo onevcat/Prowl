@@ -147,7 +147,9 @@ struct NewMissionView: View {
   }
 
   private var repositories: some View {
-    checklist("The Missions can work in", count: store.repositories.count, isEmpty: store.hasNoRepository) {
+    checklist(
+      "The Missions can work in", height: CGFloat(store.repositories.count) * 21, isEmpty: store.hasNoRepository
+    ) {
       ForEach(store.repositories) { repository in
         Toggle(isOn: isSelected(repository.id)) {
           Text(verbatim: repository.name)
@@ -160,7 +162,7 @@ struct NewMissionView: View {
   }
 
   private var missionProfiles: some View {
-    checklist("The Missions can use", count: store.missionProfiles.count, isEmpty: store.hasNoProfile) {
+    checklist("The Missions can use", height: profilesHeight, isEmpty: store.hasNoProfile) {
       ForEach(store.missionProfiles) { profile in
         Toggle(
           isOn: Binding {
@@ -169,22 +171,37 @@ struct NewMissionView: View {
             store.send(.missionProfileToggled(profile.id))
           }
         ) {
-          HStack(spacing: 6) {
-            Text(verbatim: profile.name)
-              .truncationMode(.middle)
-            Text(verbatim: [profile.model, profile.reasoningEffort].compactMap(\.self).joined(separator: " · "))
-              .foregroundStyle(.secondary)
+          VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 6) {
+              Text(verbatim: profile.name)
+                .truncationMode(.middle)
+              Text(verbatim: [profile.model, profile.reasoningEffort].compactMap(\.self).joined(separator: " · "))
+                .foregroundStyle(.secondary)
+            }
+            if let summary = profile.descriptionSummary {
+              Text(verbatim: summary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
           }
           .lineLimit(1)
         }
-        .help("Let the coordinator use this Agent Profile for a member")
+        .help(
+          profile.descriptionSummary == nil
+            ? Text("Let the coordinator use this Agent Profile for a member")
+            : Text(verbatim: profile.description ?? "")
+        )
       }
     }
     .accessibilityIdentifier("new-mission-profiles")
   }
 
+  private var profilesHeight: CGFloat {
+    store.missionProfiles.reduce(0) { $0 + ($1.descriptionSummary == nil ? 21 : 36) }
+  }
+
   private func checklist(
-    _ title: LocalizedStringKey, count: Int, isEmpty: Bool, @ViewBuilder rows: () -> some View
+    _ title: LocalizedStringKey, height: CGFloat, isEmpty: Bool, @ViewBuilder rows: () -> some View
   ) -> some View {
     VStack(alignment: .leading, spacing: 6) {
       Text(title)
@@ -193,7 +210,7 @@ struct NewMissionView: View {
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(8)
       }
-      .frame(height: min(CGFloat(count) * 21 + 16, 150))
+      .frame(height: min(height + 16, 150))
       .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.separator) }
       if isEmpty {
         Text("Select at least one.")

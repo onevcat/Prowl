@@ -15,7 +15,8 @@ final class ProfilesSchemaTests: XCTestCase {
     revision: "cmV2",
     executionMode: "standard",
     effectiveExecutionMode: .followsExtraArguments,
-    hasAdvanced: true
+    hasAdvanced: true,
+    description: "Reviews a change.\nNot for new code."
   )
 
   func testSchemaAcceptsTheEncodedPayloadsOfEveryProfilesCommand() throws {

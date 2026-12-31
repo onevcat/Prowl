@@ -210,6 +210,9 @@ nonisolated enum AgentProfilePlacement: String, Codable, CaseIterable, Identifia
 nonisolated struct AgentProfile: Codable, Equatable, Sendable, Identifiable {
   var id: UUID
   var name: String
+  /// What the Profile is for, in the words of the person (docs-ai 103.045). A coordinator and a lead read it to choose
+  /// a member. The agent of the Profile does not get it.
+  var description: String?
   var isEnabled: Bool
   var runtime: AgentProfileRuntime
   /// The icon that the user selected; nil uses the runtime brand icon. An image is a file in the
@@ -245,10 +248,12 @@ nonisolated struct AgentProfile: Codable, Equatable, Sendable, Identifiable {
     extraArguments: String = "",
     environmentOverrides: [AgentProfileEnvironmentOverride] = [],
     bindsDedicatedHome: Bool = false,
-    trustsProjectFolders: Bool = false
+    trustsProjectFolders: Bool = false,
+    description: String? = nil
   ) {
     self.id = id
     self.name = name
+    self.description = description
     self.isEnabled = isEnabled
     self.runtime = runtime
     self.icon = icon
@@ -265,7 +270,7 @@ nonisolated struct AgentProfile: Codable, Equatable, Sendable, Identifiable {
   }
 
   private enum CodingKeys: String, CodingKey {
-    case id, name, isEnabled, runtime, icon, color, model, reasoningEffort, executionMode
+    case id, name, description, isEnabled, runtime, icon, color, model, reasoningEffort, executionMode
     case placement, splitDirection, extraArguments, environmentOverrides, bindsDedicatedHome
     case trustsProjectFolders
   }
@@ -274,6 +279,7 @@ nonisolated struct AgentProfile: Codable, Equatable, Sendable, Identifiable {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     id = try container.decode(UUID.self, forKey: .id)
     name = try container.decode(String.self, forKey: .name)
+    description = try container.decodeIfPresent(String.self, forKey: .description)
     isEnabled = try container.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
     runtime = try container.decode(AgentProfileRuntime.self, forKey: .runtime)
     // A blank icon is "no icon", not an unreadable profile.
@@ -293,6 +299,20 @@ nonisolated struct AgentProfile: Codable, Equatable, Sendable, Identifiable {
       ) ?? []
     bindsDedicatedHome = try container.decodeIfPresent(Bool.self, forKey: .bindsDedicatedHome) ?? false
     trustsProjectFolders = try container.decodeIfPresent(Bool.self, forKey: .trustsProjectFolders) ?? false
+  }
+
+  /// A coordinator reads the text of each Profile, so all of them together must stay short.
+  static let maximumDescriptionLength = 2_000
+
+  /// The text as the person types it, without what is over the limit.
+  static func limitedDescription(_ text: String) -> String? {
+    text.isEmpty ? nil : String(text.prefix(maximumDescriptionLength))
+  }
+
+  /// The first line of the description, for a list.
+  var descriptionSummary: String? {
+    description?.split(whereSeparator: \.isNewline).lazy
+      .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
   }
 
   /// The option takes effect: it is on, and the runtime has a verified trust mapping.
