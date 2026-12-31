@@ -55,6 +55,7 @@ struct SidebarMissionsFeature {
     var arriving: Set<MissionRow.ID> = []
     /// Why such a Mission has no lead, or who did not come back.
     var reopenNotes: [MissionRow.ID: String] = [:]
+    @Presents var closedLog: ClosedMissionLogFeature.State?
     @Presents var adoption: MissionAdoptionFeature.State?
     @Presents var newMission: NewMissionFeature.State?
     /// The text of a form that closed without a start.
@@ -155,6 +156,7 @@ struct SidebarMissionsFeature {
     case keepOpenTapped(MissionRow.ID, MissionCloseNotice)
     case keepOpenFinished(MissionRow.ID, timerID: UUID, MissionKeepOpenResult)
     case closed(ClosedAction)
+    case closedLog(PresentationAction<ClosedMissionLogFeature.Action>)
     case newParentTapped(MissionRow.ID)
     case adoptionOffered(MissionAdoptionOffer)
     case adoption(PresentationAction<MissionAdoptionFeature.Action>)
@@ -290,7 +292,7 @@ struct SidebarMissionsFeature {
         state.adoption = .init(offer: offer)
         return .none
 
-      case .adoption, .delegate:
+      case .adoption, .closedLog, .delegate:
         return .none
 
       case .newMissionTapped, .newMissionOffered, .retryOffered, .newMission, .newMissionSaved,
@@ -301,6 +303,7 @@ struct SidebarMissionsFeature {
         return reduceCoordinatorActs(&state, action)
       }
     }
+    .ifLet(\.$closedLog, action: \.closedLog) { ClosedMissionLogFeature() }
     .ifLet(\.$adoption, action: \.adoption) { MissionAdoptionFeature() }
     .ifLet(\.$newMission, action: \.newMission) { NewMissionFeature() }
     .ifLet(\.$removal, action: \.removal)

@@ -27,6 +27,7 @@ extension SidebarMissionsFeature {
     case pageRead(ClosedMissionPage?)
     case reopenTapped(ClosedMission.ID)
     case reopenFinished(ClosedMission, MissionReopenResult)
+    case logTapped(ClosedMission.ID)
   }
 
   private nonisolated enum ClosedCancelID { case read }
@@ -73,6 +74,11 @@ extension SidebarMissionsFeature {
         if state.closed.isOpen { state.closed.failures[mission.sequence] = cause }
       }
       return readClosed(&state)
+
+    case .logTapped(let id):
+      guard let row = state.closed.page?.rows.first(where: { $0.id == id }) else { return .none }
+      state.closedLog = .init(mission: row.mission)
+      return .none
     }
   }
 

@@ -2,8 +2,8 @@
 
 Release 2 acceptance follow-up to [035](035-close-and-reopen.md) and [036](036-mission-summary.md).
 
-This change provides data and commands for the planned Missions sidebar. It adds no UI or CLI entry.
-The choice of layout and controls belongs to the sidebar design.
+This change provides data and commands for the Missions sidebar. It adds no UI or CLI entry.
+The layout and the controls are in [045](045-missions-sidebar-and-coordinator.md#recently-closed).
 
 ## History
 
@@ -22,8 +22,9 @@ The choice of layout and controls belongs to the sidebar design.
 Check the displayed close sequence again before reserving places. Use the same command as the CLI with the
 person in the app as the caller. The checks and the recovery of sessions remain those of 035. No worktree is
 created, no child Mission starts and no cancelled work is restored. A partial reopen returns
-the name and problem of each member that could not return. On failure the caller should read history again:
-if the lead could not resume, the Mission may now be interrupted.
+the name and problem of each member that could not return. A lead that could not resume is a different result
+from a refusal, because the Mission is open and interrupted then. The app gets only the cause. The CLI adds the
+commands that start the lead or the member. After each result the caller reads the history again.
 
 ## Verification
 

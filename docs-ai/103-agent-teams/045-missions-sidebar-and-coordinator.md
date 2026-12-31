@@ -165,13 +165,18 @@ A section at the end of the list, closed at first. It reads the history of
 of all closed Missions says nothing.
 
 - A row has the name, the time of the close, the reason, the repository and the worktree. The section shows 20 teams and
-  **Show More**.
-- **Reopen** uses the checks of 043. It is disabled with the reason when the worktree is gone. After a
+  **Show More**. While it is open, it reads the history again when a Mission opens or closes. It always reads from the
+  newest close, because a new one moves the others. While the pointer moves above the list, the read waits: a new row
+  would move a different button below the pointer.
+- **Reopen** uses the checks of 043. It is disabled with the reason when the worktree is gone, archived or replaced.
+  The page shows the row of the Mission when it opens, and does not move the focus to a pane. After a
   failure the section reads the history again. If the Mission is still closed, the cause is in its row here. If its lead
   did not start, the Mission is open and interrupted ([035](035-close-and-reopen.md)): it is a row of the list again,
   with the cause and the buttons that bring the lead back.
-- After a partial reopen, the Mission is a row of the list too, and it names each member that did not come back.
-- The menu has **Show Log**, a sheet with the events up to this close, and **Copy ID**.
+- After a partial reopen, the Mission is a row of the list too, and it names each member that did not come back until
+  the person closes the row.
+- The menu has **Show Log**, a sheet with the events up to this close, and **Copy ID**. The sheet has the event names of
+  `prowl mission log`, so that the person and an agent use the same words.
 
 ## The marks of worktrees
 

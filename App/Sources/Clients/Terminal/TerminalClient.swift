@@ -49,6 +49,10 @@ struct TerminalClient {
   var reopenMission: @MainActor @Sendable (ClosedMission) async -> MissionReopenResult = { _ in
     .failed(NeedsYouFailure.other.message)
   }
+  /// The events after a sequence, up to this close and this number. Nil when Prowl cannot read them.
+  var closedMissionEvents: @MainActor @Sendable (ClosedMission, _ after: Int, _ limit: Int) -> [MissionLogEvent]? = {
+    _, _, _ in nil
+  }
   /// Nil when the Mission is not open.
   var missionAdoption: @MainActor @Sendable (String) -> MissionAdoptionOffer? = { _ in nil }
   /// Makes the agent (by ID) the parent. Returns nil then, or why nothing moved.

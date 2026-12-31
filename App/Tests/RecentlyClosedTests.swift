@@ -232,6 +232,55 @@ struct RecentlyClosedTests {
     #expect(store.state.closed.reopening.isEmpty && store.state.arriving.isEmpty)
   }
 
+  // MARK: - The log
+
+  @Test func theLogAddsPagesInTheirOrder() async throws {
+    let mission = Self.closed("a", 120).mission
+    let asked = LockIsolated<[Int]>([])
+    let fails = LockIsolated(false)
+    let store = TestStore(initialState: ClosedMissionLogFeature.State(mission: mission)) {
+      ClosedMissionLogFeature()
+    } withDependencies: {
+      $0[TerminalClient.self].closedMissionEvents = { _, last, limit in
+        asked.withValue { $0.append(last) }
+        guard !fails.value else { return nil }
+        return (last + 1...120).prefix(limit).map {
+          MissionLogEvent(sequence: $0, time: "", actor: "app", kind: "mission.started", member: nil)
+        }
+      }
+    }
+    store.exhaustivity = .off
+    await store.send(.task)
+    await store.receive(\.eventsRead)
+    #expect(store.state.events.map(\.sequence) == Array(1...50) && store.state.hasMore)
+    // A page that fails keeps what the person reads.
+    fails.setValue(true)
+    await store.send(.showMoreTapped)
+    await store.receive(\.eventsRead)
+    #expect(store.state.didFail && store.state.events.count == 50)
+    fails.setValue(false)
+    for _ in 0..<2 {
+      await store.send(.showMoreTapped)
+      await store.receive(\.eventsRead)
+    }
+    #expect(store.state.events.map(\.sequence) == Array(1...120) && !store.state.hasMore && !store.state.didFail)
+    #expect(asked.value == [0, 50, 50, 100])
+  }
+
+  @Test func aSecondClickDoesNotReadTheSamePageTwice() async {
+    var state = ClosedMissionLogFeature.State(mission: Self.closed("a").mission)
+    state.isReading = true
+    let store = TestStore(initialState: state) { ClosedMissionLogFeature() }
+    await store.send(.showMoreTapped)
+  }
+
+  @Test func showLogIsAboutTheCloseOfTheRow() async throws {
+    let store = makeStore(History([Self.closed("a", 7)]))
+    await store.send(.closed(.logTapped("other")))
+    #expect(store.state.closedLog == nil)
+    await store.send(.closed(.logTapped("a"))) { $0.closedLog = .init(mission: Self.closed("a", 7).mission) }
+  }
+
   // MARK: - Text
 
   @Test(arguments: [

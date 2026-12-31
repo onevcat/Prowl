@@ -44,7 +44,8 @@ struct ClosedMissionsView: View {
         ClosedMissionRowView(
           row: row, place: .init(row.mission.worktree, names: names), isReopening: closed.reopening.contains(row.id),
           failure: closed.failures[row.mission.sequence],
-          onReopen: { store.send(.missions(.closed(.reopenTapped(row.id)))) })
+          onReopen: { store.send(.missions(.closed(.reopenTapped(row.id)))) },
+          onShowLog: { store.send(.missions(.closed(.logTapped(row.id)))) })
       }
       if page.rows.isEmpty { note("No closed Missions") }
       if page.hasMore {
@@ -77,6 +78,7 @@ private struct ClosedMissionRowView: View {
   let isReopening: Bool
   let failure: String?
   let onReopen: () -> Void
+  let onShowLog: () -> Void
 
   var body: some View {
     VStack(alignment: .leading, spacing: 2) {
@@ -120,7 +122,8 @@ private struct ClosedMissionRowView: View {
           .disabled(isReopening || row.blocker != nil)
           .help(
             row.blocker.map { Text(verbatim: $0) }
-              ?? Text("Open this Mission in the same worktree. Its agents continue their sessions, without the old tasks.")
+              ?? Text(
+                "Open this Mission in the same worktree. Its agents continue their sessions, without the old tasks.")
           )
           .accessibilityIdentifier("mission-reopen")
         Menu {
@@ -144,7 +147,10 @@ private struct ClosedMissionRowView: View {
     .contextMenu { menu }
   }
 
+  @ViewBuilder
   private var menu: some View {
+    Button("Show Log", action: onShowLog)
+      .help("Show the events of this Mission up to its close")
     Button("Copy ID") {
       NSPasteboard.general.clearContents()
       NSPasteboard.general.setString(row.id, forType: .string)

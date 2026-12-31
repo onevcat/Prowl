@@ -1197,6 +1197,8 @@ You can omit it if you want to type directly into the lead's pane.
 - `prowl mission reopen <id>` opens a closed Mission in the same worktree. The lead and the
   members that were running at the close resume their sessions. Cancelled tasks stay cancelled.
   Give the lead a new brief with `prowl mission assign lead --mission <id> --prompt brief.txt`.
+  In the app, open **Recently Closed** at the end of the Missions page and click **Reopen**. The menu of a row there has
+  **Show Log** and **Copy ID**.
 
 ### `prowl worktree archive`
 
