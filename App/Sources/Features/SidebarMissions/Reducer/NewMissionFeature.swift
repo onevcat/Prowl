@@ -208,8 +208,8 @@ struct NewMissionFeature {
 
       case .checked(let asksTrust, let worktreeUser, let endOfPause):
         (state.asksTrust, state.worktreeUser, state.endOfPause) = (asksTrust, worktreeUser, endOfPause)
-        // The line with Resume All says the same.
-        if endOfPause != nil { state.failure = nil }
+        // The line with Resume All and the line of a used worktree say the same, for a person.
+        if endOfPause != nil || worktreeUser != nil { state.failure = nil }
         return .none
 
       case .repositoryToggled(let id):

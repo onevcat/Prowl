@@ -89,6 +89,7 @@ final class MissionLauncher {
         prompt: hasFirstText ? Self.placeholder : nil, path: nil, direction: nil, background: true, dispatchID: nil,
         resume: resume)
       launch.startsMember = true
+      launch.gitWorktreePath = request.worktree.worktreePath
       launch.allowedCommands = Self.allowedCommands
       launch.restartedAgentID = restartedID
       if isInSystemPrompt {

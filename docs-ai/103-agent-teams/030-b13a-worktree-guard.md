@@ -45,7 +45,7 @@ The path is a lookup key, not proof of identity. See [029](029-b1a-mission-core.
 change branches. It cannot resume on a replacement folder at the old path, even on the same
 branch. An unknown creation date is not evidence of a match.
 
-B3a owns ordinary close and reopen. B13b makes a new cleanup decision after the last close.
+B3a owns ordinary close and reopen. [B13b](049-automatic-worktree-cleanup.md) checks a blocked merge after the last close.
 
 ## Experiment switch
 

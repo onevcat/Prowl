@@ -140,6 +140,9 @@ final class WorktreeTerminalManager {
     agentRecords.stoppedAgentsChanged = { [weak self] in self?.emit(.stoppedAgentsChanged($0)) }
     agentDispatchStore.offerNotice = { [weak self] in self?.offerNotice($0) }
     agentDispatchStore.coordination?.offerQuestion = agentDispatchStore.offerNotice
+    // Closing the panes emits agent removals synchronously. Use the same stream so the
+    // repositories reducer sees those removals before it checks for other active agents.
+    agentDispatchStore.coordination?.reconsiderMerge = { [weak self] in self?.emit(.reconsiderMerge($0)) }
     needsYou.changed = { [weak self] in self?.showNeedsYou($0, new: $1) }
     heldMessages.activityChanged = { [weak missionList] in missionList?.schedule() }
     missionList.timeToLaunchEnd = { [weak heldMessages] in heldMessages?.timeToLaunchEnd() }
@@ -157,7 +160,10 @@ final class WorktreeTerminalManager {
       emit(.missionsChanged($0, coordinators: missionList.coordinators))
       emitNotificationIndicatorCountIfNeeded()
     }
-    missions?.missionListChanged = { [weak self] in self?.refreshMissionPauseCommands() }
+    missions?.missionListChanged = { [weak self] in
+      self?.refreshMissionPauseCommands()
+      self?.agentRecords.dropReleasedAgents()
+    }
     missions?.pausesChanged = { [weak self] in
       self?.refreshMissionPauseCommands()
       Task { [weak self] in await self?.heldMessages.flushAll() }
@@ -246,6 +252,7 @@ final class WorktreeTerminalManager {
       let preparation = await AgentManagedHookPreparer.prepare(
         plan: context.request.plan,
         inheritedCWD: context.inheritedCWD,
+        gitWorktree: request.gitWorktree,
         resources: resources,
         codexShellEnvironment: codexShellEnvironment,
         codexConfigReadProcess: codexConfigReadProcess,
@@ -618,6 +625,8 @@ final class WorktreeTerminalManager {
       setNotificationsEnabled(enabled)
     case .setCommandFinishedNotification(let enabled, let threshold):
       setCommandFinishedNotification(enabled: enabled, threshold: threshold)
+    case .setOffersMissionCloseNotices(let offersNotices):
+      missionList.setOffersCloseNotices(offersNotices)
     case .setRemoteAgentDetection(let consent):
       remoteAgentDetectionConsent = consent
       for state in states.values {
@@ -1882,7 +1891,9 @@ final class WorktreeTerminalManager {
       pendingEvents.append(event)
       return
     }
-    eventContinuation.yield(event)
+    if case .dropped(.reconsiderMerge) = eventContinuation.yield(event) {
+      terminalLogger.warning("Skipped a merge check because the terminal event buffer was full.")
+    }
   }
 
   private func emitNotificationIndicatorCountIfNeeded() {
@@ -2120,6 +2131,12 @@ final class WorktreeTerminalManager {
     var skippedWorktreeIDs: Set<Worktree.ID> = []
 
     for snapshot in payload.worktrees {
+      // A coordinator continues in a new tab, and a click on its row is the only way to this folder. A restored shell
+      // would stay there for good.
+      guard !Repository.isCoordinatorFolder(snapshot.worktreeID) else {
+        skippedWorktreeIDs.insert(snapshot.worktreeID)
+        continue
+      }
       // A remote folder restores when its terminals first open (`pendingLayoutSnapshot`), so
       // launch opens no burst of connections and an unreachable host never drops the local
       // layout. Until a remote pane starts, its saved layout stays in the save (docs-ai 084 C5).

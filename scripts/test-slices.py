@@ -53,6 +53,7 @@ GROUPS = (
     {
         "AgentIslandHoverAnimationTests", "AppFeatureAppActivityTests", "AppFeatureSettingsSelectionTests",
         "CLIProjectsCommandHandlerTests", "CodexConfigReadProcessTests",
+        "CodexGitAllowanceTests", "CodexSocketAllowanceTests",  # Share the launch of a member.
         "BackgroundWorktreeArchiveTests", "BackgroundWorktreeCreationTests", "RepositoriesBackgroundAddTests",
         "RepositoriesOpenReloadRaceTests",
         "WorkflowRoleBadgeTests", "WorkflowStartContextTests",

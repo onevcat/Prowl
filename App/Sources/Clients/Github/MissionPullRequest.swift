@@ -126,7 +126,7 @@ nonisolated struct MissionPullRequest: Codable, Equatable {
   }
 }
 
-extension MissionPullRequest {
+nonisolated extension MissionPullRequest {
   enum Status: Equatable {
     case open, closed, merged
     case changed(afterMerge: Bool)

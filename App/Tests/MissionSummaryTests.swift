@@ -659,6 +659,42 @@ struct MissionSummaryTests {
     #expect(MissionSummary(facts)?.reason == .starting([.lead]))
   }
 
+  /// The Missions page has one line for the pause of all, and buttons. Agents and the CLI have only `text`.
+  @Test func aRowOfThePageSaysOnlyItsOwnPauseAndItsReason() async throws {
+    let fixture = try MissionTeamFixture()
+    let mission = try await fixture.start(from: fixture.person).mission
+    let store = fixture.store
+    let reason = try summary(fixture, mission.id).reason.text
+    #expect(!reason.isEmpty)
+    #expect(try summary(fixture, mission.id).pageText == reason)
+
+    try store.setPaused(true)
+    var paused = try summary(fixture, mission.id)
+    #expect(paused.text.hasPrefix("All Missions are paused. Only the person can end the pause"))
+    #expect(paused.pageText == paused.reason.text && !paused.reason.text.isEmpty)
+
+    try store.setPaused(true, missionID: mission.id)
+    paused = try summary(fixture, mission.id)
+    #expect(paused.text.hasPrefix("All Missions are paused. The person paused this Mission. Only the person"))
+    #expect(paused.pageText == "The person paused this Mission. " + paused.reason.text)
+
+    try store.setPaused(false)
+    paused = try summary(fixture, mission.id)
+    #expect(paused.text.hasPrefix("The person paused this Mission. Only the person can end the pause"))
+    #expect(paused.pageText == "The person paused this Mission. " + paused.reason.text)
+    try store.setPaused(false, missionID: mission.id)
+
+    for _ in 1...20 { try store.recordWake(in: mission.id, obligations: ["item"], at: .now) }
+    try store.setPaused(true)
+    paused = try summary(fixture, mission.id)
+    let own = "Prowl paused “\(mission.name)”."
+    #expect(paused.text.hasPrefix("All Missions are paused. " + own))
+    #expect(paused.pageText.hasPrefix(own))
+    #expect(
+      paused.pageText.hasSuffix(
+        "Check the open tasks before you resume the Mission. " + paused.reason.text))
+  }
+
   @Test func aPauseOutranksAnInterruptionButNotAPersonsDecision() async throws {
     let fixture = try MissionTeamFixture()
     let mission = try await fixture.start(from: fixture.person).mission

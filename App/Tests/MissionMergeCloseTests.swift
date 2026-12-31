@@ -27,7 +27,14 @@ struct MissionMergeCloseTests {
     let (team, link) = try await linked()
     let lead = try team.pane(of: "lead", in: link.report.mission)
     let id = link.report.mission
+    let merge = BlockedMerge(tree: link.report.worktree, number: 72, url: link.request.url, head: link.report.head)
+    try team.store.rememberBlockedMerge(merge)
     if restart { try team.restart() }
+    var released: [ReleasedMerge] = []
+    team.store.reconsiderMerge = { [weak team] item in
+      #expect(team?.ended == (restart ? [] : [lead]))
+      released.append(item)
+    }
     let closer = try #require(team.closer)
     let version = try #require(try team.store.missionActivityVersion(of: id))
     try closer.closeAfterMerge(link, activity: version)
@@ -39,6 +46,49 @@ struct MissionMergeCloseTests {
     #expect(throws: (any Error).self) { try closer.closeAfterMerge(link, activity: version) }
     #expect(try team.store.database.run("SELECT count(*) FROM events WHERE kind = 'dispatch.merged'") == [["1"]])
     #expect(try team.store.closedMissions().count == 1)
+    #expect(released.map(\.evidence) == [merge])
+  }
+
+  @Test(arguments: [false, true], [false, true])
+  func aLiveLeadLeavesTheRosterBeforeTheMergeCheck(timer: Bool, survives: Bool) async throws {
+    let (team, link) = try await linked()
+    let id = link.report.mission
+    let lead = try team.pane(of: "lead", in: id)
+    try await team.decide(.accept, link.report.task, assignment: 1, submission: 1, from: team.person)
+    let merge = BlockedMerge(tree: link.report.worktree, number: 72, url: link.request.url, head: link.report.head)
+    try team.store.rememberBlockedMerge(merge)
+    let manager = WorktreeTerminalManager(
+      runtime: GhosttyRuntime(), agentDispatchStore: AgentDispatchStore(coordination: team.store),
+      skipsSurfaceCreationForTesting: true)
+    let terminal = manager.state(for: team.worktrees[0])
+    let events = manager.eventStream()
+    var closer = try #require(team.closer)
+    let close = closer.closePane
+    closer.closePane = { pane in
+      guard !survives else { return }
+      close(pane)
+      terminal.onAgentEntryRemoved?(pane)
+    }
+    if timer {
+      let version = try #require(try team.store.missionActivityVersion(of: id))
+      try closer.closeIfIdle(id, activity: version, reason: .init(kind: "inactive")) { true }
+    } else {
+      _ = try await closer.close(id, by: .person)
+    }
+    _ = manager.eventStream()
+    var removed: [UUID] = []
+    var checked: [BlockedMerge] = []
+    for await event in events {
+      switch event {
+      case .agentEntryRemoved(let pane): removed.append(pane)
+      case .reconsiderMerge(let release):
+        #expect(removed == [lead])
+        checked.append(release.evidence)
+      default: break
+      }
+    }
+    #expect(checked == (survives ? [] : [merge]))
+    #expect(try team.store.mission(id: id)?.state == .closed)
   }
 
   @Test func reopeningDoesNotReplayTheOriginalMerge() async throws {
@@ -152,6 +202,10 @@ struct MissionMergeCloseTests {
     try await team.decide(.accept, link.report.task, assignment: 1, submission: 1, from: team.person)
     let version = try #require(try team.store.missionActivityVersion(of: id))
     let reason = MissionCloseReason(kind: "inactive")
+    let merge = BlockedMerge(tree: link.report.worktree, number: 72, url: link.request.url, head: link.report.head)
+    try team.store.rememberBlockedMerge(merge)
+    var released: [ReleasedMerge] = []
+    team.store.reconsiderMerge = { released.append($0) }
     var checked = false
     #expect(throws: MissionMergeReason.busy) {
       try closer.closeIfIdle(id, activity: version, reason: reason) {
@@ -162,7 +216,9 @@ struct MissionMergeCloseTests {
     #expect(checked)
     #expect(try team.store.closedMissions().isEmpty)
     #expect(team.ended.isEmpty)
+    #expect(released.isEmpty)
     try closer.closeIfIdle(id, activity: version, reason: reason) { true }
+    #expect(released.map(\.evidence) == [merge])
     #expect(try team.store.closedMissions().first?.reason == reason)
     #expect(team.ended == [lead])
   }

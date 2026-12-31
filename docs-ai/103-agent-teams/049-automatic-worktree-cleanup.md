@@ -42,3 +42,39 @@ The same delay applies when removal itself fails, before the reload that follows
 removal. Otherwise the reload would immediately start another inspection of the same tree.
 A restart or a change of retention period clears this delay. The delay and reason live only
 in the current app process. Manual actions do not use this delay.
+
+## A merge while a Mission uses the worktree
+
+When an automatic archive or delete on merge reaches the Mission guard, save the identity of the
+local checkout, the branch, the request URL and number, and its head commit. The optional
+`blockedMerge` field in the Mission body survives a restart and needs no schema change. Never
+save the action. A manual request, archive expiry, a failed store lookup or a disabled setting
+cannot create this evidence.
+
+The transaction for a successful close consumes the evidence. Registration and reopen require
+exclusive use of the tree. If another Mission still holds it, keep the tree. After the panes
+close, the app can check the released tree once. This applies to ordinary and forced closes,
+the merge decision and the idle timer. A manual archive or delete owns its targets even if
+its script immediately fails. Starting the app and replaying a close never start this check.
+
+Closing a pane removes its surface and undo record synchronously. After closing all panes,
+verify that none remain. If any survive, log the failure and keep the tree. Send the check
+on the same terminal event stream as the agent removals, after all of them. This lets the
+sidebar drop the closed agents before it checks for other occupants. Process exit can come
+later. A skipped check never retries on the same evidence.
+
+Check the close event before starting the lookup and again before acting. A later close on the
+same worktree invalidates the earlier check, even if a different team occupied it in between.
+
+Use the person's current cleanup setting. Require the same repository, directory creation time,
+branch and HEAD. Ask GitHub or GitLab for the original request by number. Check its URL, target,
+source, branch, head and merged state. A source on a different host or missing from the current
+remotes does not qualify. A restored app can do this before a sidebar refresh. A conflicting
+sidebar entry stops the check.
+
+Check the [removal risks](../100-merged-worktree-cleanup/002-lossless-selection.md) with only
+the exact merged head exempted. A pinned tree stays. Recheck the checkout, settings, open
+Missions, active agents, protected panes and competing operations before reserving the normal
+archive or delete in the same reducer turn. Keep the tree on any uncertainty. A failed check
+leaves the cleanup sheet available. The normal action reports its own result. A branch can
+be deleted only for a worktree created by Prowl and with branch deletion enabled.
