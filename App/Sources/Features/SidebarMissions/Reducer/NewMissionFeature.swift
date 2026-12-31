@@ -1,5 +1,6 @@
 import ComposableArchitecture
 import Foundation
+import ProwlCLIShared
 
 /// A place for the work of a coordinator.
 nonisolated struct NewMissionRepository: Equatable, Identifiable, Sendable {
@@ -8,7 +9,34 @@ nonisolated struct NewMissionRepository: Equatable, Identifiable, Sendable {
   let name: String
 }
 
-/// The form of New Mission: one text of the person starts a coordinator (docs-ai 103.045).
+/// The worktree that the person looks at.
+nonisolated struct NewMissionWorktree: Equatable, Sendable {
+  let id: Worktree.ID
+  let name: String
+  let path: String
+  let root: String
+
+  /// For the menu, which does not cut a long branch.
+  var shortName: String { name.count > 40 ? "\(name.prefix(24))…\(name.suffix(15))" : name }
+}
+
+/// One Mission in the worktree that the person looks at. Its lead gets the text, and no coordinator starts.
+nonisolated struct NewMissionLead: Equatable, Sendable {
+  let text: String
+  let profileID: String
+  let worktreeID: Worktree.ID
+
+  /// The first line of the text, as for a coordinator.
+  var name: String? {
+    let line = text.split(whereSeparator: \.isNewline).lazy
+      .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
+    return line.map { line in
+      String(line.replacing("\t", with: " ").prefix(MissionStartInput.maximumNameLength))
+    }
+  }
+}
+
+/// The form of New Mission: one text of the person starts a coordinator or one lead (docs-ai 103.045).
 @Reducer
 struct NewMissionFeature {
   @ObservableState
@@ -18,6 +46,11 @@ struct NewMissionFeature {
     var chosenProfileID: UUID?
     let repositories: [NewMissionRepository]
     var excluded: Set<String> = []
+    /// Nil when Prowl shows no worktree in which a Mission can work, and for a retry.
+    let currentWorktree: NewMissionWorktree?
+    var usesCurrentWorktree = false
+    /// The Mission that uses the current worktree now.
+    var worktreeUser: String?
     /// The row whose start failed. Its new agent replaces the failed one.
     let retryID: String?
     /// The failed start had a limit, so a repository that is gone since then must not open each other one.
@@ -34,13 +67,14 @@ struct NewMissionFeature {
     @SharedReader(.userGlobalSettings) var settings
     @Shared(.appStorage("newMissionProfileID")) var lastProfileID: String?
 
-    init(repositories: [NewMissionRepository], text: String = "") {
+    init(repositories: [NewMissionRepository], currentWorktree: NewMissionWorktree? = nil, text: String = "") {
       (self.repositories, self.text, retryID, hadLimit) = (repositories, text, nil, false)
+      self.currentWorktree = currentWorktree
     }
 
     /// The form of a failed start.
     init(repositories: [NewMissionRepository], retrying id: String, _ request: NewMissionRequest) {
-      (self.repositories, text, retryID) = (repositories, request.text, id)
+      (self.repositories, text, retryID, currentWorktree) = (repositories, request.text, id, nil)
       chosenProfileID = UUID(uuidString: request.profileID)
       hadLimit = request.repositories != nil
       if let limit = request.repositories {
@@ -49,9 +83,14 @@ struct NewMissionFeature {
       showsOptions = hasNoRepository
     }
 
+    /// Where the lead works. Nil while a coordinator decides.
+    var leadWorktree: NewMissionWorktree? { usesCurrentWorktree ? currentWorktree : nil }
+
     /// Prowl must be able to continue the session of a coordinator, because it is the parent of its Missions.
     var profiles: [AgentProfile] {
-      settings.agentProfiles.filter { $0.isEnabled && AgentRuntimeAdapterRegistry.canResume($0.runtime) }
+      settings.agentProfiles.filter {
+        $0.isEnabled && (leadWorktree != nil || AgentRuntimeAdapterRegistry.canResume($0.runtime))
+      }
     }
 
     var profile: AgentProfile? {
@@ -63,18 +102,27 @@ struct NewMissionFeature {
     /// With a limit and no repository, the coordinator could work nowhere.
     var hasNoRepository: Bool { excluded.count == repositories.count && (hadLimit || !repositories.isEmpty) }
 
-    /// A Mission can use each of them, not only the chosen Profile.
-    var codexProfiles: [AgentProfile] { settings.agentProfiles.filter { $0.isEnabled && $0.runtime == .codex } }
+    /// The Missions of a coordinator can use each of them, not only the chosen Profile.
+    var codexProfiles: [AgentProfile] {
+      let profiles = leadWorktree == nil ? settings.agentProfiles : profile.map { [$0] } ?? []
+      return profiles.filter { $0.isEnabled && $0.runtime == .codex }
+    }
 
     var request: NewMissionRequest? {
-      guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !hasNoRepository, let profile
-      else { return nil }
+      guard hasText, leadWorktree == nil, !hasNoRepository, let profile else { return nil }
       let selected = repositories.map(\.id).filter { !excluded.contains($0) }
       return .init(
         text: text, profileID: profile.id.uuidString, repositories: excluded.isEmpty && !hadLimit ? nil : selected)
     }
 
-    var canStart: Bool { request != nil && endOfPause == nil && !isStarting }
+    var lead: NewMissionLead? {
+      guard hasText, let leadWorktree, worktreeUser == nil, let profile else { return nil }
+      return .init(text: text, profileID: profile.id.uuidString, worktreeID: leadWorktree.id)
+    }
+
+    var canStart: Bool { (request != nil || lead != nil) && endOfPause == nil && !isStarting }
+
+    private var hasText: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
   }
 
   enum Action: BindableAction, Equatable {
@@ -85,7 +133,7 @@ struct NewMissionFeature {
     /// The form is open, or Settings has different Profiles of Codex now.
     case codexProfilesShown
     case networkChecked(isMissing: Bool)
-    case checked(asksTrust: Bool, endOfPause: MissionPauseCommand?)
+    case checked(asksTrust: Bool, worktreeUser: String?, endOfPause: MissionPauseCommand?)
     case repositoryToggled(String)
     case resumeAllTapped
     case resumeAllFailed
@@ -99,8 +147,11 @@ struct NewMissionFeature {
   @CasePathable
   enum Delegate: Equatable {
     case start(NewMissionRequest, retrying: String?)
+    case startLead(NewMissionLead)
     case openProfileSettings
   }
+
+  private nonisolated enum CancelID { case check, network }
 
   @Dependency(TerminalClient.self) private var terminalClient
   @Dependency(\.dismiss) private var dismiss
@@ -109,6 +160,13 @@ struct NewMissionFeature {
     BindingReducer()
     Reduce { state, action in
       switch action {
+      case .binding(\.usesCurrentWorktree):
+        // The answers for the other place are not true here.
+        (state.failure, state.asksTrust, state.worktreeUser, state.lacksNetwork) = (nil, false, nil, false)
+        // Without a Profile for a coordinator, the choice was outside of the options.
+        state.showsOptions = true
+        return .merge(check(state), checkNetwork(state))
+
       case .binding, .delegate:
         return .none
 
@@ -120,18 +178,16 @@ struct NewMissionFeature {
         return check(state)
 
       case .codexProfilesShown:
-        return .run { [profiles = state.codexProfiles] send in
-          await send(.networkChecked(isMissing: await terminalClient.lacksNetwork(profiles)))
-        }
+        return checkNetwork(state)
 
       case .networkChecked(let isMissing):
         state.lacksNetwork = isMissing
         return .none
 
-      case .checked(let asksTrust, let endOfPause):
-        (state.asksTrust, state.endOfPause) = (asksTrust, endOfPause)
-        // The line with Resume All says the same.
-        if endOfPause != nil { state.failure = nil }
+      case .checked(let asksTrust, let worktreeUser, let endOfPause):
+        (state.asksTrust, state.worktreeUser, state.endOfPause) = (asksTrust, worktreeUser, endOfPause)
+        // The line with Resume All and the line of a used worktree say the same, for a person.
+        if endOfPause != nil || worktreeUser != nil { state.failure = nil }
         return .none
 
       case .repositoryToggled(let id):
@@ -152,9 +208,11 @@ struct NewMissionFeature {
         return .none
 
       case .startTapped:
-        guard state.canStart, let request = state.request else { return .none }
+        guard state.canStart, let profile = state.profile else { return .none }
         (state.failure, state.isStarting) = (nil, true)
-        state.$lastProfileID.withLock { $0 = request.profileID }
+        state.$lastProfileID.withLock { $0 = profile.id.uuidString }
+        if let lead = state.lead { return .send(.delegate(.startLead(lead))) }
+        guard let request = state.request else { return .none }
         return .send(.delegate(.start(request, retrying: state.retryID)))
 
       case .refused(let message, let needsProfile):
@@ -175,10 +233,21 @@ struct NewMissionFeature {
   }
 
   private func check(_ state: State) -> Effect<Action> {
-    .run { [profile = state.profile] send in
+    .run { [profile = state.profile, worktree = state.leadWorktree] send in
       var asksTrust = false
-      if let profile { asksTrust = await terminalClient.asksCoordinatorTrust(profile) }
-      await send(.checked(asksTrust: asksTrust, endOfPause: await terminalClient.endOfFullPause()))
+      if let profile { asksTrust = await terminalClient.asksNewMissionTrust(profile, worktree) }
+      var user: String?
+      if let worktree { user = await terminalClient.missionUsing(worktree.id) }
+      await send(
+        .checked(asksTrust: asksTrust, worktreeUser: user, endOfPause: await terminalClient.endOfFullPause()))
     }
+    .cancellable(id: CancelID.check, cancelInFlight: true)
+  }
+
+  private func checkNetwork(_ state: State) -> Effect<Action> {
+    .run { [profiles = state.codexProfiles, worktree = state.leadWorktree] send in
+      await send(.networkChecked(isMissing: await terminalClient.lacksNetwork(profiles, worktree)))
+    }
+    .cancellable(id: CancelID.network, cancelInFlight: true)
   }
 }

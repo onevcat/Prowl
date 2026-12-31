@@ -92,6 +92,7 @@ extension CoordinationStore {
       try setCoordinator(id, state: .closed)
       try event("coordinator.removed", id: id, actor: Self.actor)
     }
+    missionListChanged()
   }
 
   /// The agent ended before its pane closed. The row goes away as when the pane of a live agent closes. A pane that the

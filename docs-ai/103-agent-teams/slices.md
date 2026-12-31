@@ -856,8 +856,8 @@ Added on 2026-12-30 from the acceptance of release 2 by onevcat. The design is
 | B21 | The description of a profile | S | B19 | Planned |
 
 **Order.** B15 and B18a start at the same time. B16, B17 and B19 come after B15 and are free of each other; B19 also
-needs B18b, and B20 and B21 come after B19. The planned close in a row waits for the automatic close (the early part of B3b,
-which uses `044-mission-activity.md`). The reason "Closed when the pull request merged" waits for the close after a
+needs B18b, and B20 and B21 come after B19. The planned close in a row uses the automatic close of
+[046](046-mission-close-timers.md) (the early part of B3b, which uses `044-mission-activity.md`). The reason "Closed when the pull request merged" waits for the close after a
 merge. See [047](047-mission-report-pull-request.md) for delivery evidence and [048](048-mission-close-after-merge.md)
 for the close.
 Neither holds a slice: B16 and B17 show what the store has.
@@ -882,8 +882,9 @@ Neither holds a slice: B16 and B17 show what the store has.
 
 - **Scope.** The buttons of 045 with the commands that Needs You, Active Agents and the Command Palette use today. The
   text of the result or the first line of the question in the open row. **Close Mission** in the context menu. The
-  recovery of the lead and **Choose a New Parent…** are there since B15. When the data of the timer is there: the
-  planned date and **Keep Open 3 Days**, as a second pull request.
+  recovery of the lead and **Choose a New Parent…** are there since B15. A second pull request adds the planned date
+  and **Keep Open 3 Days**, and with them the automatic close starts. It also takes the pause of all Missions out of
+  the text of each row.
 - **Verify.** Accept and Return with an old version send nothing. A failed result and a result with open work have no
   Accept. A paused Mission with a result and no lead has all three groups of buttons. An individual pause stays after
   **Resume All**. Close asks when the lead of a completed Mission works again. A decision in the row ends the item in
@@ -1298,7 +1299,7 @@ settings, the phone shows Missions.
 | B11 | Tabs, Shelf, Command Palette, keyboard | M | B3a, B4a, B5, B10 | Planned |
 | B3b | Timers and archive | M | B3a, A1b, D11b | [Activity tracking](044-mission-activity.md) and [idle close](046-mission-close-timers.md); notice UI and archive planned |
 | B4b | Limits as settings; requests | S–M | B4a, B10 | Planned |
-| B13b | Automatic cleanup after the last close | S–M | B3b | Planned |
+| B13b | Automatic cleanup after the last close | S–M | B3b | [Implemented](049-automatic-worktree-cleanup.md) |
 | D7 | Missions on the phone | M | B5, B10 | Planned |
 | D8 | Cost of a Mission | S–M | B9 | Planned |
 | D9 | Canvas for one Mission | S–M | B5 | Planned |
@@ -1417,10 +1418,11 @@ of a saved team.
   check of [100](../100-merged-worktree-cleanup/002-lossless-selection.md). An action of the
   person on a guarded worktree offers to close the Missions first. Before an automatic delete of
   an archived worktree, Prowl makes the [risk check](049-automatic-worktree-cleanup.md) again.
-- **Verify.** Scenario `merged-while-working`, more variants: after the merge, a file is changed
-  or a different branch is checked out, and a timer closes the Mission: the worktree stays. With
-  two Missions, the close of the first one changes nothing. With no risk, the close of the last
-  one runs the action.
+- **Verify.** In `merged-while-working`, restart with a protected tree, remove the draft and
+  close the Mission. Only the current action runs, once. The Git integration tests also keep a
+  tree with a draft or a different branch. The timer and merge paths release a check only
+  after a successful close. Registration and reopen require exclusive use, so a store test
+  injects a second team and checks that its presence keeps the tree.
 
 ### D7 — Missions on the phone
 

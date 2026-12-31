@@ -60,6 +60,14 @@ final class MissionList {
     refresh()
   }
 
+  /// Without the row, the person cannot see a notice, so no idle Mission closes.
+  func setOffersCloseNotices(_ offersNotices: Bool) {
+    guard timers.offersNotices != offersNotices else { return }
+    saveCloseTimers()
+    timers.offersNotices = offersNotices
+    refresh()
+  }
+
   /// One command can commit more than one time, and a commit can be inside of a longer change.
   func schedule() {
     guard isStarted, !isScheduled else { return }

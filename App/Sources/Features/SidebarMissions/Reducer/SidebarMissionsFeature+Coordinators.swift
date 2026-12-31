@@ -14,7 +14,7 @@ extension SidebarMissionsFeature {
     case .newMissionTapped:
       return .send(.delegate(.newMissionRequested(retrying: nil)))
 
-    case .newMissionOffered(let repositories, let retryID):
+    case .newMissionOffered(let repositories, let worktree, let retryID):
       if let retryID {
         return .run { send in
           guard let request = await terminalClient.newMissionRequest(retryID) else {
@@ -24,7 +24,7 @@ extension SidebarMissionsFeature {
         }
       }
       guard state.newMission == nil else { return .none }
-      state.newMission = .init(repositories: repositories, text: state.newMissionDraft)
+      state.newMission = .init(repositories: repositories, currentWorktree: worktree, text: state.newMissionDraft)
       return .none
 
     case .retryOffered(let id, let request, let repositories):
@@ -43,11 +43,13 @@ extension SidebarMissionsFeature {
 
     case .newMission(.presented(.delegate(.start(let request, let retryID)))):
       state.newMissionStart += 1
-      return .run { [start = state.newMissionStart] send in
+      return .run { [start = state.newMissionStart, clock] send in
+        async let shown: Void? = Self.showForm(clock)
         switch await terminalClient.startCoordinator(request, retryID) {
         case .refused(let message, let needsProfile):
           await send(.newMission(.presented(.refused(message, needsProfile: needsProfile))))
         case .saved(let launch):
+          _ = await shown
           await send(.newMissionSaved(request, retrying: retryID, start: start))
           guard let pane = await launch() else { return }
           await send(.delegate(.newMissionOpened(pane, start: start)))
@@ -59,6 +61,39 @@ extension SidebarMissionsFeature {
       state.dropDraft(request.text, retrying: retryID)
       state.select(.missions)
       return .send(.delegate(.newMissionSaved(start: start)))
+
+    default:
+      return reduceNewLead(&state, action)
+    }
+  }
+
+  /// From Start. The second Command-Return of a quick double press must reach the form, not the terminal behind it.
+  private nonisolated static func showForm(_ clock: any Clock<Duration>) async -> Void? {
+    try? await clock.sleep(for: .milliseconds(300))
+  }
+
+  /// One Mission in the current worktree, without a coordinator.
+  func reduceNewLead(_ state: inout State, _ action: Action) -> Effect<Action> {
+    switch action {
+    case .newMission(.presented(.delegate(.startLead(let lead)))):
+      // The pane of an earlier coordinator does not open over this one.
+      state.newMissionStart += 1
+      return .run { [clock] send in
+        async let shown: Void? = Self.showForm(clock)
+        switch await terminalClient.startMission(lead) {
+        case .refused(let message, let needsProfile):
+          await send(.newMission(.presented(.refused(message, needsProfile: needsProfile))))
+        case .started(let pane):
+          _ = await shown
+          await send(.newMissionStarted(lead, pane))
+        }
+      }
+
+    case .newMissionStarted(let lead, let pane):
+      state.newMission = nil
+      state.dropDraft(lead.text, retrying: nil)
+      state.select(.missions)
+      return pane.map { .send(.delegate(.openPane($0))) } ?? .none
 
     default:
       return .none
@@ -97,8 +132,14 @@ extension SidebarMissionsFeature {
       return .send(.delegate(.newMissionRequested(retrying: id)))
     case .resume(let agentID):
       guard state.recovering.insert(id).inserted else { return .none }
-      return .run { send in
-        await send(.coordinatorActFinished(id, failure: await terminalClient.resumeAgent(agentID)?.coordinatorMessage))
+      // As a start: the new pane opens when the person stayed in the same place.
+      state.newMissionStart += 1
+      return .run { [start = state.newMissionStart] send in
+        await send(.delegate(.newMissionSaved(start: start)))
+        let failure = await terminalClient.resumeAgent(agentID)
+        await send(.coordinatorActFinished(id, failure: failure?.coordinatorMessage))
+        guard failure == nil, let pane = await terminalClient.agentPane(agentID) else { return }
+        await send(.delegate(.newMissionOpened(pane, start: start)))
       }
     case .remove:
       state.removal = .removal(of: row)
@@ -134,10 +175,21 @@ extension AgentResumeFailure {
   }
 }
 
+extension String {
+  /// The first line of a request can be a full paragraph.
+  fileprivate var shortened: String {
+    count > 60 ? prefix(60).trimmingCharacters(in: .whitespaces) + "…" : self
+  }
+}
+
 extension AlertState where Action == SidebarMissionsFeature.RemovalAlert {
   static func removal(of row: MissionCoordinator) -> Self {
     AlertState {
-      if let title = row.title { TextState("Remove “\(title)”?") } else { TextState("Remove this coordinator?") }
+      if let title = row.title?.shortened {
+        TextState("Remove “\(title)”?")
+      } else {
+        TextState("Remove this coordinator?")
+      }
     } actions: {
       ButtonState(role: .destructive, action: .confirmed(row.id)) { TextState("Remove") }
       ButtonState(role: .cancel) { TextState("Cancel") }

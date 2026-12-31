@@ -347,7 +347,9 @@ extension RepositoriesFeature {
       )
 
     case .deleteWorktreeConfirmed(let worktreeID, let repositoryID, let deleteBranch, let automatic):
-      guard !blocksCleanup(worktreeID, automatic: automatic, state: &state) else { return .none }
+      guard !blocksCleanup(worktreeID, automatic: automatic, afterMerge: expiry == nil, state: &state) else {
+        return .none
+      }
       guard let repository = state.repositories[id: repositoryID],
         let worktree = repository.worktrees[id: worktreeID],
         !state.archivingWorktreeIDs.contains(worktreeID),
@@ -666,7 +668,7 @@ extension RepositoriesFeature {
     _ worktreeID: Worktree.ID,
     repositoryID: Repository.ID,
     isBackground: Bool,
-    afterMerge: Bool = false,
+    afterMerge: Bool = false, verifiedHead: String? = nil,
     state: inout State
   ) -> Effect<Action> {
     guard let repository = state.repositories[id: repositoryID],
@@ -728,7 +730,7 @@ extension RepositoriesFeature {
     return .run { [gitClient] send in
       let revision = await gitClient.archiveRevision(worktree)
       try Task.checkCancellation()
-      let identity = ArchivedWorktree.Identity(worktree, revision: revision, merged: merged)
+      let identity = ArchivedWorktree.Identity(worktree, revision: revision, merged: merged, verifiedHead: verifiedHead)
       if trimmed.isEmpty {
         await send(.worktreeLifecycle(.archiveWorktreeApply(worktreeID, repositoryID, identity: identity)))
         return

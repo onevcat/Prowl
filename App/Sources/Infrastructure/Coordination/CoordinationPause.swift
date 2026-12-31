@@ -186,14 +186,7 @@ extension CoordinationStore {
     let (count, inbox) = try waitingItems(of: mission)
     var parts: [String] = []
     if pauses.all { parts.append(String(localized: "All Missions are paused.")) }
-    let automatic = pauses.automatic.contains(mission.id)
-    if automatic {
-      parts.append(String(localized: "Prowl paused “\(mission.name)”."))
-      if let wakes = try wakeCount(in: mission.id) { parts.append(wakes) }
-      parts.append(String(localized: "Check the open tasks before you resume the Mission."))
-    } else if individual {
-      parts.append(String(localized: "The person paused this Mission."))
-    }
+    if let own = try ownPause(of: mission) { parts.append(own) }
     if count == 1 { parts.append(String(localized: "One report is waiting for delivery.")) }
     if count > 1 { parts.append(String(localized: "\(count) reports are waiting for delivery.")) }
     if inbox == 1 { parts.append(String(localized: "One inbox item is waiting for delivery.")) }
@@ -203,8 +196,21 @@ extension CoordinationStore {
         ? String(localized: "Only the person can end both pauses in Active Agents or the Command Palette.")
         : String(localized: "Only the person can end the pause in Active Agents or the Command Palette."))
     return .init(
-      all: pauses.all, individual: automatic ? .automatic : (individual ? .person : nil), waitingReports: count,
-      waitingInbox: inbox == 0 ? nil : inbox, reason: parts.joined(separator: " "))
+      all: pauses.all,
+      individual: pauses.automatic.contains(mission.id) ? .automatic : (individual ? .person : nil),
+      waitingReports: count, waitingInbox: inbox == 0 ? nil : inbox, reason: parts.joined(separator: " "))
+  }
+
+  /// Nil when only the pause of all Missions stops it.
+  func ownPause(of mission: MissionRecord) throws -> String? {
+    guard mission.state != .closed else { return nil }
+    guard pauses.automatic.contains(mission.id) else {
+      return pauses.individual.contains(mission.id) ? String(localized: "The person paused this Mission.") : nil
+    }
+    return [
+      String(localized: "Prowl paused “\(mission.name)”."), try wakeCount(in: mission.id),
+      String(localized: "Check the open tasks before you resume the Mission."),
+    ].compactMap(\.self).joined(separator: " ")
   }
 
   /// Count current, queued inbox entries, not old pointers or a task that has its own status.

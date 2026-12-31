@@ -21,11 +21,16 @@ nonisolated struct ArchivedWorktree: Codable, Equatable, Sendable, Identifiable 
     let created: Date?
     let mergedHead: String?
 
-    init(_ worktree: Worktree, revision: GitClient.ArchiveRevision? = nil, merged: GithubPullRequest? = nil) {
+    init(
+      _ worktree: Worktree, revision: GitClient.ArchiveRevision? = nil, merged: GithubPullRequest? = nil,
+      verifiedHead: String? = nil
+    ) {
       root = worktree.repositoryLocation.path
       checkout = revision.map(Checkout.init)
       created = Self.creationDate(worktree)
-      if let branch = revision?.branch, let merged, merged.state == "MERGED", merged.headRefName == branch,
+      if let verifiedHead, revision?.branch == worktree.name, revision?.head == verifiedHead {
+        mergedHead = verifiedHead
+      } else if let branch = revision?.branch, let merged, merged.state == "MERGED", merged.headRefName == branch,
         merged.headRefOid == revision?.head
       {
         mergedHead = merged.headRefOid

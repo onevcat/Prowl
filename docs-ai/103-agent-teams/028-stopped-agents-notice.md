@@ -51,3 +51,9 @@ the three agents that started last, a button for the complete list, **Resume** f
 - `stoppedAgentsChanged` replaces `stoppedAgentCountChanged` and carries the agents.
 - `AgentResumeFailure` maps the refusal or failure to short text for a person. The CLI messages name commands.
 - The list has the agents of the last quit only, as the count. `prowl agents --gone` lists all gone records.
+
+## Update 2026-12-30: an agent whose Mission closed
+
+An agent leaves the list when each of its Missions is closed, or when the person removes it as a coordinator: nobody
+waits for it. Before, the row said "2 agents stopped at quit" although all their Missions were closed. The agents of a
+closed Mission also do not count at the next launch. `prowl agents --gone` still lists them.

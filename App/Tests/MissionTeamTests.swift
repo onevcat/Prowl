@@ -64,7 +64,17 @@ struct MissionTeamTests {
     let payload = try await team.start(from: team.person)
     _ = try await team.assign("dev", "Fix it", from: team.pane(of: "lead", in: payload.mission.id))
     #expect(team.launches.count == 2 && team.launches.allSatisfy(\.startsMember))
+    #expect(team.launches.allSatisfy { $0.gitWorktreePath == $0.target.worktreePath })
     #expect(team.launches.allSatisfy { $0.allowedCommands == MissionLauncher.allowedCommands })
+  }
+
+  @Test func eachSeatAsksForApprovalWhenItsSandboxBlocksACommand() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission.id
+    _ = try await team.assign("dev", "Fix it", from: team.pane(of: "lead", in: mission))
+    #expect(team.launches.count == 2)
+    #expect(team.launches.allSatisfy { $0.firstText?.contains("run it again with a request for approval") == true })
+    #expect(team.launches.allSatisfy { $0.firstText?.contains("git switch --no-track -c") == true })
   }
 
   @Test func theCardNamesAMissingNetworkOnlyWhenProwlLetsOnlyItsSocketThrough() async throws {

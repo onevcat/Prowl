@@ -58,7 +58,7 @@ struct WorktreeArchiveIntegrationTests {
 
   /// A Git repository with the worktrees `topic` and `other`, and the archive `script`.
   private func makeFixture(
-    script: String, dispatch: AgentDispatchStore? = nil, missionsEnabled: Bool = false
+    script: String, dispatch: AgentDispatchStore? = nil, missionsEnabled: Bool = false, simulateMerge: Bool = false
   ) async throws -> Fixture {
     let app = "\(home)/code/app"
     try fileManager.createDirectory(atPath: app, withIntermediateDirectories: true)
@@ -86,6 +86,8 @@ struct WorktreeArchiveIntegrationTests {
     let coordination = try CoordinationStore(baseDirectory: URL(filePath: home))
     let closedPanes = LockIsolated<[UUID]>([])
     let openPanes = LockIsolated<[MissionCloser.Pane]>([])
+    let revision =
+      simulateMerge ? try git(["rev-parse", "HEAD"], in: app).trimmingCharacters(in: .whitespacesAndNewlines) : nil
     let guardClient = MissionWorktreeGuard(
       closer: MissionCloser(
         tasks: dispatch ?? AgentDispatchStore(coordination: coordination), panes: { openPanes.value },
@@ -95,6 +97,11 @@ struct WorktreeArchiveIntegrationTests {
       RepositoriesFeature()
     } withDependencies: {
       $0[MissionWorktreeGuard.self] = guardClient
+      if let revision {
+        $0.terminalClient.hasProtectedPanes = { protectedPanes.value[$0]?.isEmpty == false }
+        $0.gitClient.githubRemoteInfos = { _ in [.init(host: "github.com", owner: "org", repo: "app")] }
+        $0.githubCLI.reportQuery = { _, _, _ in Self.mergeResponse(revision) }
+      }
       $0.uuid = .incrementing
       $0.date = .constant(Date(timeIntervalSince1970: 1_000_000))
       $0.shellClient = scriptShell
@@ -106,6 +113,9 @@ struct WorktreeArchiveIntegrationTests {
         savedLists.withValue { $0.append(archived) }
       }
       $0.repositoryIconDetector.detect = { _ in nil }
+    }
+    coordination.reconsiderMerge = { [weak store] merge in
+      Task { @MainActor in store?.send(.reconsiderMerge(merge)) }
     }
     store.send(.loadPersistedRepositories)
     await waitUntil { store.state.snapshotPersistencePhase.hasLoadedLiveRepositories }
@@ -363,6 +373,154 @@ struct WorktreeArchiveIntegrationTests {
     #expect(fixture.store.state.archivedWorktrees.isEmpty)
     #expect(fixture.store.state.missionProtection == nil)
     #expect(fixture.store.state.alert == nil)
+  }
+
+  private nonisolated static func mergeResponse(_ revision: String) -> String {
+    """
+    {"data":{"target":{"path":"org/app","request":{"number":1,"state":"MERGED","branch":"topic",
+    "head":"\(revision)","url":"https://github.com/org/app/pull/1","source":{"path":"org/app"}}}}}
+    """
+  }
+
+  private func blockedByMission(_ action: MergedWorktreeAction) async throws -> (Fixture, Worktree) {
+    let fixture = try await makeFixture(script: "", simulateMerge: true)
+    let topic = try fixture.worktree("topic")
+    let mission = try fixture.coordination.registerMission(
+      .init(
+        id: "first", name: "First", worktree: topic, parent: .person,
+        seats: [.init(name: "lead", profileID: "p")]))
+    try fixture.coordination.bind(#require(mission.lead), to: UUID(), agentID: "first-lead")
+    let head = try git(["rev-parse", "HEAD"], in: topic.location.path).trimmingCharacters(
+      in: .whitespacesAndNewlines)
+    let merged = GithubPullRequest(
+      number: 1, title: "PR", state: "MERGED", additions: 1, deletions: 0, isDraft: false,
+      reviewDecision: nil,
+      mergeable: nil, mergeStateStatus: nil, updatedAt: nil,
+      url: "https://github.com/org/app/pull/1",
+      headRefName: topic.name, baseRefName: "main", commitsCount: 1, authorLogin: "dev",
+      statusCheckRollup: nil,
+      headRefOid: head)
+    let store = fixture.store
+    store.send(.githubIntegration(.setMergedWorktreeAction(action)))
+    await store.send(
+      .githubIntegration(
+        .repositoryPullRequestsLoaded(
+          repositoryID: fixture.repository.id, pullRequestsByWorktreeID: [topic.id: merged]))
+    ).finish()
+    #expect(!store.state.isWorktreeArchived(topic.id))
+    #expect(fileManager.fileExists(atPath: topic.location.path))
+    return (fixture, topic)
+  }
+
+  @Test(.dependencies, arguments: [MergedWorktreeAction.archive, .delete], [false, true])
+  func closingTheLastMissionChecksTheBlockedMerge(
+    _ action: MergedWorktreeAction, switchAction: Bool
+  ) async throws {
+    let original: MergedWorktreeAction =
+      switchAction ? (action == .delete ? .archive : .delete) : action
+    let (fixture, topic) = try await blockedByMission(original)
+    let store = fixture.store
+    store.send(.githubIntegration(.setMergedWorktreeAction(action)))
+    store.send(.worktreeLifecycle(.requestCloseWorktreeMissions([topic.id])))
+    let confirmed = try #require(store.state.missionProtection)
+    await store.send(.worktreeLifecycle(.closeWorktreeMissions(confirmed))).finish()
+    #expect(try fixture.coordination.openMissions().isEmpty)
+    await waitUntil(timeout: .seconds(3)) {
+      action == .archive
+        ? store.state.isWorktreeArchived(topic.id)
+        : !self.fileManager.fileExists(atPath: topic.location.path)
+    }
+    if action == .archive {
+      let archive = try #require(store.state.archivedWorktrees.first { $0.id == topic.id })
+      let head = try git(["rev-parse", "HEAD"], in: topic.location.path).trimmingCharacters(
+        in: .whitespacesAndNewlines)
+      #expect(archive.identity?.mergedHead == head)
+    }
+  }
+
+  @Test(.dependencies, arguments: [false, true], [false, true])
+  func aPreviousCloseCannotDeleteAfterAManualClose(newTeam: Bool, lateAnswer: Bool) async throws {
+    let (fixture, topic) = try await blockedByMission(.delete)
+    let store = fixture.store
+    var released: [ReleasedMerge] = []
+    fixture.coordination.reconsiderMerge = { released.append($0) }
+    store.send(.worktreeLifecycle(.requestCloseWorktreeMissions([topic.id])))
+    let first = try #require(store.state.missionProtection)
+    await store.send(.worktreeLifecycle(.closeWorktreeMissions(first))).finish()
+    let merge = try #require(released.first)
+    let check = BlockedMergeCheck(
+      release: merge, tree: topic, repository: fixture.repository.id, action: .delete, account: nil)
+    if newTeam {
+      let mission = try fixture.coordination.registerMission(
+        .init(
+          id: "second", name: "Second", worktree: topic, parent: .person, seats: [.init(name: "lead", profileID: "p")]))
+      try fixture.coordination.bind(#require(mission.lead), to: UUID(), agentID: "second-lead")
+    } else {
+      let mission = try #require(try fixture.coordination.mission(id: "first"))
+      _ = try fixture.coordination.reopenMission(mission, in: topic, actor: "person")
+    }
+    store.send(.worktreeLifecycle(.archiveWorktreeConfirmed(topic.id, fixture.repository.id)))
+    let manual = try #require(store.state.missionProtection)
+    #expect(!manual.isRequested)
+    await store.send(.worktreeLifecycle(.closeWorktreeMissions(manual))).finish()
+    #expect(try fixture.coordination.openMissions().isEmpty)
+    #expect(released.count == 1)
+    if lateAnswer {
+      await store.send(.blockedMergeChecked(check, true)).finish()
+    } else {
+      await store.send(.reconsiderMerge(merge)).finish()
+    }
+    #expect(fileManager.fileExists(atPath: topic.location.path))
+    #expect(!store.state.isWorktreeArchived(topic.id))
+  }
+
+  enum Veto: CaseIterable {
+    case manual, disabled, changedSetting, draft, switched, reopened, busy
+  }
+
+  @Test(.dependencies, arguments: Veto.allCases)
+  func aBlockedMergeCannotOverrideLaterWork(_ veto: Veto) async throws {
+    let (fixture, topic) = try await blockedByMission(.delete)
+    let store = fixture.store
+    var released: [ReleasedMerge] = []
+    fixture.coordination.reconsiderMerge = { released.append($0) }
+    if veto == .manual {
+      store.send(.worktreeLifecycle(.archiveWorktreeConfirmed(topic.id, fixture.repository.id)))
+    } else {
+      store.send(.worktreeLifecycle(.requestCloseWorktreeMissions([topic.id])))
+    }
+    let confirmed = try #require(store.state.missionProtection)
+    await store.send(.worktreeLifecycle(.closeWorktreeMissions(confirmed))).finish()
+    #expect(try fixture.coordination.openMissions().isEmpty)
+    #expect(released.count == (veto == .manual ? 0 : 1))
+    if let merge = released.first {
+      let check = BlockedMergeCheck(
+        release: merge, tree: topic, repository: fixture.repository.id, action: .delete, account: nil)
+      switch veto {
+      case .manual: Issue.record("Manual cleanup must not release a merge")
+      case .disabled: store.send(.githubIntegration(.setMergedWorktreeAction(nil)))
+      case .changedSetting: store.send(.githubIntegration(.setMergedWorktreeAction(.archive)))
+      case .reopened:
+        let mission = try #require(try fixture.coordination.mission(id: "first"))
+        _ = try fixture.coordination.reopenMission(mission, in: topic, actor: "person")
+      case .busy:
+        fixture.protectedPanes.setValue([
+          topic.id: [.init(id: "pane", tabID: "tab", reasons: [.recentInput])]
+        ])
+      case .draft:
+        try "keep".write(toFile: topic.location.path + "/draft", atomically: true, encoding: .utf8)
+      case .switched:
+        _ = try git(["switch", "-c", "replacement"], in: topic.location.path)
+      }
+      if veto == .draft || veto == .switched {
+        await store.send(.reconsiderMerge(merge)).finish()
+      } else {
+        await store.send(.blockedMergeChecked(check, true)).finish()
+      }
+    }
+    #expect(!store.state.isWorktreeArchived(topic.id))
+    #expect(fileManager.fileExists(atPath: topic.location.path))
+    #expect(store.state.deletingWorktreeIDs.isEmpty)
   }
 
   @Test(.dependencies) func onlyTheConfirmedTreeClosesAndCleanupNeedsAnotherRequest() async throws {

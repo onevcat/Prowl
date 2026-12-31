@@ -23,6 +23,7 @@ struct MissionPageRowView: View {
   let onRecover: (MissionRecovery) -> Void
   let onChooseParent: () -> Void
   let onPause: (MissionPauseCommand) -> Void
+  let onKeepOpen: (MissionCloseNotice) -> Void
   let onWriting: (Bool) -> Void
 
   private static let iconLimit = 3
@@ -36,9 +37,10 @@ struct MissionPageRowView: View {
     let rank = row.rank
     MissionRowFrame(isSelected: isSelected, isHighlighted: isHighlighted) {
       MissionRowHeader(
-        name: row.name, rank: rank, reason: row.reason, showsAllOfReason: isExpanded, time: row.lastEvent?.time,
+        name: row.name, rank: rank, reason: row.pageReason, showsAllOfReason: isExpanded, time: row.lastEvent?.time,
         isOpen: isExpanded, label: String(localized: "Mission \(row.name)"),
-        help: [row.reason, row.question].compactMap(\.self).joined(separator: "\n"), onTap: onTap, onToggle: onToggle
+        help: [row.closeNotice?.help, row.reason, row.question].compactMap(\.self).joined(separator: "\n"),
+        onTap: onTap, onToggle: onToggle
       ) {
         EmptyView()
       } place: {
@@ -54,7 +56,7 @@ struct MissionPageRowView: View {
           MissionRowActions(
             row: row, isRecovering: isRecovering, failure: failure,
             pause: pause.flatMap { isPausedByProwl && !$0.paused ? nil : $0 }, onRecover: onRecover,
-            onChooseParent: onChooseParent, onPause: onPause, onClose: onClose)
+            onChooseParent: onChooseParent, onPause: onPause, onKeepOpen: onKeepOpen, onClose: onClose)
           ForEach(row.agents) { MissionAgentRowView(agent: $0, onOpenPane: onOpenPane) }
         }
         .padding(.leading, MissionRowLayout.textLeading)
@@ -289,6 +291,7 @@ private struct MissionRowActions: View {
   let onRecover: (MissionRecovery) -> Void
   let onChooseParent: () -> Void
   let onPause: (MissionPauseCommand) -> Void
+  let onKeepOpen: (MissionCloseNotice) -> Void
   let onClose: (() -> Void)?
 
   private var isCompleted: Bool { row.summary.state == .completed }
@@ -327,6 +330,11 @@ private struct MissionRowActions: View {
             .help(MissionPageRowView.closeHelp)
             .disabled(onClose == nil)
             .accessibilityIdentifier("mission-close")
+          if let notice = row.closeNotice {
+            Button("Keep Open 3 Days") { onKeepOpen(notice) }
+              .help("Prowl closes a completed Mission after three days without work. Start the three days again.")
+              .accessibilityIdentifier("mission-keep-open")
+          }
         }
       }
     }

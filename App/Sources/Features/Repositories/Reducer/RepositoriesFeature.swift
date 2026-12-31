@@ -673,6 +673,8 @@ struct RepositoriesFeature {
     case setArchivedAutoDeletePeriod(AutoDeletePeriod?, initialTargets: [ArchivedAutoDeleteTarget]? = nil)
     case autoDeleteExpiredArchivedWorktrees
     case deleteExpiredArchivedWorktree(ArchivedAutoDeleteTarget, period: AutoDeletePeriod)
+    case reconsiderMerge(ReleasedMerge)
+    case blockedMergeChecked(BlockedMergeCheck, Bool)
     case archiveInspected(ArchiveInspection, ArchiveInspection.Outcome)
     case sidebarLayoutLoaded(SidebarLayout)
     case worktreeOrderByRepositoryLoaded([Repository.ID: [Worktree.ID]])

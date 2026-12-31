@@ -63,8 +63,8 @@ extension RepositoriesFeature {
       return showPane(pane, state: &state)
 
     case .missions(.delegate(.newMissionRequested(let retryID))):
-      let repositories = state.newMissionRepositories
-      return .send(.missions(.newMissionOffered(repositories, retrying: retryID)))
+      return .send(
+        .missions(.newMissionOffered(state.newMissionRepositories, state.newMissionWorktree, retrying: retryID)))
 
     case .missions(.delegate(.newMissionSaved(let start))):
       return .run { [selection = state.selection, worktreeID = state.selectedTerminalWorktree?.id] send in
@@ -203,6 +203,12 @@ extension RepositoriesFeature {
 
     case .deleteExpiredArchivedWorktree(let target, let period):
       return inspectArchive(target, period: period, state: &state)
+
+    case .reconsiderMerge(let merge):
+      return reconsider(merge, state: &state)
+
+    case .blockedMergeChecked(let check, let safe):
+      return finishBlockedMerge(check, safe: safe, state: &state)
 
     case .archiveInspected(let check, let outcome):
       return finishArchiveInspection(check, outcome: outcome, state: &state)

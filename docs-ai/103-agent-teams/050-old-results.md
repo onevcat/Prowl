@@ -41,6 +41,7 @@ result back. Prowl keeps that observation only in memory, so the bell would chan
   **Older Results** with their number. The section is closed each time the popover opens. The rows and the answers in it
   are the usual ones.
 - **A row does not change its section while the person uses it**, for example while it has a draft or sends an answer.
+  The row on the Missions page and the mark of the worktree change at the same time as that section.
 - **The Dock** does not count an old result, and the change gives no notification.
 - **The Missions page** puts the row after the paused Missions and before the completed ones. The tab does not count
   it. The row still says "Needs you", in gray and with an empty bubble in place of the full red one. The mark of the

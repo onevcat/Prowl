@@ -191,6 +191,9 @@ extension AppFeature {
     case .missionsChanged(let rows, let coordinators):
       return .send(.repositories(.missions(.rowsChanged(rows, coordinators: coordinators))))
 
+    case .reconsiderMerge(let merge):
+      return .send(.repositories(.reconsiderMerge(merge)))
+
     case .missionNotice(let notice):
       return attentionEffect(notice.notification, state: state) { notice.agentID.flatMap(terminalClient.agentPane) }
 

@@ -38,6 +38,7 @@ struct TerminalClient {
   var openPane: @MainActor @Sendable (UUID) -> AgentPane? = { _ in nil }
   /// The person saw the end of a Mission.
   var markMissionSeen: @MainActor @Sendable (String) -> Void = { _ in }
+  var keepMissionOpen: @MainActor @Sendable (String, MissionCloseNotice) -> MissionKeepOpenResult = { _, _ in .stale }
 
   /// Brings the lead of a Mission back. Returns nil then, or why it is not back.
   var recoverMission: @MainActor @Sendable (String, MissionRecovery) async -> String? = { _, _ in
@@ -56,10 +57,16 @@ struct TerminalClient {
   var startCoordinator: @MainActor @Sendable (NewMissionRequest, _ retrying: String?) -> NewMissionStart = { _, _ in
     .refused(NeedsYouFailure.other.message)
   }
-  /// The agent of this Profile (by ID) can ask if the person trusts the folder of the coordinators.
-  var asksCoordinatorTrust: @MainActor @Sendable (AgentProfile) -> Bool = { _ in false }
-  /// A Mission agent with one of these Profiles has no network.
-  var lacksNetwork: @MainActor @Sendable ([AgentProfile]) async -> Bool = { _ in false }
+  /// Starts one Mission of the person, without a coordinator.
+  var startMission: @MainActor @Sendable (NewMissionLead) async -> NewMissionLeadStart = { _ in
+    .refused(NeedsYouFailure.other.message)
+  }
+  /// The name of the Mission that uses the worktree (by ID).
+  var missionUsing: @MainActor @Sendable (Worktree.ID) -> String? = { _ in nil }
+  /// The agent of this Profile can ask if the person trusts the worktree. Nil is the folder of the coordinators.
+  var asksNewMissionTrust: @MainActor @Sendable (AgentProfile, NewMissionWorktree?) -> Bool = { _, _ in false }
+  /// A Mission agent with one of these Profiles has no network in the worktree. Nil is a different one.
+  var lacksNetwork: @MainActor @Sendable ([AgentProfile], NewMissionWorktree?) async -> Bool = { _, _ in false }
   /// Ends the pause of all Missions. Nil when there is none.
   var endOfFullPause: @MainActor @Sendable () -> MissionPauseCommand? = { nil }
   /// Closes the pane and the row of a coordinator. Returns nil then, or why both stay.
@@ -112,6 +119,7 @@ struct TerminalClient {
     case setCommandFinishedNotification(enabled: Bool, threshold: Int)
     case setCanvasMode(Bool)
     case setRemoteAgentDetection(RemoteAgentDetectionConsent)
+    case setOffersMissionCloseNotices(Bool)
     case setSelectedWorktreeID(Worktree.ID?)
     case saveLayoutSnapshot
     /// Prowl is active again, so the person sees the focused pane.
@@ -143,6 +151,7 @@ struct TerminalClient {
     /// What only the person can settle. `new` has the items that the person did not get yet (docs-ai 103.032).
     case needsYouChanged([NeedsYouItem], new: [NeedsYouItem])
     case missionNotice(MissionNotice)
+    case reconsiderMerge(ReleasedMerge)
     /// The Missions that are not closed. Prowl sends it only with the switch of Missions (docs-ai 103.036).
     case missionsChanged([MissionRow], coordinators: [MissionCoordinator] = [])
     case missionPauseCommandsChanged([MissionPauseCommand])
