@@ -1,5 +1,6 @@
 import ComposableArchitecture
 import DependenciesTestSupport
+import ProwlCLIShared
 import SwiftUI
 import Testing
 
@@ -280,6 +281,26 @@ struct NewMissionFeatureTests {
     #expect(full > 400)
     #expect(NSHostingView(rootView: NewMissionView(store: store, maximumHeight: 400)).fittingSize.height == 400)
     #expect(NSHostingView(rootView: NewMissionView(store: store, maximumHeight: 2_000)).fittingSize.height == full)
+  }
+
+  /// An open form would ask for a second Mission.
+  @Test func aLeadThatStartedClosesTheFormAlsoWhenProwlCannotReadTheMission() async throws {
+    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime(), skipsSurfaceCreationForTesting: true)
+    let state = manager.state(
+      for: Worktree(
+        id: "/w", name: "w", detail: "", workingDirectory: URL(filePath: "/w"), repositoryRootURL: URL(filePath: "/w")))
+    let tab = try #require(state.createTab())
+    let pane = try #require(state.focusedSurfaceId(in: tab))
+    let client = TerminalClient.testValue.coordinators(manager)
+    let lead = NewMissionLead(text: "Fix it", profileID: Self.claude.id.uuidString, worktreeID: "/w")
+    manager.startMission = { throw MissionStartUnread(id: $0.id, pane: pane) }
+    guard case .started(let shown) = await client.startMission(lead) else { return #expect(Bool(false), "refused") }
+    #expect(shown == AgentPane(worktreeID: "/w", tabID: tab, surfaceID: pane))
+    // The pane closed meanwhile.
+    manager.startMission = { throw MissionStartUnread(id: $0.id, pane: UUID()) }
+    guard case .started(nil) = await client.startMission(lead) else { return #expect(Bool(false), "refused") }
+    manager.startMission = { _ in throw MissionRefusal.worktreeMissing }
+    guard case .refused = await client.startMission(lead) else { return #expect(Bool(false), "started") }
   }
 
   @Test func aRetryKeepsTheLimitOfTheProfiles() {

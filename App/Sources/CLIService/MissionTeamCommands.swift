@@ -111,12 +111,24 @@ final class MissionTeamCommands {
         throw keeping(created, Self.failure(error))
       }
     }
+    let lead: MissionLauncher.Launched?
     do {
-      let (mission, launchWarnings) = try await startLead(
-        input, parent: parent, seats: profiles, profile: leadProfile, target: target)
-      return try payload(mission, warnings: warnings + launchWarnings)
+      let start = try await startLead(input, parent: parent, seats: profiles, profile: leadProfile, target: target)
+      warnings += start.warnings
+      lead = start.lead
     } catch {
       throw keeping(created, Self.failure(error))
+    }
+    return try started(input.id, pane: lead.flatMap { UUID(uuidString: $0.target.paneID) }, warnings: warnings)
+  }
+
+  /// The lead runs already, so a failed read is not a failed start.
+  private func started(_ id: String, pane: UUID?, warnings: [MissionWarning]) throws -> MissionStartPayload {
+    do {
+      guard let mission = try store.mission(id: id) else { throw MissionRefusal.notFound }
+      return try payload(mission, warnings: warnings)
+    } catch {
+      throw MissionStartUnread(id: id, pane: pane)
     }
   }
 
@@ -133,7 +145,7 @@ final class MissionTeamCommands {
     _ input: MissionStartInput, parent: MissionParent, seats: [(seat: String, profile: AgentProfile)],
     profile: AgentProfile,
     target: TabResolvedTarget
-  ) async throws -> (MissionRecord, [MissionWarning]) {
+  ) async throws -> (lead: MissionLauncher.Launched?, warnings: [MissionWarning]) {
     guard let worktree = environment.worktree(target.worktreeID) else { throw MissionRefusal.worktreeMissing }
     guard worktree.location.localURL != nil else {
       throw CommandFailure(CLIErrorCode.invalidArgument, "A Mission cannot use a remote folder.")
@@ -145,7 +157,7 @@ final class MissionTeamCommands {
         id: input.id, name: input.name ?? worktree.name, worktree: worktree, parent: parent,
         seats: seats.map { MissionSeat(name: $0.seat, profileID: $0.profile.id.uuidString) },
         protocolText: input.protocolText, submitGates: input.gates))
-    guard let place = reservation.lead else { return (reservation.mission, []) }
+    guard let place = reservation.lead else { return (nil, []) }
     let mission = reservation.mission
     var request = MissionLauncher.Request(
       place: place, mission: mission, member: .init(name: MissionSeat.lead, seat: MissionSeat.lead), profile: profile,
@@ -154,15 +166,14 @@ final class MissionTeamCommands {
       request.task = { [unowned self] in (try self.brief(of: mission, source: mission.parentMissionID), body: brief) }
     }
     // Before the launch, because the runtime can write its settings when it starts.
-    var warnings = trustWarnings(seats, in: mission.worktree)
+    let warnings = trustWarnings(seats, in: mission.worktree)
     do {
-      warnings += try await launcher.launch(request).warnings
+      let lead = try await launcher.launch(request)
+      return (lead, warnings + lead.warnings)
     } catch {
       store.removeMissionFiles(mission.id)
       throw error
     }
-    guard let started = try store.mission(id: mission.id) else { throw MissionRefusal.notFound }
-    return (started, warnings)
   }
 
   /// A member that waits for the answer to a folder trust question does no work, and nothing else tells the person.
