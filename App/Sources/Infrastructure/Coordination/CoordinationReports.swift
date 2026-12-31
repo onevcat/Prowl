@@ -21,7 +21,7 @@ nonisolated struct ReturnAnswer {
   }
 }
 
-nonisolated enum MissionReportFailure: Error, Equatable {
+nonisolated enum MissionReportFailure: CommandErrorConvertible, Equatable {
   /// The pane is not the pane of the lead of an open Mission.
   case notLead
   /// The report was not sent.
