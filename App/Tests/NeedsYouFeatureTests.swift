@@ -132,6 +132,23 @@ struct NeedsYouFeatureTests {
     }
   }
 
+  /// The pane of a coordinator closed, and a resume brings its question back.
+  @Test(arguments: [false, true])
+  func theQuestionOfACoordinatorComesBackWithItsDraft(isDismissed: Bool) async {
+    var item = Self.item(.question(.judgment))
+    item.coordinatorID = "c"
+    let store = makeStore([item])
+    store.exhaustivity = .off
+    await store.send(.draftChanged(version: "q", "Blue"))
+    await store.send(.itemsChanged([]))
+    #expect(store.state.isLost(item))
+    #expect(item.lostAnswer != Self.item(.question(.judgment)).lostAnswer)
+    if isDismissed { await store.send(.dismissTapped(version: "q")) }
+    await store.send(.itemsChanged([item]))
+    #expect(!store.state.isLost(item) && store.state.items == [item])
+    #expect(store.state.drafts == (isDismissed ? [:] : ["q": "Blue"]))
+  }
+
   private static func attempt(_ number: Int) -> NeedsYouItem {
     var item = item(.question(.returnLimit))
     item.attempt = number

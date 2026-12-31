@@ -229,7 +229,7 @@ private struct MissionRowItem: View {
         .textSelection(.enabled)
         .fixedSize(horizontal: false, vertical: true)
     }
-    NeedsYouWarning(message: NeedsYouItem.lostAnswer)
+    NeedsYouWarning(message: item.lostAnswer)
     Button("Dismiss") { store.send(.dismissTapped(version: item.version)) }
       .help("Remove this item from the row")
       .accessibilityIdentifier("mission-dismiss")

@@ -229,8 +229,13 @@ nonisolated extension NeedsYouItem {
     return change + " " + String(localized: "Nothing was sent. Read it again before you answer.")
   }
 
-  static var lostAnswer: String {
-    String(localized: "This item ended or changed before your answer. Nothing was sent.")
+  var lostAnswer: String {
+    guard coordinatorID != nil else {
+      return String(localized: "This item ended or changed before your answer. Nothing was sent.")
+    }
+    // Such a question can still be open, because it only goes away with the pane.
+    return String(localized: "This question ended, or the pane of its coordinator closed. Nothing was sent.") + " "
+      + String(localized: "If only the pane closed, the question comes back when you resume the coordinator.")
   }
 
   var notification: (title: String, body: String) { (title, String(text.prefix(300))) }

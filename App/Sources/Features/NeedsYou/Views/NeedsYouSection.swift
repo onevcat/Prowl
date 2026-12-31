@@ -193,7 +193,7 @@ private struct NeedsYouRow: View {
         .textSelection(.enabled)
         .fixedSize(horizontal: false, vertical: true)
     }
-    warning(NeedsYouItem.lostAnswer)
+    warning(item.lostAnswer)
     HStack {
       Spacer(minLength: 0)
       Button("Dismiss", action: onDismiss)
