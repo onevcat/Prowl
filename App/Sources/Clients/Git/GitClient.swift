@@ -1156,24 +1156,12 @@ struct GitClient {
     return nil
   }
 
-  /// The worktree can be linked. Its top level must be the saved path and its Git directory must
-  /// belong to the saved repository. Compare the live branch, not the name at Mission creation.
+  /// Compare the full Git output before and after the risk check, not the branch at Mission creation.
   nonisolated private func idleRevision(in tree: MissionWorktree) async throws -> String {
-    let output = try await runGit(
-      operation: .removalRisks,
-      arguments: [
-        "-C", tree.path, "rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir",
-        "HEAD", "--symbolic-full-name", "HEAD",
-      ])
-    let lines = output.split(separator: "\n").map(String.init)
-    func absolute(_ path: String) -> String { PathPolicy.trimmingTrailingSlashes(Self.canonicalWorktreePath(path)) }
-    let root = absolute(tree.root)
-    guard lines.count == 4, absolute(lines[0]) == absolute(tree.path),
-      absolute(lines[1]) == root + "/.git" || absolute(lines[1]) == root,
-      [40, 64].contains(lines[2].count), lines[2].allSatisfy(\.isHexDigit),
-      lines[3].hasPrefix("refs/heads/") || lines[3] == "HEAD"
-    else { throw MissionIdleHold.checkout }
-    return output
+    guard let checkout = try await checkoutRevision(at: tree.path, repositoryRoot: tree.root) else {
+      throw MissionIdleHold.checkout
+    }
+    return checkout.output
   }
 
   /// Lists the work that `git worktree remove --force` would lose: commits that no remote-tracking
@@ -1290,28 +1278,32 @@ struct GitClient {
     let branch: String?
   }
 
-  /// Git may follow a parent checkout if the archived directory has been replaced.
   nonisolated func archiveRevision(_ tree: Worktree) async -> ArchiveRevision? {
-    guard
-      let output = try? await runGit(
-        operation: .removalRisks,
-        arguments: [
-          "-C", tree.location.path, "rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir",
-          "HEAD", "--symbolic-full-name", "HEAD",
-        ])
-    else { return nil }
+    try? await checkoutRevision(at: tree.location.path, repositoryRoot: tree.repositoryLocation.path)?.revision
+  }
+
+  /// Git can find a parent checkout after a directory is replaced. Check both the top level
+  /// and the common Git directory that linked worktrees share.
+  nonisolated private func checkoutRevision(
+    at path: String, repositoryRoot: String
+  ) async throws -> (output: String, revision: ArchiveRevision)? {
+    let output = try await runGit(
+      operation: .removalRisks,
+      arguments: [
+        "-C", path, "rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir",
+        "HEAD", "--symbolic-full-name", "HEAD",
+      ])
     let lines = output.split(separator: "\n").map(String.init)
-    func path(_ value: String) -> String {
-      PathPolicy.trimmingTrailingSlashes(Self.canonicalWorktreePath(value))
-    }
-    let root = path(tree.repositoryLocation.path)
-    guard lines.count == 4, path(lines[0]) == path(tree.location.path),
-      path(lines[1]) == root + "/.git" || path(lines[1]) == root,
+    func absolute(_ path: String) -> String { PathPolicy.trimmingTrailingSlashes(Self.canonicalWorktreePath(path)) }
+    let root = absolute(repositoryRoot)
+    guard lines.count == 4, absolute(lines[0]) == absolute(path),
+      absolute(lines[1]) == root + "/.git" || absolute(lines[1]) == root,
       [40, 64].contains(lines[2].count), lines[2].allSatisfy(\.isHexDigit)
     else { return nil }
-    if lines[3] == "HEAD" { return ArchiveRevision(head: lines[2], branch: nil) }
-    guard lines[3].hasPrefix("refs/heads/") else { return nil }
-    return ArchiveRevision(head: lines[2], branch: String(lines[3].dropFirst("refs/heads/".count)))
+    let prefix = "refs/heads/"
+    guard lines[3] == "HEAD" || lines[3].hasPrefix(prefix) else { return nil }
+    let branch = lines[3] == "HEAD" ? nil : String(lines[3].dropFirst(prefix.count))
+    return (output, ArchiveRevision(head: lines[2], branch: branch))
   }
 
   nonisolated func removeWorktree(_ worktree: Worktree, deleteBranch: Bool) async throws -> URL {
