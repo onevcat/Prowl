@@ -153,10 +153,11 @@ struct SidebarMissionsFeature {
     case adoptionOffered(MissionAdoptionOffer)
     case adoption(PresentationAction<MissionAdoptionFeature.Action>)
     case newMissionTapped
-    case newMissionOffered([NewMissionRepository], retrying: MissionCoordinator.ID?)
+    case newMissionOffered([NewMissionRepository], NewMissionWorktree?, retrying: MissionCoordinator.ID?)
     case retryOffered(MissionCoordinator.ID, NewMissionRequest, [NewMissionRepository])
     case newMission(PresentationAction<NewMissionFeature.Action>)
     case newMissionSaved(NewMissionRequest, retrying: MissionCoordinator.ID?, start: Int)
+    case newMissionStarted(NewMissionLead, AgentPane?)
     case coordinatorActTapped(MissionCoordinator.ID, MissionCoordinatorAction)
     case coordinatorActFinished(MissionCoordinator.ID, failure: String?)
     case removal(PresentationAction<RemovalAlert>)
@@ -176,7 +177,7 @@ struct SidebarMissionsFeature {
   private nonisolated enum CancelID { case highlight }
 
   @Dependency(TerminalClient.self) var terminalClient
-  @Dependency(\.continuousClock) private var clock
+  @Dependency(\.continuousClock) var clock
 
   var body: some Reducer<State, Action> {
     Reduce { state, action in
@@ -285,7 +286,8 @@ struct SidebarMissionsFeature {
       case .adoption, .delegate:
         return .none
 
-      case .newMissionTapped, .newMissionOffered, .retryOffered, .newMission, .newMissionSaved:
+      case .newMissionTapped, .newMissionOffered, .retryOffered, .newMission, .newMissionSaved,
+        .newMissionStarted:
         return reduceNewMission(&state, action)
 
       case .coordinatorActTapped, .coordinatorActFinished, .removal:

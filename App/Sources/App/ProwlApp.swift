@@ -1690,6 +1690,12 @@ struct ProwlApp: App {
         store: coordination, appStore: appStore, terminalManager: terminalManager, tasks: taskHandler,
         dispatch: dispatchHandler, worktrees: worktreeHandler, missionGuard: missionGuard, resume: agentResumeHandler)
     }
+    if FeatureFlags.liveValue.missions, let missionTeam {
+      terminalManager.startMission = { [weak missionTeam] input in
+        guard let missionTeam else { throw MissionRefusal.launchEnded }
+        return try await missionTeam.start(input, context: .app)
+      }
+    }
     terminalManager.needsYou.recover = { [weak missionTeam] missionID, recovery in
       // The restore of the layout closes a pane that opens earlier.
       guard let missionTeam, await pollUntil({ appStore.state.isLaunchLayoutReady }, clock: ContinuousClock()) else {

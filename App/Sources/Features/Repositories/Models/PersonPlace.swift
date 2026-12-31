@@ -20,4 +20,13 @@ extension RepositoriesFeature.State {
       .init(id: PathPolicy.trimmingTrailingSlashes($0.location.path), name: repositoryCustomTitles[$0.id] ?? $0.name)
     }
   }
+
+  /// The worktree in which New Mission can start one Mission.
+  var newMissionWorktree: NewMissionWorktree? {
+    guard let worktree = selectedTerminalWorktree, worktree.location.localURL != nil,
+      !Repository.isCoordinatorFolder(worktree.id)
+    else { return nil }
+    return .init(
+      id: worktree.id, name: worktree.name, path: worktree.location.path, root: worktree.repositoryLocation.path)
+  }
 }
