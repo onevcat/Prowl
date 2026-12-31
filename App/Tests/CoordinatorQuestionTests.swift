@@ -206,6 +206,33 @@ struct CoordinatorQuestionTests {
     #expect(try events().last == "question.withdrawn")
   }
 
+  /// The agent ends first, and then the person closes the pane.
+  @Test func theQuestionOfAHandStartedCoordinatorGoesAwayWithItsPane() async throws {
+    let pane = try team.openAgent("outsider")
+    _ = try await startMission(from: pane)
+    try setMissions(.closed)
+    let question = try await askPerson(from: pane)
+    team.endAgent(in: pane)
+    #expect(try store.needsYou().map(\.id) == [question])
+    team.close(pane)
+    #expect(try store.needsYou().isEmpty)
+    let events = try store.database.run("SELECT kind FROM events WHERE record_id = ? ORDER BY sequence", [question])
+    #expect(events.last?.first == "question.asker_pane_closed")
+    _ = try team.resumeOutside("outsider")
+    #expect(try store.needsYou().map(\.id) == [question])
+    #expect(await answer(question) == nil)
+  }
+
+  @Test func aRemovedCoordinatorCannotAsk() async throws {
+    let (id, pane) = try await startCoordinator()
+    let agentID = try #require(team.agentID(pane))
+    try #require(team.coordinators).remove(id)
+    let resumed = try team.resumeOutside(agentID)
+    let refused = await team.run(.message(.init(kind: .question, text: "Blue or red?")), from: resumed)
+    #expect(refused.error?.message == MissionReportFailure.removedCoordinator.commandError.message)
+    #expect(try store.needsYou().isEmpty)
+  }
+
   @Test func aQuestionSurvivesARestart() async throws {
     let (id, pane) = try await startCoordinator()
     _ = try await startMission(from: pane)

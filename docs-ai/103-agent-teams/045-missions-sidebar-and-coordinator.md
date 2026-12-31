@@ -341,7 +341,7 @@ too. The coordinator is from New Mission, or it is an agent that the person star
 - **The question stays while the coordinator has its row.** When its agent is gone, the answer waits in its inbox for
   **Resume**. When the person closes the pane and no Mission is open, the row and the item go away, and a resume brings
   both back. The event `question.asker_pane_closed` records the close. **Remove** withdraws the question, and its
-  confirmation says how many questions have no answer.
+  confirmation says how many questions have no answer. A removed coordinator cannot ask again, also after a resume.
 - **A coordinator that the person started by hand** has a row only while a Mission of it is open. The row shows its
   question as above. With no row, the question is in Needs You and is answered there or in the pane, until the pane
   closes.

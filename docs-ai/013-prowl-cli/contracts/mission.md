@@ -283,7 +283,8 @@ started by hand has a row only while a Mission of it is open.
 
 When the agent is gone, the question stays open and the answer waits in its inbox for a resume. When its pane closed and
 no Mission of it is open, Needs You does not show the question until the agent is resumed. The question then has the
-event `question.asker_pane_closed`. When the person removes the row, Prowl withdraws the question.
+event `question.asker_pane_closed`. When the person removes the row, Prowl withdraws the question. If its agent
+is resumed later, a new question is refused with `MISSION_CONTEXT_REQUIRED`, because it would have no place in the app.
 
 ## `prowl mission reply <question> --text <file or -> [--from-person]`
 

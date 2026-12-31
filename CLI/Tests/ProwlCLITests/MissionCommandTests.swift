@@ -532,6 +532,12 @@ final class MissionCommandTests: XCTestCase {
     let mixed = asked.replacingOccurrences(of: #""kind":"question""#, with: #""kind":"progress""#)
     XCTAssertNotEqual(mixed, asked)
     XCTAssertFalse(try schema.validate(instance: mixed).isValid)
+    let progressed = try encoded("mission.report", MissionMessagePayload(mission: "m1"))
+    let homeless = progressed.replacingOccurrences(of: #""mission":"m1""#, with: "")
+      .replacingOccurrences(of: ",}", with: "}").replacingOccurrences(of: "{,", with: "{")
+    XCTAssertNotEqual(homeless, progressed)
+    XCTAssertNoThrow(try JSONDecoder().decode(CommandResponse.self, from: Data(homeless.utf8)))
+    XCTAssertFalse(try schema.validate(instance: homeless).isValid)
     let started = MissionStartPayload(
       mission: mission(parent: nil), brief: "b1", warnings: [.init(code: "W", message: "w")])
     for text in [
@@ -545,6 +551,8 @@ final class MissionCommandTests: XCTestCase {
       try encoded("mission.status", MissionStatusPayload(missions: [mission(parent: "a9", isGone: true)])),
       try encoded("mission.report", MissionMessagePayload(mission: "m1")),
       try encoded("mission.report", MissionMessagePayload(mission: "m1", question: question)),
+      // The question of a coordinator is in no Mission.
+      try encoded("mission.report", MissionMessagePayload(mission: nil, question: question)),
       try encoded("mission.reply", question), try encoded("inbox", InboxListPayload(items: [item, progress])),
     ] {
       XCTAssertTrue(try schema.validate(instance: text).isValid, text)

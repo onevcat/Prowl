@@ -26,6 +26,8 @@ nonisolated enum MissionReportFailure: CommandErrorConvertible, Equatable {
   case notLead
   /// The pane has no lead of an open Mission and no coordinator.
   case noAsker
+  /// The person removed the coordinator, so its question would have no place in the app.
+  case removedCoordinator
   /// A coordinator named a task of a Mission. Its question would then hold that Mission.
   case missionTask
   /// The report was not sent.
@@ -43,6 +45,10 @@ nonisolated enum MissionReportFailure: CommandErrorConvertible, Equatable {
       .init(
         code: CLIErrorCode.missionContextRequired,
         message: "Run this command in the pane of a coordinator, or of the lead of a Mission that is not closed.")
+    case .removedCoordinator:
+      .init(
+        code: CLIErrorCode.missionContextRequired,
+        message: "The person removed this coordinator, so Prowl does not show its questions. Ask in your text.")
     case .missionTask:
       .init(
         code: CLIErrorCode.invalidArgument,
@@ -427,7 +433,11 @@ extension CoordinationStore {
   }
 
   private func askingParty(at pane: UUID) throws -> (agentID: String, mission: MissionRecord?) {
-    if case .coordinator = try missionPane(at: pane), let agentID = inboxOwner(at: pane) { return (agentID, nil) }
+    if case .coordinator = try missionPane(at: pane), let agentID = inboxOwner(at: pane) {
+      // Its pane is open, so only a Remove takes away the row.
+      guard try asker(agentID: agentID)?.hasRow != false else { throw MissionReportFailure.removedCoordinator }
+      return (agentID, nil)
+    }
     do {
       return try reportingLead(at: pane)
     } catch MissionReportFailure.notLead {

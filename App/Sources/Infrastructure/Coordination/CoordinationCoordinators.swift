@@ -98,8 +98,8 @@ extension CoordinationStore {
     missionListChanged()
   }
 
-  /// The agent ended before its pane closed. The row goes away as when the pane of a live agent closes. A pane that the
-  /// agent left with a resume does not count.
+  /// The agent ended before its pane closed. The row and the questions go away as when the pane of a live agent closes.
+  /// A pane that the agent left with a resume does not count.
   func closeCoordinatorPane(_ surfaceID: UUID, pendingWrites: CoordinationPendingWrites) {
     pendingWrites.save(
       id: "coordinator-pane:" + surfaceID.uuidString, onFailure: "Could not save that the pane of a coordinator closed."
@@ -109,7 +109,7 @@ extension CoordinationStore {
           """
           UPDATE agents SET detail = ?1 WHERE state = 'gone' AND detail = ?2 AND json_extract(body, '$.last_pane') = ?3
             AND id IN (SELECT a.agent_id FROM mission_members a JOIN missions m ON m.id = a.mission_id
-              WHERE m.kind = 'coordinator' AND m.body != '')
+              WHERE m.kind = 'coordinator')
           """,
           [
             AgentRecord.GoneReason.paneClosed.rawValue, AgentRecord.GoneReason.agentExit.rawValue, surfaceID.uuidString,
