@@ -129,7 +129,8 @@ private struct ClosedMissionRowView: View {
         Menu {
           menu
         } label: {
-          Image(systemName: "ellipsis")
+          // An icon alone makes a lower button than the text next to it.
+          Text(Image(systemName: "ellipsis"))
         }
         .menuIndicator(.hidden)
         .fixedSize()
