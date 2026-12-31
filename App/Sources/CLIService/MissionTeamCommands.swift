@@ -80,6 +80,7 @@ final class MissionTeamCommands {
     }
     // Before a new worktree is made. The registration checks all of it again.
     try store.checkStart(parent: parent)
+    try checkProfiles(profiles, parent: parent)
 
     var warnings: [MissionWarning] = []
     var created: String?
@@ -90,9 +91,10 @@ final class MissionTeamCommands {
       target = try environment.resolveWorktree(pane.worktreeID).get()
     case .existing(let reference): target = try environment.resolveWorktree(reference).get()
     case .new(let request):
-      let response = await environment.createWorktree(request, context) { [store] root in
+      let response = await environment.createWorktree(request, context) { [self] root in
         do {
           try store.checkRepository(root, parent: parent)
+          try checkProfiles(profiles, parent: parent)
         } catch {
           throw Self.failure(error)
         }
@@ -118,6 +120,15 @@ final class MissionTeamCommands {
     }
   }
 
+  /// The person can limit the Profiles of a coordinator. The limit counts at each level below it.
+  private func checkProfiles(_ seats: [(seat: String, profile: AgentProfile)], parent: MissionParent) throws {
+    guard let permitted = try store.permittedProfiles(parent: parent),
+      let refused = seats.first(where: { !permitted.contains($0.profile.id.uuidString) })
+    else { return }
+    throw MissionRefusal.profileNotPermitted(
+      refused.profile.name, seat: refused.seat, permitted: environment.profiles().names(of: permitted))
+  }
+
   private func startLead(
     _ input: MissionStartInput, parent: MissionParent, seats: [(seat: String, profile: AgentProfile)],
     profile: AgentProfile,
@@ -127,6 +138,8 @@ final class MissionTeamCommands {
     guard worktree.location.localURL != nil else {
       throw CommandFailure(CLIErrorCode.invalidArgument, "A Mission cannot use a remote folder.")
     }
+    // The person can give the Mission of this parent to a different coordinator while the worktree is made.
+    try checkProfiles(seats, parent: parent)
     let reservation = try store.registerMission(
       MissionRegistration(
         id: input.id, name: input.name ?? worktree.name, worktree: worktree, parent: parent,
@@ -520,10 +533,10 @@ final class MissionTeamCommands {
   func card(context: CLICommandContext) throws -> MissionCardPayload {
     let pane = try environment.caller(context).1
     if let pane, case .coordinator(let id) = try store.missionPane(at: pane.surfaceID) {
-      let repositories = try store.inboxOwner(at: pane.surfaceID).flatMap(store.coordinator(agentID:))?.request
-        .repositories
+      let request = try store.inboxOwner(at: pane.surfaceID).flatMap(store.coordinator(agentID:))?.request
       let text = CoordinatorCard.text(
-        repositories: repositories, hasNetwork: !environment.reachesOnlyProwl(pane.surfaceID))
+        repositories: request?.repositories, profiles: request?.profiles.map(environment.profiles().names(of:)),
+        hasNetwork: !environment.reachesOnlyProwl(pane.surfaceID))
       return .init(mission: id, member: CoordinationStore.coordinatorName, text: text)
     }
     guard let pane, let member = try member(at: pane) else {

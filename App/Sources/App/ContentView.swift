@@ -113,9 +113,10 @@ struct ContentView: View {
         adoptionStore in
         MissionAdoptionView(store: adoptionStore, entries: repositoriesStore.activeAgents.entries.elements)
       }
-      .sheet(item: $repositoriesStore.scope(state: \.missions.newMission, action: \.missions.newMission)) {
-        NewMissionView(store: $0)
-      }
+      .modifier(
+        NewMissionSheet(
+          store: $repositoriesStore.scope(state: \.missions.newMission, action: \.missions.newMission))
+      )
       .alert($repositoriesStore.scope(state: \.missions.removal, action: \.missions.removal))
       .sheet(item: groupTitlePrompt) { prompt in
         GroupTitlePromptView(

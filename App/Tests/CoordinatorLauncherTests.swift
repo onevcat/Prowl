@@ -9,10 +9,10 @@ import Testing
 @MainActor
 struct CoordinatorLauncherTests {
   private func start(
-    _ team: MissionTeamFixture, text: String = "Fix the bug", repositories: [String]? = nil
+    _ team: MissionTeamFixture, text: String = "Fix the bug", repositories: [String]? = nil, profiles: [String]? = nil
   ) async throws -> NewMissionCoordinator {
     let request = NewMissionRequest(
-      text: text, profileID: team.profile.id.uuidString, repositories: repositories)
+      text: text, profileID: team.profile.id.uuidString, repositories: repositories, profiles: profiles)
     return try await #require(team.coordinators).start(request)
   }
 
@@ -90,6 +90,61 @@ struct CoordinatorLauncherTests {
     try permitted.store.checkRepository("/other", parent: .person)
   }
 
+  @Test func aLimitOfTheProfilesCountsBeforeAWorktreeIsMadeAndForEachLevel() async throws {
+    let team = try MissionTeamFixture()
+    let other = AgentProfile(name: "Other", runtime: .claude)
+    let off = AgentProfile(name: "Off", isEnabled: false, runtime: .claude)
+    team.otherProfiles = [other, off]
+    // The coordinator itself has a Profile that its Missions cannot use.
+    let id = try await start(team, profiles: [other.id.uuidString, off.id.uuidString]).id
+    let coordinator = try #require(team.openPanes.first)
+    #expect(try #require(team.launches.last?.firstText).contains("permits only these Profiles: Other. Prowl"))
+    try team.startSession(in: coordinator)
+    let place = MissionStartInput.Place.new(.init(repository: "repo", branch: "fix"))
+    let mixed = team.request(place: place, seats: ["lead": "Other", "review": "P"])
+    let refusal = await team.run(.start(mixed), from: coordinator).error
+    #expect(refusal?.code == CLIErrorCode.missionNotPermitted)
+    #expect(refusal?.message.contains("“P” of the seat review") == true)
+    #expect(refusal?.message.contains("Permitted: Other.") == true && team.createdWorktrees.isEmpty)
+    #expect(try team.store.openMissions().filter { $0.parentMissionID == id }.isEmpty)
+
+    let permitted = team.request(place: place, seats: ["lead": "Other"])
+    let mission = try await team.run(.start(permitted), from: coordinator).get(MissionStartPayload.self).mission
+    let lead = try #require(team.agentID(team.pane(of: "lead", in: mission.id)))
+    #expect(try team.store.permittedProfiles(parent: .agent(agentID: lead))?.count == 2)
+    #expect(try team.store.permittedProfiles(parent: .person) == nil)
+    let card = try await team.run(.card, from: coordinator).get(MissionCardPayload.self).text
+    #expect(card.contains("permits only these Profiles: Other. Prowl"))
+  }
+
+  @Test(arguments: [true, false])
+  func aNewParentWithADifferentLimitCountsWhileTheWorktreeIsMade(isBeforeCheck: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let other = AgentProfile(name: "Other", runtime: .claude)
+    team.otherProfiles = [other]
+    _ = try await start(team, profiles: [team.profile.id.uuidString])
+    let former = try #require(team.openPanes.last)
+    try team.startSession(in: former)
+    let place = MissionStartInput.Place.new(.init(repository: "repo", branch: "fix"))
+    let request = team.request(place: place, seats: ["lead": "P"])
+    let mission = try await team.run(.start(request), from: former).get(MissionStartPayload.self).mission.id
+    let lead = try team.pane(of: "lead", in: mission)
+    try team.startSession(in: lead)
+    _ = try await start(team, profiles: [other.id.uuidString])
+    let next = try #require(team.openPanes.last)
+    try team.startSession(in: next)
+    team.endAgent(in: former)
+
+    let adopt = { _ = try team.dispatches.adoptMission(mission, by: #require(team.agentID(next)), actor: "person") }
+    if isBeforeCheck { team.beforeCreationCheck = adopt } else { team.afterCreationCheck = adopt }
+    let launches = team.launches.count
+    let child = team.request(place: place, seats: ["lead": "P"])
+    let refusal = await team.run(.start(child), from: lead).error
+    #expect(refusal?.code == CLIErrorCode.missionNotPermitted && refusal?.message.contains("Permitted: Other.") == true)
+    #expect(team.createdWorktrees.count == (isBeforeCheck ? 1 : 2) && team.launches.count == launches)
+    #expect(try team.store.openMissions().filter { $0.parentMissionID == mission }.isEmpty)
+  }
+
   @Test(arguments: [MissionTeamFixture.Fault.prepare, .launch, .noRecord])
   func aFailedStartKeepsTheRequestForTheNextOne(_ fault: MissionTeamFixture.Fault) async throws {
     let team = try MissionTeamFixture()
@@ -147,7 +202,7 @@ struct CoordinatorLauncherTests {
   @Test func aRestartOfTheAppKeepsTheRowOfAStartAndOfARunningCoordinator() async throws {
     let team = try MissionTeamFixture()
     let starting = try await start(team).id
-    let running = try await start(team, repositories: ["/a"]).id
+    let running = try await start(team, repositories: ["/a"], profiles: ["p"]).id
     try team.startSession(in: #require(team.openPanes.last))
     try team.restart()
     let rows = try team.store.newMissionCoordinators()
@@ -155,6 +210,7 @@ struct CoordinatorLauncherTests {
     #expect(rows.map(\.state) == [.interrupted, .running])
     #expect(rows[0].failure == .quit && rows[0].request.text == "Fix the bug")
     #expect(rows[1].request.repositories == ["/a"] && rows[1].agentID != nil)
+    #expect(rows[1].request.profiles == ["p"] && rows[0].request.profiles == nil)
     #expect(try await #require(team.coordinators).retry(starting).state == .starting)
   }
 

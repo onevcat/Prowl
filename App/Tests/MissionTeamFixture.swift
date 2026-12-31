@@ -21,6 +21,9 @@ final class MissionTeamFixture {
   private var missionGuard: MissionCommandGuard?
   private(set) var worktrees: [Worktree] = []
   let profile: AgentProfile
+  var otherProfiles: [AgentProfile] = []
+  var beforeCreationCheck: (() throws -> Void)?
+  var afterCreationCheck: (() throws -> Void)?
 
   let person = UUID()
   let clock = TestClock()
@@ -361,7 +364,7 @@ final class MissionTeamFixture {
     CoordinatorLauncher(
       store: store, pendingWrites: dispatches.pendingWrites,
       environment: .init(
-        profiles: { [unowned self] in [profile] }, folder: { [unowned self] in target(worktrees[0]) },
+        profiles: { [unowned self] in [profile] + otherProfiles }, folder: { [unowned self] in target(worktrees[0]) },
         launch: launchEnvironment(), closePane: { [unowned self] in close($0) },
         isResuming: { [unowned self] in isResuming($0) }))
   }
@@ -432,7 +435,7 @@ final class MissionTeamFixture {
       launcher: MissionLauncher(store: store, tasks: dispatches, queue: queue, environment: launchEnvironment()),
       environment: .init(
         caller: { (try missionGuard.caller($0), resolveCaller($0)) },
-        profiles: { [unowned self] in [profile] },
+        profiles: { [unowned self] in [profile] + otherProfiles },
         resolveWorktree: { [unowned self] reference in
           worktrees.first { [$0.id, $0.name, $0.location.path].contains(reference) || $0.id.hasPrefix(reference) }
             .map { .success(target($0)) } ?? .failure(.notFound(reference))
@@ -668,7 +671,9 @@ final class MissionTeamFixture {
 
   private func makeNewWorktree(_ check: (_ root: String) throws -> Void) -> CommandResponse {
     do {
+      try beforeCreationCheck?()
       try check(repository)
+      try afterCreationCheck?()
       let worktree = try makeWorktree("new-\(createdWorktrees.count)")
       worktrees.append(worktree)
       createdWorktrees.append(worktree.location.path)

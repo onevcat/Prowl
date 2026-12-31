@@ -1,6 +1,6 @@
 import ComposableArchitecture
 import DependenciesTestSupport
-import Foundation
+import SwiftUI
 import Testing
 
 @testable import Prowl
@@ -226,6 +226,73 @@ struct NewMissionFeatureTests {
     await store.send(.newMission(.presented(.startTapped)))
     await store.receive(\.newMission.presented.refused)
     #expect(store.state.newMission?.showsOptions == true)
+  }
+
+  @Test func eachProfileIsPermittedUntilThePersonRemovesOne() async {
+    setProfiles([Self.claude, Self.codex])
+    let store = TestStore(initialState: NewMissionFeature.State(repositories: [], text: "Fix it")) {
+      NewMissionFeature()
+    }
+    store.exhaustivity = .off
+    #expect(store.state.request?.profiles == nil && store.state.codexProfiles == [Self.codex])
+    await store.send(.missionProfileToggled(Self.codex.id))
+    #expect(store.state.request?.profiles == [Self.claude.id.uuidString] && store.state.codexProfiles.isEmpty)
+    // A Profile that the person adds now needs a check mark.
+    let new = AgentProfile(name: "New", runtime: .claude)
+    setProfiles([Self.claude, Self.codex, new])
+    #expect(!store.state.isPermitted(new))
+    await store.send(.missionProfileToggled(new.id))
+    // All of them are the same as no limit.
+    await store.send(.missionProfileToggled(Self.codex.id))
+    #expect(store.state.permittedProfiles == nil)
+    for profile in [Self.claude, Self.codex, new] { await store.send(.missionProfileToggled(profile.id)) }
+    #expect(store.state.hasNoProfile && !store.state.canStart)
+  }
+
+  @Test func theNetworkOfTheCoordinatorCountsAlsoWhenItsMissionsCannotUseItsProfile() {
+    setProfiles([Self.claude, Self.codex])
+    var form = NewMissionFeature.State(repositories: [], text: "Fix it")
+    form.permittedProfiles = [Self.claude.id]
+    form.chosenProfileID = Self.codex.id
+    #expect(form.codexProfiles == [Self.codex] && form.request?.profiles == [Self.claude.id.uuidString])
+    // The form says that this Profile is used all the same.
+    #expect(form.coordinatorOutsideLimit == Self.codex)
+    form.chosenProfileID = Self.claude.id
+    #expect(form.codexProfiles.isEmpty && form.coordinatorOutsideLimit == nil)
+    form.permittedProfiles = []
+    #expect(form.hasNoProfile && form.coordinatorOutsideLimit == nil)
+    form.permittedProfiles = nil
+    #expect(form.codexProfiles == [Self.codex])
+  }
+
+  @Test func aListThatIsTooLongEndsInTheMiddleOfARow() {
+    #expect(NewMissionView.listHeight(rows: [21, 21]) == 58)
+    let height = NewMissionView.listHeight(rows: Array(repeating: 21, count: 9))
+    #expect(height <= 150 && (height - 8).truncatingRemainder(dividingBy: 21) == 10.5)
+  }
+
+  @Test func theFormIsNeverHigherThanTheWindow() {
+    setProfiles([Self.claude, Self.codex])
+    var form = NewMissionFeature.State(repositories: Self.repositories, text: "Fix it")
+    form.showsOptions = true
+    let store = Store(initialState: form) { NewMissionFeature() }
+    let full = NSHostingView(rootView: NewMissionView(store: store)).fittingSize.height
+    #expect(full > 400)
+    #expect(NSHostingView(rootView: NewMissionView(store: store, maximumHeight: 400)).fittingSize.height == 400)
+    #expect(NSHostingView(rootView: NewMissionView(store: store, maximumHeight: 2_000)).fittingSize.height == full)
+  }
+
+  @Test func aRetryKeepsTheLimitOfTheProfiles() {
+    setProfiles([Self.claude, Self.codex])
+    let request = NewMissionRequest(
+      text: "Fix it", profileID: Self.codex.id.uuidString, profiles: [Self.claude.id.uuidString])
+    let form = NewMissionFeature.State(repositories: [], retrying: "c", request)
+    #expect(form.isPermitted(Self.claude) && !form.isPermitted(Self.codex) && form.profile == Self.codex)
+    #expect(form.request == request && !form.showsOptions)
+    // The permitted one is gone. This must not permit each other one.
+    setProfiles([Self.codex])
+    let empty = NewMissionFeature.State(repositories: [], retrying: "c", request)
+    #expect(empty.hasNoProfile && empty.showsOptions && empty.request == nil)
   }
 
   // MARK: - One Mission in the current worktree

@@ -7,8 +7,11 @@ nonisolated enum CoordinatorCard {
     case beforeRequest, apart
   }
 
-  /// `repositories`: the roots in which its Missions can work. Nil: each repository.
-  static func text(_ place: Place = .apart, repositories: [String]? = nil, hasNetwork: Bool = true) -> String {
+  /// `repositories`: the roots in which its Missions can work. `profiles`: the names of the Profiles that they can use.
+  /// Nil: each of them.
+  static func text(
+    _ place: Place = .apart, repositories: [String]? = nil, profiles: [String]? = nil, hasNetwork: Bool = true
+  ) -> String {
     let request = place == .beforeRequest ? "the request below" : "the request of the person"
     var lines = [
       "You are the coordinator of the person's Prowl app. You do not change code yourself. Split \(request) into "
@@ -23,8 +26,15 @@ nonisolated enum CoordinatorCard {
           + "other one. When the request needs a different repository, do the parts that you can do. Tell the person "
           + "which repository you need and for what. Do not try to go around the limit.")
     }
+    lines.append(
+      "2. Profiles: run `prowl profiles list`, and use the names exactly as it shows them. Choose the model and the "
+        + "effort by the size of the work. In your report, say in a few words why a team has more than its lead.")
+    if let profiles {
+      lines.append(
+        "   The person permits only these Profiles: \(profiles.joined(separator: ", ")). Prowl refuses each other one, "
+          + "also for the Missions of your leads. When none of them can do a part, tell the person.")
+    }
     lines += [
-      "2. Profiles: run `prowl profiles list`, and use the names exactly as it shows them.",
       "3. For each separate piece of work run `prowl mission start --adhoc --seat \"lead=<profile>\" "
         + "--seat \"<name>=<profile>\" --new-worktree <repository> --branch <name> --name \"<short name>\" --brief -` "
         + "with the brief in a heredoc (`<<'EOF'`). Run each `prowl` command alone, not after `cd`, `&&` or a pipe, "

@@ -204,6 +204,20 @@ socket values of [below](#commands-without-a-question), by the check of the laun
   visible above the notice for this reason. A retry does not offer this place, because its row is that
   of a coordinator.
 - The repositories are a real limit: `mission start` refuses a different one, also for a child Mission.
+- **The Missions can use:** all enabled Profiles, all selected. This is no limit, and a Profile that the person adds later
+  is permitted too. When the person removes a check mark, the coordinator can use only the selected ones. With none, Start
+  is disabled. onevcat, 2026-12-30: 「这里的 UI，默认都勾上吧」, because an empty list that permits everything is the
+  opposite of what a person expects.
+- This is a real limit too. `mission start` refuses a different Profile before it makes a worktree, for each seat and
+  also for a child Mission, and names the seat and the permitted Profiles. The request of the coordinator keeps the limit,
+  so a restart and Edit and Retry have it. A Profile that is new since then stays without a check mark. The Profile of the
+  coordinator itself does not need to be one of them. The form then says that the coordinator still uses it.
+- The next form has all Profiles selected again, because the limit is for one request. The form keeps the Profile of the
+  coordinator.
+- The form is never higher than the window. Its content scrolls, and the buttons with the reasons that stop a start stay
+  visible. A list that is too long ends in the middle of a row.
+- The card of the coordinator does not forbid a model or a size of team. It says: choose the model and the effort by the
+  size of the work, and say in the report why a team has more than its lead.
 
 While all Missions are paused, Start is disabled and the sheet offers **Resume All**, because a start is refused then
 ([038](038-mission-pause.md)). The app keeps the text when the sheet closes without a start.
@@ -354,7 +368,7 @@ must think of it; the second run shows the result.
 ```text
 You are the coordinator of the person's Prowl app. You do not change code yourself. Split the request below into Missions, and let their teams do the work.
 1. Repositories: run `prowl worktree list` first and choose from it where the work starts. Do not search the disk. Never change a main checkout directly. If you cannot tell which repository is meant, ask the person before you start.
-2. Profiles: run `prowl profiles list`, and use the names exactly as it shows them.
+2. Profiles: run `prowl profiles list`, and use the names exactly as it shows them. Choose the model and the effort by the size of the work. In your report, say in a few words why a team has more than its lead.
 3. For each separate piece of work run `prowl mission start --adhoc --seat "lead=<profile>" --seat "<name>=<profile>" --new-worktree <repository> --branch <name> --name "<short name>" --brief -` with the brief in a heredoc (`<<'EOF'`). Run each `prowl` command alone, not after `cd`, `&&` or a pipe, or your runtime can stop and ask the person. Give a team more than the lead when the work has parts, or needs a review by a different model. The brief says the goal, the limits, and what to check. It also says to commit the work on the branch. Do not write what to do when a commit fails: the rules of the team say it.
 4. Then tell the person in a few lines what you started and what starts later, and end your turn. Never poll or wait in a loop. Prowl types a line into your pane when a Mission has a result or a question.
 5. A result is only a claim, and an accept is final. Before you accept it, read the changes in its worktree yourself (`git -C <worktree>` with `status`, `diff` or `log -p`) and compare them with each point of the brief. Return the result with a reason when nothing changed, when a point is missing, or when it does not say what was checked. Changes with no commit are no reason to return it when the lead said why. Never commit them yourself. When a later Mission needs an earlier one, start it after you accepted the earlier one. After each accepted result, read the request again and start the parts that have no Mission yet.
