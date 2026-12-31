@@ -123,6 +123,23 @@ struct MissionPageTests {
     #expect(try row("m", blocked, isLeadWorking: true).rank == .needsYou)
   }
 
+  /// The reason stays, because the marks and the tooltips of the other places use it.
+  @Test(arguments: [new, done]) func aPlannedCloseIsFirstInTheRowAndChangesNothingElse(_ facts: MissionFacts) throws {
+    let plain = try row("m", facts)
+    var planned = plain
+    let date = Date(timeIntervalSinceReferenceDate: 0)
+    planned.closeNotice = .init(closeAt: date, blockedReason: nil, timerID: UUID())
+    let day = date.formatted(.dateTime.month(.abbreviated).day())
+    #expect(planned.pageReason == "Closes on \(day). " + plain.reason)
+    #expect(planned.reason == plain.reason && planned.rank == plain.rank && planned.place == plain.place)
+    // The date is only the next check.
+    planned.closeNotice = .init(closeAt: date, blockedReason: "It has local commits.", timerID: UUID())
+    #expect(planned.pageReason == "Kept open. It has local commits. " + plain.reason)
+    // A narrow row cuts the reason.
+    let help = try #require(planned.closeNotice?.help)
+    #expect(help.hasPrefix("It has local commits. Prowl tries to close this Mission again"))
+  }
+
   /// A start that needs the person counts in the mark of the tab, as each other one.
   @Test func aNewStartIsFirstUntilItNeedsThePerson() throws {
     let page = MissionPage(

@@ -33,6 +33,8 @@ final class WorktreeTerminalManager {
   @ObservationIgnored let missionList: MissionList
   /// Starts the coordinators of New Mission (docs-ai 103.045). Nil while Missions are off.
   @ObservationIgnored var coordinators: CoordinatorLauncher?
+  /// Starts a Mission of the person. Nil while Missions are off.
+  @ObservationIgnored var startMission: (@MainActor (MissionStartInput) async throws -> MissionStartPayload)?
   @ObservationIgnored let commandFocus = CommandFocus()
   /// Durable records of the agents launched from a Profile (docs-ai 103 A6a).
   @ObservationIgnored let agentRecords: AgentRecordBook
@@ -158,7 +160,10 @@ final class WorktreeTerminalManager {
       emit(.missionsChanged($0, coordinators: missionList.coordinators))
       emitNotificationIndicatorCountIfNeeded()
     }
-    missions?.missionListChanged = { [weak self] in self?.refreshMissionPauseCommands() }
+    missions?.missionListChanged = { [weak self] in
+      self?.refreshMissionPauseCommands()
+      self?.agentRecords.dropReleasedAgents()
+    }
     missions?.pausesChanged = { [weak self] in
       self?.refreshMissionPauseCommands()
       Task { [weak self] in await self?.heldMessages.flushAll() }
@@ -247,6 +252,7 @@ final class WorktreeTerminalManager {
       let preparation = await AgentManagedHookPreparer.prepare(
         plan: context.request.plan,
         inheritedCWD: context.inheritedCWD,
+        gitWorktree: request.gitWorktree,
         resources: resources,
         codexShellEnvironment: codexShellEnvironment,
         codexConfigReadProcess: codexConfigReadProcess,
@@ -619,6 +625,8 @@ final class WorktreeTerminalManager {
       setNotificationsEnabled(enabled)
     case .setCommandFinishedNotification(let enabled, let threshold):
       setCommandFinishedNotification(enabled: enabled, threshold: threshold)
+    case .setOffersMissionCloseNotices(let offersNotices):
+      missionList.setOffersCloseNotices(offersNotices)
     case .setRemoteAgentDetection(let consent):
       remoteAgentDetectionConsent = consent
       for state in states.values {
@@ -2123,6 +2131,12 @@ final class WorktreeTerminalManager {
     var skippedWorktreeIDs: Set<Worktree.ID> = []
 
     for snapshot in payload.worktrees {
+      // A coordinator continues in a new tab, and a click on its row is the only way to this folder. A restored shell
+      // would stay there for good.
+      guard !Repository.isCoordinatorFolder(snapshot.worktreeID) else {
+        skippedWorktreeIDs.insert(snapshot.worktreeID)
+        continue
+      }
       // A remote folder restores when its terminals first open (`pendingLayoutSnapshot`), so
       // launch opens no burst of connections and an unreachable host never drops the local
       // layout. Until a remote pane starts, its saved layout stays in the save (docs-ai 084 C5).

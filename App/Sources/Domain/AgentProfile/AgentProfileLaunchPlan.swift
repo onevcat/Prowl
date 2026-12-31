@@ -450,19 +450,23 @@ nonisolated struct AgentProfileLaunchRequest: Equatable, Sendable {
   let workingDirectoryOverride: URL?
   let inheritanceAnchor: UUID?
   let title: String?
+  /// The worktree of a Mission member, in which it can commit (docs-ai 103.045). Nil for each other launch.
+  let gitWorktree: URL?
 
   init(
     plan: AgentProfileLaunchPlan,
     placement: Placement,
     workingDirectoryOverride: URL? = nil,
     inheritanceAnchor: UUID? = nil,
-    title: String? = nil
+    title: String? = nil,
+    gitWorktree: URL? = nil
   ) {
     self.plan = plan
     self.placement = placement
     self.workingDirectoryOverride = workingDirectoryOverride
     self.inheritanceAnchor = inheritanceAnchor
     self.title = title
+    self.gitWorktree = gitWorktree
   }
 }
 
@@ -495,7 +499,8 @@ nonisolated struct FrozenAgentProfileLaunchContext: Equatable, Sendable {
         placement: request.placement,
         workingDirectoryOverride: request.workingDirectoryOverride,
         inheritanceAnchor: request.inheritanceAnchor,
-        title: request.title
+        title: request.title,
+        gitWorktree: request.gitWorktree
       ),
       inheritedCWD: inheritedCWD,
       anchorSurfaceID: anchorSurfaceID,

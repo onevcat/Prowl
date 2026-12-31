@@ -43,7 +43,10 @@ struct StoppedAgentsNoticeTests {
     // The next launch does not count them again, although the records are still gone.
     let next = try CoordinationStore(baseDirectory: root)
     #expect(AgentRecordBook(store: next).stoppedAgents.isEmpty)
-    #expect(try next.agents(state: .gone).count == 3)
+    let gone = try next.agents(state: .gone)
+    #expect(gone.count == 3)
+    // An agent with no Mission: a read that fails would also leave it in the list.
+    #expect(try gone.allSatisfy { try !next.isReleased(agentID: $0.id) })
     // A second instance reads no records.
     #expect(AgentRecordBook(store: nil).stoppedAgents.isEmpty)
   }

@@ -430,7 +430,10 @@ struct NeedsYouFeatureTests {
     }
     let (old, new) = (Self.item(.question(.judgment), id: "old"), Self.item(.question(.approval)))
     await store.send(.terminalEvent(.needsYouChanged([old, new], new: [new])))
-    await store.receive(\.needsYou.itemsChanged) { $0.needsYou.items = [old, new] }
+    await store.receive(\.needsYou.itemsChanged) {
+      $0.needsYou.items = [old, new]
+      $0.repositories.missions.setCurrentIDs(["m"])
+    }
     await store.send(
       .terminalEvent(.missionNotice(.init(kind: .noResult, missionName: "Work", agentID: "lead"))))
     await store.finish()

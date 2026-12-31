@@ -606,6 +606,9 @@ struct AppFeature {
             await terminalClient.send(.setRemoteAgentDetection(settings.remoteAgentDetection))
           },
           .run { _ in
+            await terminalClient.send(.setOffersMissionCloseNotices(settings.showSidebarMissions))
+          },
+          .run { _ in
             await terminalClient.send(
               .setCommandFinishedNotification(
                 enabled: settings.commandFinishedNotificationEnabled,
@@ -1403,6 +1406,12 @@ struct AppFeature {
     }
     Scope(state: \.needsYou, action: \.needsYou) {
       NeedsYouFeature()
+    }
+    Reduce<State, Action> { state, action in
+      guard case .needsYou = action else { return .none }
+      let ids = state.needsYou.currentMissionIDs
+      if ids != state.repositories.missions.currentIDs { state.repositories.missions.setCurrentIDs(ids) }
+      return .none
     }
     Reduce<State, Action> { state, action in
       // Badge sync must observe the state WorkflowRunsFeature just reduced — running it in

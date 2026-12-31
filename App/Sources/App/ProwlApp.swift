@@ -575,9 +575,8 @@ struct ProwlApp: App {
       openPane: { surfaceID in
         terminalManager.pane(at: surfaceID)
       },
-      markMissionSeen: { missionID in
-        terminalManager.missionList.markSeen(missionID)
-      },
+      markMissionSeen: { terminalManager.missionList.markSeen($0) },
+      keepMissionOpen: { terminalManager.missionList.keepOpen($0, notice: $1) },
       recoverMission: { missionID, recovery in
         await terminalManager.needsYou.recover(missionID, recovery)
       },
@@ -1675,7 +1674,7 @@ struct ProwlApp: App {
       #if DEBUG
         MissionTimerPlayback.start(terminalManager.missionList)
       #endif
-      terminalManager.missionList.start()
+      terminalManager.missionList.start(offersCloseNotices: appStore.state.settings.showSidebarMissions)
     }
     if FeatureFlags.liveValue.missions, let coordination {
       let coordinators = makeCoordinatorLauncher(
@@ -1690,6 +1689,12 @@ struct ProwlApp: App {
       makeMissionTeam(
         store: coordination, appStore: appStore, terminalManager: terminalManager, tasks: taskHandler,
         dispatch: dispatchHandler, worktrees: worktreeHandler, missionGuard: missionGuard, resume: agentResumeHandler)
+    }
+    if FeatureFlags.liveValue.missions, let missionTeam {
+      terminalManager.startMission = { [weak missionTeam] input in
+        guard let missionTeam else { throw MissionRefusal.launchEnded }
+        return try await missionTeam.start(input, context: .app)
+      }
     }
     terminalManager.needsYou.recover = { [weak missionTeam] missionID, recovery in
       // The restore of the layout closes a pane that opens earlier.
@@ -2301,7 +2306,8 @@ struct ProwlApp: App {
       plan: plan,
       placement: placement,
       workingDirectoryOverride: request.path.map { URL(fileURLWithPath: $0, isDirectory: true) },
-      title: request.profile.name
+      title: request.profile.name,
+      gitWorktree: request.gitWorktreePath.map { URL(fileURLWithPath: $0, isDirectory: true) }
     )
     switch await terminalManager.prepareAgentProfileLaunch(launchRequest, in: worktree) {
     case .failure(let error):

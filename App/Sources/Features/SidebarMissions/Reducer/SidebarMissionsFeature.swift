@@ -28,6 +28,9 @@ struct SidebarMissionsFeature {
     /// The rows in the order of the screen.
     private(set) var page: MissionPage
     private(set) var marks: [Worktree.ID: MissionWorktreeMark]
+    /// The Missions that Needs You does not have in its section for old results. It does not move an item while the
+    /// person uses it, so the row must stay too.
+    private(set) var currentIDs: Set<MissionRow.ID> = []
     /// The pointer moves above the list, so no row changes its place.
     var isOrderHeld = false
     /// The row whose text field has the focus. It must not move, and the hotkeys of the sidebar are off.
@@ -44,6 +47,9 @@ struct SidebarMissionsFeature {
     var recovering: Set<MissionRow.ID> = []
     /// Why the last click did not bring the lead back.
     var failures: [MissionRow.ID: String] = [:]
+    /// The planned closes that the last click did not postpone, by the ID of their timer. A row can lose its notice for
+    /// a moment, and then the same plan comes back.
+    var keepOpenFailures: [MissionRow.ID: UUID] = [:]
     @Presents var adoption: MissionAdoptionFeature.State?
     @Presents var newMission: NewMissionFeature.State?
     /// The text of a form that closed without a start.
@@ -64,6 +70,16 @@ struct SidebarMissionsFeature {
     var isVisible: Bool { isOn && showsMissions }
     var isWriting: Bool { writingID != nil }
 
+    func failure(of row: MissionRow) -> String? {
+      var messages = [failures[row.id]].compactMap(\.self)
+      if let timerID = row.closeNotice?.timerID, keepOpenFailures[row.id] == timerID {
+        messages.append(
+          String(
+            localized: "Prowl could not save the new time, so it can still close this Mission as planned. Try again."))
+      }
+      return messages.isEmpty ? nil : messages.joined(separator: " ")
+    }
+
     func mark(in worktreeID: Worktree.ID) -> MissionWorktreeMark? {
       isVisible ? marks[PathPolicy.trimmingTrailingSlashes(worktreeID)] : nil
     }
@@ -76,14 +92,34 @@ struct SidebarMissionsFeature {
     mutating func update(_ rows: [MissionRow], coordinators: [MissionCoordinator]) {
       (self.rows, self.coordinators) = (rows, coordinators)
       if !isOn { isOn = true }
-      let marks = MissionWorktreeMark.marks(for: rows)
-      if marks != self.marks { self.marks = marks }
+      markWorktrees()
       if let writingID, !rows.contains(where: { $0.id == writingID }) { self.writingID = nil }
       sort()
     }
 
+    mutating func setCurrentIDs(_ ids: Set<MissionRow.ID>) {
+      guard currentIDs != ids else { return }
+      currentIDs = ids
+      guard rows.contains(where: \.isQuiet) else { return }
+      markWorktrees()
+      sort()
+    }
+
+    private var shownRows: [MissionRow] {
+      rows.map { row in
+        var row = row
+        if currentIDs.contains(row.id) { row.isQuiet = false }
+        return row
+      }
+    }
+
+    private mutating func markWorktrees() {
+      let marks = MissionWorktreeMark.marks(for: shownRows)
+      if marks != self.marks { self.marks = marks }
+    }
+
     mutating func sort() {
-      let new = MissionPage(missions: rows, coordinators: coordinators)
+      let new = MissionPage(missions: shownRows, coordinators: coordinators)
       page = isOrderHeld || isWriting ? new.keepingOrder(of: page) : new
     }
 
@@ -110,14 +146,18 @@ struct SidebarMissionsFeature {
     case agentTapped(AgentPane)
     case recoveryTapped(MissionRow.ID, MissionRecovery)
     case recoveryFinished(MissionRow.ID, failure: String?)
+    /// With the notice that the person saw.
+    case keepOpenTapped(MissionRow.ID, MissionCloseNotice)
+    case keepOpenFinished(MissionRow.ID, timerID: UUID, MissionKeepOpenResult)
     case newParentTapped(MissionRow.ID)
     case adoptionOffered(MissionAdoptionOffer)
     case adoption(PresentationAction<MissionAdoptionFeature.Action>)
     case newMissionTapped
-    case newMissionOffered([NewMissionRepository], retrying: MissionCoordinator.ID?)
+    case newMissionOffered([NewMissionRepository], NewMissionWorktree?, retrying: MissionCoordinator.ID?)
     case retryOffered(MissionCoordinator.ID, NewMissionRequest, [NewMissionRepository])
     case newMission(PresentationAction<NewMissionFeature.Action>)
     case newMissionSaved(NewMissionRequest, retrying: MissionCoordinator.ID?, start: Int)
+    case newMissionStarted(NewMissionLead, AgentPane?)
     case coordinatorActTapped(MissionCoordinator.ID, MissionCoordinatorAction)
     case coordinatorActFinished(MissionCoordinator.ID, failure: String?)
     case removal(PresentationAction<RemovalAlert>)
@@ -137,7 +177,7 @@ struct SidebarMissionsFeature {
   private nonisolated enum CancelID { case highlight }
 
   @Dependency(TerminalClient.self) var terminalClient
-  @Dependency(\.continuousClock) private var clock
+  @Dependency(\.continuousClock) var clock
 
   var body: some Reducer<State, Action> {
     Reduce { state, action in
@@ -151,6 +191,9 @@ struct SidebarMissionsFeature {
         state.failures = state.failures.filter { id, _ in
           rows.contains { $0.id == id && !$0.recoveries.isEmpty }
             || coordinators.contains { $0.id == id && !$0.actions.isEmpty }
+        }
+        state.keepOpenFailures = state.keepOpenFailures.filter { id, timerID in
+          rows.contains { $0.id == id && ($0.closeNotice?.timerID ?? timerID) == timerID }
         }
         return .none
 
@@ -217,6 +260,18 @@ struct SidebarMissionsFeature {
         state.failures[id] = failure
         return .none
 
+      case .keepOpenTapped(let id, let notice):
+        state.keepOpenFailures[id] = nil
+        return .run { send in
+          let result = await terminalClient.keepMissionOpen(id, notice)
+          await send(.keepOpenFinished(id, timerID: notice.timerID, result))
+        }
+
+      case .keepOpenFinished(let id, let timerID, let result):
+        guard result == .retry, state.rows.contains(where: { $0.id == id }) else { return .none }
+        state.keepOpenFailures[id] = timerID
+        return .none
+
       case .newParentTapped(let id):
         guard state.rows.first(where: { $0.id == id })?.isParentGone == true else { return .none }
         return .run { send in
@@ -231,7 +286,8 @@ struct SidebarMissionsFeature {
       case .adoption, .delegate:
         return .none
 
-      case .newMissionTapped, .newMissionOffered, .retryOffered, .newMission, .newMissionSaved:
+      case .newMissionTapped, .newMissionOffered, .retryOffered, .newMission, .newMissionSaved,
+        .newMissionStarted:
         return reduceNewMission(&state, action)
 
       case .coordinatorActTapped, .coordinatorActFinished, .removal:

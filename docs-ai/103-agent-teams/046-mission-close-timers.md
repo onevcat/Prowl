@@ -17,9 +17,12 @@ of the existing sidebar changes.
   in `closeTimer`, an optional part of the Mission body. No schema change or new event is necessary. This is a
   local observation, not a snapshot for an action: it must not break a batch of edits. A different version starts
   a new interval. Pending writes or a failed read cannot make a timer due.
-- At 48 hours, `MissionRow.closeNotice` can supply `closeAt` and, later, a reason that stops the close. B16 enables
-  this with `MissionList.start(offersCloseNotices: true)` when the row can display the notice. Until then the app
-  saves the idle start but offers no notice and cannot reach the due state. No view callback is necessary.
+- At 48 hours, `MissionRow.closeNotice` can supply `closeAt` and, later, a reason that stops the close. The app offers
+  it while **Show Missions in the sidebar** is on (`MissionList.setOffersCloseNotices(_:)`). While the setting is off, no
+  row can display the notice. Then the app saves the idle start and the time already offered, but offers no notice and
+  cannot reach the due state, so no Mission closes because it was idle for three days. The
+  [close after a merge](048-mission-close-after-merge.md) is a different path. It does not read this setting. No view
+  callback is necessary.
 - The row does not need a live countdown. One wake serves the list. The app measures the time it can offer the
   notice with uptime and saves the elapsed duration every ten minutes and on a normal quit. A new process starts
   with the saved duration, not the deadline of the last process. A change to the system date cannot supply time
@@ -53,9 +56,12 @@ line cannot start a check. The private Debug fixture can enable the line data wi
 
 ## Why a Mission stays open
 
-Work or input invalidates the interval. A pause, interruption or unaccepted result prevents a close. A failed
-read or a pending write is never proof of safety. The shared check also protects members that are starting,
-workflows, child Missions, tasks, questions, gates and protected panes, including recent input.
+Work or input invalidates the interval. A pause, interruption or unaccepted result prevents a close. A pause of
+the Mission or of all Missions also removes its timer, with the reason of the last check: the person did
+something, so the three days start again when the pause ends. This is different from the setting of the sidebar,
+which keeps the time already counted. A failed read or a pending write is never proof of safety. The shared check
+also protects members that are starting, workflows, child Missions, tasks, questions, gates and protected panes,
+including recent input.
 
 For a plan that is still due, keep the reason and the next check together in the timer. The next check is
 24 hours later, even across a restart. The row can show `blockedReason` and still offer postponement. Do not

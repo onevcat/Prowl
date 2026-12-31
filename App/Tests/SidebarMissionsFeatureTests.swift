@@ -418,6 +418,45 @@ struct SidebarMissionsFeatureTests {
     }
   }
 
+  /// Needs You does not move a result to Older Results while the person uses it, so its row must not move either.
+  @Test func aRowBecomesOldTogetherWithItsItemInNeedsYou() async throws {
+    var rows = [try Self.row("a", .init(items: [.result])), try Self.row("b", .init(items: [.result]))]
+    var items = ["a", "b"].map {
+      NeedsYouItem(
+        id: $0, kind: .result(.succeeded), time: .now, missionID: $0, agentID: "lead",
+        task: .init(id: $0, assignment: 1, submission: 1), text: "Text")
+    }
+    let version = items[1].version
+    var state = AppFeature.State(repositories: .init())
+    state.repositories.missions = .init(rows: rows)
+    let store = TestStore(initialState: state) { AppFeature() }
+    store.exhaustivity = .off
+    var missions: SidebarMissionsFeature.State { store.state.repositories.missions }
+    func ranks() -> [String: MissionRank] {
+      missions.page.groups.reduce(into: [:]) { ranks, group in
+        if case .mission(let row) = group.root { ranks[row.id] = row.rank }
+      }
+    }
+    await store.send(.needsYou(.itemsChanged(items)))
+    await store.send(.needsYou(.writingStarted(version: version)))
+    for index in rows.indices { (rows[index].isQuiet, items[index].isQuiet) = (true, true) }
+    // The two lists come one after the other.
+    await store.send(.repositories(.missions(.rowsChanged(rows))))
+    await store.send(.needsYou(.itemsChanged(items)))
+    #expect(ranks() == ["a": .oldResult, "b": .needsYou])
+    #expect(missions.page.rowIDs == ["b", "a"] && missions.page.tabMark == .needsPerson(1))
+    #expect(missions.marks.values.map(\.rank) == [.needsYou])
+
+    await store.send(.needsYou(.writingEnded(version: version)))
+    await store.send(.needsYou(.popoverClosed))
+    #expect(ranks() == ["a": .oldResult, "b": .oldResult])
+    #expect(missions.page.tabMark == nil)
+    // An old result stays old when the person opens its field.
+    await store.send(.needsYou(.writingStarted(version: version)))
+    await store.send(.needsYou(.itemsChanged(items)))
+    #expect(ranks()["b"] == .oldResult)
+  }
+
   // MARK: - A lead or a parent that is gone
 
   private static func lost(_ id: String = "a", isParentGone: Bool = false) throws -> MissionRow {
@@ -469,6 +508,65 @@ struct SidebarMissionsFeatureTests {
     #expect(store.state.failures.isEmpty)
   }
 
+  private static func planned(_ timerID: UUID = UUID(), blockedReason: String? = nil) throws -> MissionRow {
+    var row = try row("a", completed)
+    row.closeNotice = .init(
+      closeAt: Date(timeIntervalSinceReferenceDate: 0), blockedReason: blockedReason, timerID: timerID)
+    return row
+  }
+
+  /// Only a time that was not saved needs the person. The row shows the other results itself.
+  @Test func keepOpenSendsTheNoticeOfTheRowAndSaysWhenItWasNotSaved() async throws {
+    let row = try Self.planned()
+    let notice = try #require(row.closeNotice)
+    let (calls, results) = (LockIsolated<[MissionCloseNotice]>([]), LockIsolated([MissionKeepOpenResult]()))
+    let store = makeStore([row])
+    store.dependencies[TerminalClient.self].keepMissionOpen = { _, notice in
+      calls.withValue { $0.append(notice) }
+      return results.withValue { $0.removeFirst() }
+    }
+    store.exhaustivity = .off
+    for result in [MissionKeepOpenResult.retry, .stale, .retry, .postponed] {
+      results.setValue([result])
+      await store.send(.keepOpenTapped("a", notice))
+      await store.receive(\.keepOpenFinished)
+      #expect((store.state.failure(of: row) != nil) == (result == .retry))
+    }
+    #expect(calls.value == Array(repeating: notice, count: 4))
+  }
+
+  /// Other work that Prowl must still write takes the notice away for a moment, and the date can still apply.
+  @Test func theFailureToKeepOpenStaysWithItsPlan() async throws {
+    let plan = UUID()
+    let row = try Self.planned(plan)
+    let store = makeStore([row])
+    store.exhaustivity = .off
+    func fail() async { await store.send(.keepOpenFinished("a", timerID: plan, .retry)) }
+    func message(after row: MissionRow) async -> String? {
+      await store.send(.rowsChanged([row]))
+      return store.state.failure(of: row)
+    }
+    await fail()
+    #expect(await message(after: try Self.planned(plan, blockedReason: "It has local commits.")) != nil)
+    #expect(await message(after: try Self.row("a", Self.completed)) == nil)
+    #expect(await message(after: row) != nil)
+    // A different plan, and then not the old message again.
+    #expect(await message(after: try Self.planned()) == nil)
+    #expect(await message(after: row) == nil)
+    // The failure of a plan is not one of the lead.
+    await fail()
+    #expect(await message(after: try Self.lost()) == nil)
+    // The answer about an old plan comes after the new one.
+    let new = try Self.planned()
+    await store.send(.rowsChanged([new]))
+    await fail()
+    #expect(store.state.failure(of: new) == nil)
+    await store.send(.rowsChanged([]))
+    #expect(store.state.keepOpenFailures.isEmpty)
+    await fail()
+    #expect(store.state.keepOpenFailures.isEmpty)
+  }
+
   private static func offer(_ agents: [String], questions: [String] = []) -> MissionAdoptionOffer {
     .init(
       missionID: "a", missionName: "a", handover: .init(questions: questions),
@@ -518,7 +616,7 @@ struct SidebarMissionsFeatureTests {
       row: row, place: .init(worktreeID: row.worktreeID, names: names),
       isExpanded: isExpanded, isSelected: false, isHighlighted: false, isRecovering: false, failure: failure,
       needsYou: nil, pause: nil, onClose: {}, onTap: {}, onToggle: {}, onOpenPane: { _ in }, onRecover: { _ in },
-      onChooseParent: {}, onPause: { _ in }, onWriting: { _ in })
+      onChooseParent: {}, onPause: { _ in }, onKeepOpen: { _ in }, onWriting: { _ in })
     return NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: width, height: 2_000)).height
   }
 

@@ -1,4 +1,5 @@
 import Foundation
+import ProwlCLIShared
 
 /// The answer to a start in the form of New Mission.
 enum NewMissionStart {
@@ -6,6 +7,13 @@ enum NewMissionStart {
   case refused(String, needsProfile: Bool = false)
   /// The row is saved. The pane is nil when the start failed, and the row has the reason then.
   case saved(launch: @MainActor @Sendable () async -> AgentPane?)
+}
+
+/// The answer to the start of one Mission in the form.
+enum NewMissionLeadStart {
+  /// No Mission stays, so the form must keep the text.
+  case refused(String, needsProfile: Bool = false)
+  case started(AgentPane?)
 }
 
 extension TerminalClient {
@@ -27,17 +35,35 @@ extension TerminalClient {
           Self.message(of: error), needsProfile: refusal == .profileMissing || refusal == .runtimeNotSupported)
       }
     }
-    client.asksCoordinatorTrust = { profile in
+    client.startMission = { [weak manager] lead in
+      guard let start = manager?.startMission else { return .refused(NeedsYouFailure.other.message) }
+      do {
+        let mission = try await start(
+          .init(
+            seats: [.init(name: MissionStartInput.lead, profile: lead.profileID)], place: .existing(lead.worktreeID),
+            brief: lead.text, name: lead.name)
+        ).mission
+        let pane = mission.members.first(where: \.lead)?.paneID.flatMap(UUID.init(uuidString:))
+        return .started(pane.flatMap { manager?.pane(at: $0) })
+      } catch {
+        return Self.refusal(of: error)
+      }
+    }
+    client.missionUsing = { [weak manager] worktreeID in
+      (try? manager?.missions?.missions(using: worktreeID))?.first?.name
+    }
+    client.asksNewMissionTrust = { profile, worktree in
       let home = AgentProfileLaunchPlanner.dedicatedHomeDirectory(
         for: profile.id, base: ProwlPaths.agentProfileHomesDirectory)
-      let folder = ProwlPaths.coordinatorDirectory
+      let folder = worktree.map { URL(filePath: $0.path) } ?? ProwlPaths.coordinatorDirectory
       return FolderTrustCheck().question(
-        for: profile, dedicatedHome: profile.bindsDedicatedHome ? home : nil, folder: folder, repositoryRoot: folder)
+        for: profile, dedicatedHome: profile.bindsDedicatedHome ? home : nil, folder: folder,
+        repositoryRoot: worktree.map { URL(filePath: $0.root) } ?? folder)
         != nil
     }
-    client.lacksNetwork = { [weak manager] profiles in
-      // The folder does not exist before the first start.
-      let folder = ProwlPaths.coordinatorDirectory
+    client.lacksNetwork = { [weak manager] profiles, worktree in
+      // The folder of the coordinators does not exist before the first start.
+      let folder = worktree.map { URL(filePath: $0.path) } ?? ProwlPaths.coordinatorDirectory
       let exists = FileManager.default.fileExists(atPath: folder.path(percentEncoded: false))
       for profile in profiles {
         let place = exists ? folder : FileManager.default.homeDirectoryForCurrentUser
@@ -58,6 +84,25 @@ extension TerminalClient {
       }
     }
     return client
+  }
+
+  private static func refusal(of error: any Error) -> NewMissionLeadStart {
+    switch error {
+    case MissionRefusal.allPaused:
+      return .refused(String(localized: "All Missions are paused."))
+    case MissionRefusal.worktreeInUse:
+      return .refused(String(localized: "A Mission uses this worktree."))
+    case MissionRefusal.worktreeMissing:
+      return .refused(String(localized: "This worktree no longer exists."))
+    case MissionRefusal.liveLimit:
+      let limit = MissionLimits.live
+      return .refused(
+        String(localized: "All Missions together have \(limit) live panes, the maximum. Close a Mission first."))
+    default:
+      // The words of the command line. They say what stopped the start.
+      let failure = MissionTeamCommands.failure(error).error
+      return .refused(failure.message, needsProfile: failure.code == CLIErrorCode.profileNotFound)
+    }
   }
 
   private static func message(of error: any Error) -> String {
