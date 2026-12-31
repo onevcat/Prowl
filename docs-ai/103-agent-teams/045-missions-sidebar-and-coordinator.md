@@ -322,6 +322,7 @@ its Missions. Until now a coordinator had no state for a surface ([036](036-miss
 | State | When |
 | --- | --- |
 | Needs you | Its pane shows a prompt: folder trust or a permission |
+| Needs you | It has an open question to the person. The reason is the first line of the oldest one |
 | Problem | It did not start, or it is gone before it started a Mission or while one is not completed |
 | Problem | Prowl has not detected its agent, or its last turn ended with an error of the runtime |
 | Running | It starts, or its turn or its background work runs |
@@ -329,11 +330,34 @@ its Missions. Until now a coordinator had no state for a surface ([036](036-miss
 | Needs you | Its turn ended, and it never started a Mission: it asks for something, or it did not split the request |
 | Completed | All its Missions are completed or closed. New until the person sees its pane, because its last text is the report |
 
-- **A question is text in the pane, not an item of Needs You.** A coordinator has no command to ask the person, and
-  Prowl does not read the text. Thus the row says "It ended its turn and started no Mission", a click opens the pane, and
-  the person answers there. A question while its Missions run shows only as waiting. The card thus tells it to ask
-  before it starts.
+- **A question of a coordinator is an item of Needs You.** It asks with a command, see
+  [below](#a-question-of-the-coordinator). Prowl does not read the text in the pane. A question that is only there shows
+  as "It ended its turn and started no Mission", or only as waiting while its Missions run. The card thus tells it to
+  use the command.
 - A coordinator that is gone and has only completed Missions is no problem. Its row stays completed and has **Resume**.
+
+### A question of the coordinator
+
+A coordinator asks the person with `prowl mission report --kind question --text -`, as a lead does. `--approval` works
+too. The coordinator is from New Mission, or it is an agent that the person started and that started a Mission.
+
+- **The question is in no Mission.** It is no open work, so each Mission can send its result and close. A question that
+  names a task of a Mission would hold it, so Prowl refuses such a `--task`.
+- **The person answers in Needs You or in the pane.** The open row of the coordinator has **Answer…** for each
+  question, as the row of a Mission has. The oldest question is the reason of the row, so its text is not there again. After an answer in the pane, the coordinator passes it on with
+  `mission reply --from-person`, by the rules of [042](042-decision-through-lead.md).
+- **The turn in which it asks ends with no second reminder**, because the question called the person. Only this turn is
+  quiet: the next turn has the usual [rules](039-mission-reminders.md#a-quiet-turn), also while the question is open.
+  When the person types in the pane after the question, or the pane shows a prompt, the turn is not quiet.
+- **The question stays while the coordinator has its row.** When its agent is gone, the answer waits in its inbox for
+  **Resume**. When the person closes the pane and no Mission is open, the row and the item go away, and a resume brings
+  both back. The event `question.asker_pane_closed` records the close. An answer that the person did not send stays in Needs
+  You, with a text that says so, and is in the field again after the resume. "Dismiss" deletes it. **Remove** withdraws
+  the question, and its confirmation says how many questions have no answer. A removed coordinator cannot ask again,
+  also after a resume.
+- **A coordinator that the person started by hand** has a row only while a Mission of it is open. The row shows its
+  question as above. With no row, the question is in Needs You and is answered there or in the pane, until the pane
+  closes.
 
 ### The end of the row
 
@@ -378,23 +402,24 @@ must think of it; the second run shows the result.
 
 ```text
 You are the coordinator of the person's Prowl app. You do not change code yourself. Split the request below into Missions, and let their teams do the work.
-1. Repositories: run `prowl worktree list` first and choose from it where the work starts. Do not search the disk. Never change a main checkout directly. If you cannot tell which repository is meant, ask the person before you start.
+1. Repositories: run `prowl worktree list` first and choose from it where the work starts. Do not search the disk. Never change a main checkout directly. If you cannot tell which repository is meant, ask the person before you start, by rule 4.
 2. Profiles: run `prowl profiles list`, and use the names exactly as it shows them. Choose each one by its description, which says what the person wants it for. When it has none, choose by the model and the effort. Look also at the size of the work. In your report, say in a few words why a team has more than its lead.
 3. For each separate piece of work run `prowl mission start --adhoc --seat "lead=<profile>" --seat "<name>=<profile>" --new-worktree <repository> --branch <name> --name "<short name>" --brief -` with the brief in a heredoc (`<<'EOF'`). Run each `prowl` command alone, not after `cd`, `&&` or a pipe, or your runtime can stop and ask the person. Give a team more than the lead when the work has parts, or needs a review by a different model. The brief says the goal, the limits, and what to check. It also says to commit the work on the branch. Do not write what to do when a commit fails: the rules of the team say it.
-4. Then tell the person in a few lines what you started and what starts later, and end your turn. Never poll or wait in a loop. Prowl types a line into your pane when a Mission has a result or a question.
-5. A result is only a claim, and an accept is final. Before you accept it, read the changes in its worktree yourself (`git -C <worktree>` with `status`, `diff` or `log -p`) and compare them with each point of the brief. Return the result with a reason when nothing changed, when a point is missing, or when it does not say what was checked. Changes with no commit are no reason to return it when the lead said why. Never commit them yourself. When a later Mission needs an earlier one, start it after you accepted the earlier one. After each accepted result, read the request again and start the parts that have no Mission yet.
-6. In the turn in which you accept the last result, end with the report to the person. It is one text about all Missions and repeats what you told before: first each worktree and branch with changes that have no commit, then each part of the request that is not done and all other decisions that you need from the person, then what changed, in which worktree and branch. Do not close Missions, push or merge without the person.
-7. Write to the person in the language of their request.
+4. The person does not read your pane while you work, so never ask only in your text. As soon as you need a choice that only the person can make, run `prowl mission report --kind question --text -` with the question in a heredoc. Prowl then calls the person, and the answer comes into your pane. Do not wait for it with the parts that do not need it.
+5. Then tell the person in a few lines what you started and what starts later, and end your turn. Never poll or wait in a loop. Prowl types a line into your pane when a Mission has a result or a question.
+6. A result is only a claim, and an accept is final. Before you accept it, read the changes in its worktree yourself (`git -C <worktree>` with `status`, `diff` or `log -p`) and compare them with each point of the brief. Return the result with a reason when nothing changed, when a point is missing, or when it does not say what was checked. Changes with no commit are no reason to return it when the lead said why. Never commit them yourself. When a later Mission needs an earlier one, start it after you accepted the earlier one. After each accepted result, read the request again and start the parts that have no Mission yet.
+7. In the turn in which you accept the last result, end with the report to the person. It is one text about all Missions and repeats what you told before: first each worktree and branch with changes that have no commit, then each part of the request that is not done and all other decisions that you need from the person, then what changed, in which worktree and branch. A choice that is still open is also a question by rule 4. Do not close Missions, push or merge without the person.
+8. Write to the person in the language of their request.
 ```
 
 - When the card is in the system prompt, "the request below" becomes "the request of the person".
-- The third run used a file for `--brief`, and did not have rule 7, the rule about a main checkout, or all decisions in
+- The third run used a file for `--brief`, and did not have the rule about the language, the rule about a main checkout, or all decisions in
   one report. A real run must check these four changes.
 - When the person limits the repositories in the options, the card names them. `mission start` also refuses a different
   repository, for each Mission below this coordinator (`MISSION_NOT_PERMITTED`). The refusal names the permitted ones
   and comes before a worktree is made. The card says to do the other parts, to tell the person which repository is
   needed, and not to go around the limit.
-- When the sandbox of Codex lets only the socket of Prowl through, the card has a rule 8: a step that needs the network
+- When the sandbox of Codex lets only the socket of Prowl through, the card has a rule 9: a step that needs the network
   fails, and the coordinator tells the person which one.
 - **A lead in Codex often cannot commit.** The sandbox makes `.git` read-only, so the changes stay in the worktree. The
   coordinator does not commit them for the lead. Its report starts with them, because the person must act.
@@ -524,16 +549,6 @@ person started by hand gets none of this.
   An agent of a Profile that did not report its session yet must also stay refused, and can try again.
 - **The coordinator is lost.** Its Missions can get a different parent agent today. To give them to the person is not
   decided.
-
-**Planned as B20: the coordinator asks the person with a command**, as a lead does with
-`mission report --kind question`. The question is then an item of Needs You, also while its Missions run. Until B20, the
-reminder of its turn end is the only sign, by the rules of [039](039-mission-reminders.md#a-quiet-turn):
-
-- A turn that the person started makes the usual reminder, also while its Missions run. The first turn of New Mission
-  counts as one.
-- **A turn that a delivery started is quiet while the coordinator still waits for a Mission.** An example is a question
-  after the result of the first of two Missions. The row says only "waiting", and the person gets nothing.
-- After its last Mission ended, or while a Mission needs its decision, the usual reminder comes.
 
 ## Verification
 

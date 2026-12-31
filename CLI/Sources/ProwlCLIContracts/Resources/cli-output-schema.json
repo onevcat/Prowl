@@ -4933,7 +4933,6 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "mission",
         "kind"
       ],
       "properties": {
@@ -4959,7 +4958,7 @@
       },
       "if": { "properties": { "kind": { "const": "question" } } },
       "then": { "required": ["question"] },
-      "else": { "properties": { "question": false, "person_answers_in": false } }
+      "else": { "required": ["mission"], "properties": { "question": false, "person_answers_in": false } }
     },
     "missionCardData": {
       "type": "object",

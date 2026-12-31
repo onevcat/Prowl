@@ -1933,6 +1933,10 @@ final class WorktreeTerminalManager {
       else { return true }
       return state.takeGateReminder(surfaceID: surfaceID, stoppedAt: item.time)
     }
+    for item in new where item.coordinatorID != nil {
+      guard let surfaceID = item.agentID.flatMap({ missionList.surface(of: $0) }) else { continue }
+      state(ofSurface: surfaceID)?.noteQuestion(surfaceID: surfaceID)
+    }
     emit(.needsYouChanged(items, new: new))
     emitNotificationIndicatorCountIfNeeded()
   }

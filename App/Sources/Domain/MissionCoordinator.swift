@@ -16,11 +16,15 @@ nonisolated struct MissionCoordinator: Equatable, Identifiable, Sendable {
   var lastEvent: MissionLastEvent?
   /// False from the end of its work until the person sees its pane. Nil when nothing says that.
   var isSeen: Bool?
+  /// The open questions to the person. They end with the row.
+  var questionCount = 0
   /// What the person can do now, in the order of the buttons.
   var actions: [MissionCoordinatorAction] = []
 
   var state: MissionSummaryState { status.state }
   var reason: String { status.text }
+  /// The reason is the first line of its oldest question.
+  var showsQuestion: Bool { if case .question(.some) = status { true } else { false } }
   /// The person started it in New Mission, and it does not run yet.
   var isNewStart: Bool { status == .starting }
 
@@ -50,6 +54,8 @@ nonisolated enum MissionCoordinatorAction: Equatable, Hashable, Sendable {
 nonisolated enum MissionCoordinatorStatus: Equatable, Sendable {
   // Needs you
   case prompt
+  /// The first line of its oldest question to the person.
+  case question(String?)
   /// It asks for something, or it did not split the request.
   case endedWithoutMission
   // Problem
@@ -77,12 +83,14 @@ nonisolated enum MissionCoordinatorStatus: Equatable, Sendable {
   /// The first line that applies gives the state.
   init(
     state: MissionState, failure: NewMissionCoordinator.Failure? = nil, activity: MemberActivity, isGone: Bool,
-    work: Work
+    work: Work, question: String? = nil
   ) {
     let isStarting = state == .starting
     self =
       if state == .interrupted {
         .failed(failure ?? .ended)
+      } else if let question, !isGone || work == .completed, !activity.isBlocked {
+        .question(MissionRow.firstLine(of: question))
       } else if isGone, !isStarting {
         switch work {
         case .none: .goneWithoutMission
@@ -111,7 +119,7 @@ nonisolated enum MissionCoordinatorStatus: Equatable, Sendable {
 
   var state: MissionSummaryState {
     switch self {
-    case .prompt, .endedWithoutMission: .needsYou
+    case .prompt, .question, .endedWithoutMission: .needsYou
     case .failed, .unseen, .gone, .goneWithoutMission, .runtimeError: .problem
     case .starting, .reading, .working: .running
     case .waiting: .waiting
@@ -122,6 +130,7 @@ nonisolated enum MissionCoordinatorStatus: Equatable, Sendable {
   var text: String {
     switch self {
     case .prompt: String(localized: "It shows a prompt in its pane and waits for your answer.")
+    case .question(let text): text ?? String(localized: "It has a question for you.")
     case .endedWithoutMission: String(localized: "It ended its turn and started no Mission. Answer in its pane.")
     case .failed(.launch(let message)): String(localized: "The coordinator didn’t start: \(message)")
     case .failed(.ended): String(localized: "The coordinator didn’t start: its agent ended at once.")

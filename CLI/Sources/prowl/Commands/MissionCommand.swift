@@ -189,12 +189,13 @@ struct MissionCommand: ParsableCommand {
 
   struct Report: ParsableCommand {
     static let configuration = CommandConfiguration(
-      abstract: "Send a report from the lead to its parent.",
+      abstract: "Send a report to the parent of your Mission, or ask the person as a coordinator.",
       discussion: """
         A 'result' submits the brief with --summary. The parent accepts it or returns it. It is refused while the \
         Mission has open work. When only the turn of a member is open, the command waits up to 10 seconds.
         A 'question' and a 'progress' use --text. A question goes to the parent, an agent or the person. End your \
         turn if you have nothing else to do: the reply wakes you. Progress is information and wakes nobody.
+        A coordinator uses only 'question'. The person gets it, and it holds no Mission.
         """)
 
     @Option(help: "result, question or progress.") var kind: String
@@ -304,13 +305,13 @@ struct MissionCommand: ParsableCommand {
       abstract: "Answer a question of the lead of a Mission that you started.",
       discussion: """
         To pass the question up, use prowl message --forward <question-id>.
-        The person answers a question to them in the app, or in the pane of the lead that asked. The lead then pipes \
-        the words of the person to this command with --from-person.
+        The person answers a question to them in the app, or in the pane of the agent that asked. That agent \
+        then pipes the words of the person to this command with --from-person.
         """)
 
     @Argument(help: "Question ID.") var id: String
     @Option(help: "A file with the answer, or '-' for stdin.") var text: String
-    @Flag(help: "The person answered your question in this pane. Only for the lead that asked.") var fromPerson = false
+    @Flag(help: "The person answered your question in this pane. Only for the agent that asked.") var fromPerson = false
     @OptionGroup var options: GlobalOptions
 
     func run() throws {

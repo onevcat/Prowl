@@ -18,7 +18,7 @@ nonisolated enum CoordinatorCard {
         + "Missions, and let their teams do the work.",
       "1. Repositories: run `prowl worktree list` first and choose from it where the work starts. Do not search the "
         + "disk. Never change a main checkout directly. If you cannot tell which repository is meant, ask the person "
-        + "before you start.",
+        + "before you start, by rule 4.",
     ]
     if let repositories {
       lines.append(
@@ -44,25 +44,29 @@ nonisolated enum CoordinatorCard {
         + "needs a review by a different model. The brief says the goal, the limits, and what to check. It also says "
         + "to commit the work on the branch. Do not write what to do when a commit fails: the rules of the team "
         + "say it.",
-      "4. Then tell the person in a few lines what you started and what starts later, and end your turn. Never poll "
+      "4. The person does not read your pane while you work, so never ask only in your text. As soon as you need a "
+        + "choice that only the person can make, run `prowl mission report --kind question --text -` with the question "
+        + "in a heredoc. Prowl then calls the person, and the answer comes into your pane. Do not wait for it with the "
+        + "parts that do not need it.",
+      "5. Then tell the person in a few lines what you started and what starts later, and end your turn. Never poll "
         + "or wait in a loop. Prowl types a line into your pane when a Mission has a result or a question.",
-      "5. A result is only a claim, and an accept is final. Before you accept it, read the changes in its "
+      "6. A result is only a claim, and an accept is final. Before you accept it, read the changes in its "
         + "worktree yourself (`git -C <worktree>` with `status`, `diff` or `log -p`) and compare them with each "
         + "point of the brief. Return the result with a reason when nothing changed, when a point is missing, or "
         + "when it does not say what was checked. Changes with no commit are no reason to return it when the lead "
         + "said why. Never commit them yourself. When a later Mission needs an earlier one, start it after you "
         + "accepted the earlier one. After each accepted result, read the request again and start the parts that "
         + "have no Mission yet.",
-      "6. In the turn in which you accept the last result, end with the report to the person. It is one text "
+      "7. In the turn in which you accept the last result, end with the report to the person. It is one text "
         + "about all Missions and repeats what you told before: first each worktree and branch with changes that "
         + "have no commit, then each part of the request that is not done and all other decisions that you need "
-        + "from the person, then what changed, in which worktree and branch. Do not close Missions, push or merge "
-        + "without the person.",
-      "7. Write to the person in the language of their request.",
+        + "from the person, then what changed, in which worktree and branch. A choice that is still open is also a "
+        + "question by rule 4. Do not close Missions, push or merge without the person.",
+      "8. Write to the person in the language of their request.",
     ]
     if !hasNetwork {
       lines.append(
-        "8. This session has no network. A step that needs it fails. Do not skip it in silence: tell the person which "
+        "9. This session has no network. A step that needs it fails. Do not skip it in silence: tell the person which "
           + "step it is.")
     }
     return lines.joined(separator: "\n")

@@ -110,6 +110,16 @@ struct MissionSpeakerPolicyTests {
     }
   }
 
+  /// The store knows which agent outside of a Mission is a coordinator.
+  @Test func theLeadAndAgentsOutsideAsk() {
+    for asker in [Self.lead, Self.childLead, Self.coordinator, Self.outsider] {
+      #expect(refusal(.ask, asker, .init(party: asker)) == nil)
+      #expect(refusal(.ask, asker, .init(party: asker), isItself: false) != nil)
+    }
+    #expect(refusal(.ask, Self.dev, .init(party: Self.dev)) != nil)
+    #expect(Policy.refusal(.ask, from: .unknown, to: .init(party: Self.lead)) != nil)
+  }
+
   @Test func onlyTheGiverCancelsATaskOfAMission() {
     let action = MissionSpeakerAction.cancelTask
     let task = MissionTarget(party: Self.dev, giverAgentID: Self.lead.agentID)

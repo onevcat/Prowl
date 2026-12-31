@@ -22,6 +22,21 @@ struct MissionRowItems: View {
   }
 }
 
+/// The questions of a coordinator, which belong to no Mission.
+struct MissionCoordinatorItems: View {
+  let row: MissionCoordinator
+  let store: StoreOf<NeedsYouFeature>
+
+  var body: some View {
+    let items = store.items.filter { $0.coordinatorID == row.id && $0.isQuestion }
+    ForEach(items, id: \.version) { item in
+      MissionRowItem(
+        item: item, blocker: nil, answers: item.answers.reversed(), showsBlocker: false, closeReason: nil,
+        showsText: !(item.version == items.first?.version && row.showsQuestion), store: store, onWriting: { _ in })
+    }
+  }
+}
+
 extension MissionRow {
   /// Open work stops the accept of a result, so the row does not offer it. The usual answer is the first, because the
   /// buttons of the row start at its leading edge.
@@ -53,6 +68,8 @@ private struct MissionRowItem: View {
   let answers: [NeedsYouAnswer]
   let showsBlocker: Bool
   let closeReason: String?
+  /// False when the reason of the row is this text.
+  var showsText = true
   let store: StoreOf<NeedsYouFeature>
   let onWriting: (Bool) -> Void
   @State private var isExpanded = false
@@ -64,7 +81,7 @@ private struct MissionRowItem: View {
   var body: some View {
     let version = item.version
     VStack(alignment: .leading, spacing: 6) {
-      text
+      if showsText { text }
       if let blocker, showsBlocker { note(String(localized: "You cannot accept this result yet.") + " " + blocker) }
       if let closeReason { note(closeReason) }
       if store.state.isLost(item) {
@@ -212,7 +229,7 @@ private struct MissionRowItem: View {
         .textSelection(.enabled)
         .fixedSize(horizontal: false, vertical: true)
     }
-    NeedsYouWarning(message: NeedsYouItem.lostAnswer)
+    NeedsYouWarning(message: item.lostAnswer)
     Button("Dismiss") { store.send(.dismissTapped(version: item.version)) }
       .help("Remove this item from the row")
       .accessibilityIdentifier("mission-dismiss")

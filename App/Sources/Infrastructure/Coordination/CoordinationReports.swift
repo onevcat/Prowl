@@ -24,6 +24,12 @@ nonisolated struct ReturnAnswer {
 nonisolated enum MissionReportFailure: CommandErrorConvertible, Equatable {
   /// The pane is not the pane of the lead of an open Mission.
   case notLead
+  /// The pane has no lead of an open Mission and no coordinator.
+  case noAsker
+  /// The person removed the coordinator, so its question would have no place in the app.
+  case removedCoordinator
+  /// A coordinator named a task of a Mission. Its question would then hold that Mission.
+  case missionTask
   /// The report was not sent.
   case openWork([MissionOpenWorkItem])
   /// The result was not accepted. Nobody can force this check.
@@ -35,6 +41,18 @@ nonisolated enum MissionReportFailure: CommandErrorConvertible, Equatable {
       .init(
         code: CLIErrorCode.missionContextRequired,
         message: "Run this command in the pane of the lead of a Mission that is not closed.")
+    case .noAsker:
+      .init(
+        code: CLIErrorCode.missionContextRequired,
+        message: "Run this command in the pane of a coordinator, or of the lead of a Mission that is not closed.")
+    case .removedCoordinator:
+      .init(
+        code: CLIErrorCode.missionContextRequired,
+        message: "The person removed this coordinator, so Prowl does not show its questions. Ask in your text.")
+    case .missionTask:
+      .init(
+        code: CLIErrorCode.invalidArgument,
+        message: "A question of a coordinator holds no Mission. Leave --task out, and name the task in the text.")
     case .openWork(let items):
       .missionOpenWork(items, advice: "Settle it first. With --force the report is sent, and it lists this work.")
     case .unsettled(let items):
@@ -89,12 +107,13 @@ nonisolated struct MissionProgress: Equatable {
 }
 
 nonisolated struct MissionQuestion {
-  let missionID: String
+  /// Nil for the question of a coordinator.
+  let missionID: String?
   let receipt: QuestionReceipt
   let isForPerson: Bool
 }
 
-/// The lead of a Mission speaks to the party above it (docs-ai 103.032).
+/// The lead of a Mission speaks to the party above it (docs-ai 103.032). Above a coordinator is only the person.
 extension CoordinationStore {
   /// The person as the receiver of a question. No agent record has this ID, and the person has no turn that
   /// ends, so no reminder and no "no answer" applies.
@@ -103,15 +122,18 @@ extension CoordinationStore {
   func reportQuestion(
     id: String, kind: MissionQuestionKind, from sender: (pane: UUID, label: String), taskID: String?, text: String
   ) throws -> MissionQuestion {
-    let (lead, mission) = try reportingLead(at: sender.pane)
+    let (asker, mission) = try askingParty(at: sender.pane)
     // The task excuses its holder while the question is open, so it must have the link when there is no doubt.
-    let task = try questionTask(taskID ?? onlyTask(heldBy: lead), askedBy: sender.pane, agentID: lead)
-    var item = InboxItem(id: id, kind: .question, sender: sender.label, senderAgentID: lead, wake: true, task: task)
-    item.missionID = mission.id
+    let task = try questionTask(taskID ?? onlyTask(heldBy: asker), askedBy: sender.pane, agentID: asker)
+    if mission == nil, let id = task?.id, try dispatch(id: id)?.binding?.task?.mission != nil {
+      throw MissionReportFailure.missionTask
+    }
+    var item = InboxItem(id: id, kind: .question, sender: sender.label, senderAgentID: asker, wake: true, task: task)
+    item.missionID = mission?.id
     item.questionKind = kind
-    let receiver = kind == .approval ? Self.personID : Self.receiverID(mission.parent)
+    let receiver = kind == .approval ? Self.personID : mission.map { Self.receiverID($0.parent) } ?? Self.personID
     return .init(
-      missionID: mission.id, receipt: try openQuestion(item, from: lead, to: receiver, text: text),
+      missionID: mission?.id, receipt: try openQuestion(item, from: asker, to: receiver, text: text),
       isForPerson: receiver == Self.personID)
   }
 
@@ -164,9 +186,14 @@ extension CoordinationStore {
   /// The oldest item is first.
   func needsYou() throws -> [NeedsYouItem] {
     let stops = try lostLeadsForThePerson() + gatesForThePerson() + pausesForThePerson()
-    return try (questionsForThePerson() + resultsForThePerson() + stops).sorted { $0.time < $1.time }.map { item in
-      var item = item
-      item.missionName = try item.missionID.flatMap(mission(id:))?.name
+    return try (questionsForThePerson() + resultsForThePerson() + stops).sorted { $0.time < $1.time }.compactMap {
+      var item = $0
+      if let id = item.missionID {
+        item.missionName = try mission(id: id)?.name
+      } else if let asker = try item.agentID.flatMap(asker(agentID:)) {
+        guard asker.hasRow else { return nil }
+        (item.coordinatorID, item.missionName) = (asker.id, asker.name)
+      }
       return item
     }
   }
@@ -212,21 +239,27 @@ extension CoordinationStore {
     try database.run("SELECT body FROM inbox_items WHERE id = ?", [id]).first.map { try readBody($0[0]) }
   }
 
-  private func questionsForThePerson(in mission: String? = nil) throws -> [NeedsYouItem] {
+  /// The open questions of a coordinator to the person that are in no Mission. The oldest is first.
+  func questions(ofCoordinator agentID: String) throws -> [String] {
+    try questionsForThePerson(from: agentID).filter { $0.missionID == nil }.map(\.id)
+  }
+
+  private func questionsForThePerson(in mission: String? = nil, from asker: String? = nil) throws -> [NeedsYouItem] {
     try database.run(
       """
       SELECT q.id, q.asker, e.time, i.header, i.body FROM questions q JOIN inbox_items i ON i.id = q.id
       JOIN events e ON e.record_id = i.id AND e.kind = 'inbox.queued'
       WHERE q.receiver = ?1 AND q.state = 'open' AND (?2 = '' OR json_extract(i.header, '$.mission') = ?2)
+        AND (?3 = '' OR q.asker = ?3)
       ORDER BY q.rowid
-      """, [Self.personID, mission ?? ""]
+      """, [Self.personID, mission ?? "", asker ?? ""]
     ).compactMap { row in
       guard let time = Double(row[2]) else { throw Failure.invalidRecord }
       let item = try JSONDecoder().decode(InboxItem.self, from: Data(row[3].utf8))
       var question = NeedsYouItem(
         id: row[0], kind: .question(item.questionKind ?? .judgment), time: Date(timeIntervalSinceReferenceDate: time),
         missionID: item.missionID, agentID: row[1], task: item.task,
-        text: mission == nil ? try readBody(row[4]) : "")
+        text: mission == nil && asker == nil ? try readBody(row[4]) : "")
       if item.questionKind == .returnLimit, let task = item.task {
         let gate = try task.submission.flatMap { try latestGate(task.id, submission: $0) }
         // Nobody can decide until the gate ends. Then the question is a new item.
@@ -387,6 +420,29 @@ extension CoordinationStore {
       let mission = try mission(id: member.missionID), mission.state != .closed
     else { throw MissionReportFailure.notLead }
     return (agentID, mission)
+  }
+
+  /// The lead of an open Mission, or a coordinator.
+  func canAskPerson(at pane: UUID) throws -> Bool {
+    do {
+      _ = try askingParty(at: pane)
+      return true
+    } catch MissionReportFailure.noAsker {
+      return false
+    }
+  }
+
+  private func askingParty(at pane: UUID) throws -> (agentID: String, mission: MissionRecord?) {
+    if case .coordinator = try missionPane(at: pane), let agentID = inboxOwner(at: pane) {
+      // Its pane is open, so only a Remove takes away the row.
+      guard try asker(agentID: agentID)?.hasRow != false else { throw MissionReportFailure.removedCoordinator }
+      return (agentID, nil)
+    }
+    do {
+      return try reportingLead(at: pane)
+    } catch MissionReportFailure.notLead {
+      throw MissionReportFailure.noAsker
+    }
   }
 
   private func onlyTask(heldBy agentID: String) throws -> String? {

@@ -967,6 +967,7 @@ extension WorktreeTerminalState {
     surfaceRunningStartedAtById.removeValue(forKey: surfaceID)
     turnAuthors.removeValue(forKey: surfaceID)
     missionPrompts.removeValue(forKey: surfaceID)
+    askingTurns.removeValue(forKey: surfaceID)
     autoCloseSurfaceIds.remove(surfaceID)
     pendingCustomCommands.removeValue(forKey: surfaceID)
     cleanupCommandDetectorState(forSurfaceId: surfaceID)

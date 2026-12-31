@@ -25,6 +25,8 @@ nonisolated struct NeedsYouItem: Equatable, Identifiable, Sendable {
   let task: InboxItem.TaskVersion?
   let text: String
   var missionName: String?
+  /// The row of the coordinator that asked. The item is then in no Mission, and `missionName` names it.
+  var coordinatorID: String?
   /// The outcome of the submission that waits for a decision. Nil when a text is the answer.
   var outcome: DispatchCompletionOutcome?
   /// The gate attempt of the submission. An answer must name it too. Nil when the submission has no gate.
@@ -227,8 +229,13 @@ nonisolated extension NeedsYouItem {
     return change + " " + String(localized: "Nothing was sent. Read it again before you answer.")
   }
 
-  static var lostAnswer: String {
-    String(localized: "This item ended or changed before your answer. Nothing was sent.")
+  var lostAnswer: String {
+    guard coordinatorID != nil else {
+      return String(localized: "This item ended or changed before your answer. Nothing was sent.")
+    }
+    // Such a question can still be open, because it only goes away with the pane.
+    return String(localized: "This question ended, or the pane of its coordinator closed. Nothing was sent.") + " "
+      + String(localized: "If only the pane closed, the question comes back when you resume the coordinator.")
   }
 
   var notification: (title: String, body: String) { (title, String(text.prefix(300))) }
