@@ -51,8 +51,8 @@ A quit between two steps leaves closed Missions with panes that the quit closes.
 
 The context menu of a worktree has **Close Missions…** while the worktree has an open Mission and the switch for
 Missions is on. It opens the dialog that an archive or a delete of the worktree also opens
-([030](030-b13a-worktree-guard.md)). Its title asks about the close, and only the other two talk about a new request to
-archive or delete.
+([030](030-b13a-worktree-guard.md)). Its title asks about the close, and only the other two talk about the archive or
+the delete: a new request, or the next step of the same button ([050](050-old-results.md)).
 
 - The dialog lists the Missions, each pane that closes with the reasons that protect it, and the number of tasks,
   questions and runs that end. A pane has the name of its member or its workflow role, or the title of the terminal that

@@ -49,9 +49,33 @@ result back. Prowl keeps that observation only in memory, so the bell would chan
 
 `MissionRow.isQuiet` is only for the place and the mark. The summary of the Mission stays `needs_you`.
 
+## Archive or delete a worktree with such a result
+
+A Mission holds its worktree until its close ([030](030-b13a-worktree-guard.md)). Before this change, the dialog counted
+a finished result as "tasks: 1", and the person had to ask for the archive or the delete again after the close.
+
+- The dialog shows the text of a successful result that the person did not accept, also when other work is open.
+- **End and Archive** or **End and Delete** takes the place of **Close Missions** when nothing else is open: each
+  Mission in the list has such a result or is completed, and nothing protects a pane. This includes the other terminals
+  in the worktrees, because the archive or the delete closes them too. The result can be new. It does not need to be
+  old.
+- The close is the usual one ([035](035-close-and-reopen.md)). The task ends as cancelled, not as accepted.
+- The archive or the delete starts in the same step as the close. No new Mission and no automatic cleanup can take the
+  worktree between them. The check for Missions runs again. If the archive or the delete then fails, the Mission stays
+  closed and the worktree stays.
+- All worktrees of one request continue together, or none. An archive and a delete in one dialog do not continue.
+- The dialog shows its list again when new work started, or when a pane has input or work again. Nothing closes then.
+- The person agreed to clean up one worktree. If it has another branch or another folder at the confirmation, or if its
+  Missions closed in a terminal and another pane is in use now, Prowl closes nothing and asks for a new request.
+  Prowl reads the folder from the disk, but the branch from its list. It does not ask Git in this step. With an old
+  list, a delete removes the branch that the person agreed to.
+
+The sheet that cleans up merged worktrees keeps its two steps, because it has a row with an outcome for each worktree.
+
 ## Tests
 
-`ResultReminderTests` has the clock: the last second, a restart after 30 hours, both pauses, a new submission, and a
-Missions list that nobody refreshes. `NeedsYouFeatureTests` has the sections, and `MissionPageTests` the order and the
-number of the tab. In real panes, the scenario `person-decides` moves the clock by one day before the decision, and
-checks the Dock, the log and the notifications.
+`WorktreeArchiveIntegrationTests` has the cleanup in one step with real Git, and each kind of open work that still
+needs two steps. `ResultReminderTests` has the clock: the last second, a restart after 30 hours, both pauses, a new
+submission, and a Missions list that nobody refreshes. `NeedsYouFeatureTests` has the sections, and `MissionPageTests`
+the order and the number of the tab. In real panes, the scenario `person-decides` moves the clock by one day before
+the decision, and checks the Dock, the log and the notifications.

@@ -11,8 +11,8 @@
 
 ## What a profile is
 
-A profile is a named preset for one runtime: display name, optional custom
-icon and color, runtime-supported launch options, and a launch placement (New Tab
+A profile is a named preset for one runtime: display name, optional
+description, custom icon and color, runtime-supported launch options, and a launch placement (New Tab
 or New Split with a direction). Model, reasoning effort, execution mode,
 Trust Project Folders, and Dedicated Home appear only when that CLI has a verified
 mapping for the field;
@@ -171,6 +171,11 @@ Click the editor's **Icon** preview to select **Choose Symbol…** (any SF Symbo
 the runtime's brand icon. **Color** offers the same choices as a repository color: the
 presets, a custom color, and no color. It tints the brand icon, a symbol, and an SVG
 image; other images keep their own colors.
+
+**Description** says what the profile is for and when to use it, in your own words and on
+as many lines as you need (at most 2,000 characters). `prowl profiles list` shows it, and
+the coordinator of a Mission chooses the profiles of a team by it. New Mission shows its first line.
+The agent that runs with the profile does not get it. It stays when you change the **Agent**.
 
 The icon and color appear where Prowl presents the launch preset: the Settings lists,
 repository Default Agent Profile picker, toolbar Agents popover, and Command Palette.

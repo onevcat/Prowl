@@ -57,6 +57,23 @@ struct AgentProfileTests {
     #expect(decoded.extraArguments.isEmpty)
     #expect(decoded.environmentOverrides.isEmpty)
     #expect(!decoded.bindsDedicatedHome)
+    #expect(decoded.description == nil)
+  }
+
+  @Test func theDescriptionIsStoredWithItsLinesAndHasALimit() throws {
+    var reviewer = profile(name: "Reviewer")
+    reviewer.description = "\n  Reviews a change.  \nNot for new code."
+    let decoded = try JSONDecoder().decode(AgentProfile.self, from: JSONEncoder().encode(reviewer))
+    #expect(decoded == reviewer && decoded.descriptionSummary == "Reviews a change.")
+    reviewer.description = " \n "
+    #expect(reviewer.descriptionSummary == nil && AgentProfile.limitedDescription("") == nil)
+    // The spaces of a person who still types stay.
+    #expect(AgentProfile.limitedDescription("Reviews ") == "Reviews ")
+    #expect(AgentProfile.limitedDescription(String(repeating: "x", count: 2_001))?.count == 2_000)
+    // A settings file that was changed by hand has the same limit.
+    reviewer.description = String(repeating: "猫", count: 2_001)
+    let long = try JSONDecoder().decode(AgentProfile.self, from: JSONEncoder().encode(reviewer))
+    #expect(long.description == String(repeating: "猫", count: 2_000))
   }
 
   @Test func encodingRoundTripPreservesEnvironmentOverrides() throws {

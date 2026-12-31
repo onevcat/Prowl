@@ -317,8 +317,13 @@ When you request an archive or deletion yourself, the app lists the affected
 Missions, including child Missions in other worktrees. **Close Missions** stops only their
 panes. You can use **Recently Closed** on the Missions page or `prowl mission reopen <id>`
 to reopen a Mission before you archive or delete its worktree. This does not restore
-cancelled work. To archive or delete the worktree, ask again. The CLI lists the Mission
-IDs and returns `WORKTREE_BUSY` even with `--force`.
+cancelled work. To archive or delete the worktree, ask again.
+
+When the Missions have no open work except a successful result that you did not accept, and
+no terminal in the worktree is in use, the app shows the result and offers **End and Archive**
+or **End and Delete** instead. This closes the Missions and then continues. It does not accept the result.
+
+The CLI lists the Mission IDs and returns `WORKTREE_BUSY` even with `--force`.
 
 **From the CLI:** `prowl worktree archive <worktree>` archives in the background: no
 alert and no toast, and the archive script runs as above. An archive closes each

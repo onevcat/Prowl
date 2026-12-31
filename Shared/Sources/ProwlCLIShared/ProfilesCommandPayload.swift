@@ -33,6 +33,8 @@ public struct ProfilesCommandProfile: Codable, Sendable, Equatable {
   /// True when a launch in a Git repository or worktree of Prowl skips the folder trust prompt
   /// of the runtime (docs-ai 103/007).
   public let trustProjectFolders: Bool?
+  /// What the Profile is for, in the words of the person, when set (docs-ai 103.045). It can have more than one line.
+  public let description: String?
 
   public init(
     id: String,
@@ -47,7 +49,8 @@ public struct ProfilesCommandProfile: Codable, Sendable, Equatable {
     executionMode: String? = nil,
     effectiveExecutionMode: ProfilesCommandEffectiveExecutionMode? = nil,
     hasAdvanced: Bool? = nil,
-    trustProjectFolders: Bool? = nil
+    trustProjectFolders: Bool? = nil,
+    description: String? = nil
   ) {
     self.id = id
     self.name = name
@@ -62,10 +65,11 @@ public struct ProfilesCommandProfile: Codable, Sendable, Equatable {
     self.effectiveExecutionMode = effectiveExecutionMode
     self.hasAdvanced = hasAdvanced
     self.trustProjectFolders = trustProjectFolders
+    self.description = description
   }
 
   private enum CodingKeys: String, CodingKey {
-    case id, name, enabled, runtime, availability, model, icon, revision
+    case id, name, enabled, runtime, availability, model, icon, revision, description
     case reasoningEffort = "reasoning_effort"
     case executionMode = "execution_mode"
     case effectiveExecutionMode = "effective_execution_mode"

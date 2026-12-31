@@ -80,15 +80,31 @@ extension RepositoriesFeature {
     case .closeWorktreeMissions(let confirmed):
       guard state.missionProtection == confirmed else { return .none }
       do {
-        state.missionProtection = try missionGuard.close(confirmed)
+        state.missionProtection = try missionGuard.close(
+          confirmed, trees: state.trees(of: confirmed.nextCleanups),
+          isTreeInUse: confirmed.worktreeIDs.contains(where: terminalClient.hasProtectedPanes))
       } catch {
         state.missionProtection = MissionProtection(
           error: String(localized: "Could not close the Missions. Check their status and try again."))
+        return .none
       }
-      return .none
+      guard state.missionProtection == nil else { return .none }
+      // In this step, so no new Mission and no automatic cleanup can take the worktree first.
+      return .merge(
+        confirmed.nextCleanups.map { cleanup in
+          let action: WorktreeLifecycleAction =
+            switch cleanup {
+            case .archive(let worktreeID, let repositoryID): .archiveWorktreeConfirmed(worktreeID, repositoryID)
+            case .delete(let worktreeID, let repositoryID, let deleteBranch):
+              .deleteWorktreeConfirmed(worktreeID, repositoryID, deleteBranch: deleteBranch)
+            }
+          return reduceWorktreeLifecycle(state: &state, action: action)
+        })
 
     case .archiveWorktreeConfirmed(let worktreeID, let repositoryID, let automatic):
-      guard !blocksCleanup(worktreeID, automatic: automatic, state: &state) else { return .none }
+      guard !blocksCleanup(.archive(worktreeID, repositoryID), automatic: automatic, state: &state) else {
+        return .none
+      }
       return beginWorktreeArchive(
         worktreeID, repositoryID: repositoryID, isBackground: false, afterMerge: automatic, state: &state)
 
@@ -347,9 +363,11 @@ extension RepositoriesFeature {
       )
 
     case .deleteWorktreeConfirmed(let worktreeID, let repositoryID, let deleteBranch, let automatic):
-      guard !blocksCleanup(worktreeID, automatic: automatic, afterMerge: expiry == nil, state: &state) else {
-        return .none
-      }
+      guard
+        !blocksCleanup(
+          .delete(worktreeID, repositoryID, deleteBranch: deleteBranch), automatic: automatic,
+          afterMerge: expiry == nil, state: &state)
+      else { return .none }
       guard let repository = state.repositories[id: repositoryID],
         let worktree = repository.worktrees[id: worktreeID],
         !state.archivingWorktreeIDs.contains(worktreeID),
