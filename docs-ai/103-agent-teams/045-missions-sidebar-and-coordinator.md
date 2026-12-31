@@ -332,8 +332,8 @@ too. The coordinator is from New Mission, or it is an agent that the person star
 
 - **The question is in no Mission.** It is no open work, so each Mission can send its result and close. A question that
   names a task of a Mission would hold it, so Prowl refuses such a `--task`.
-- **The person answers in Needs You or in the pane.** The open row of the coordinator has the text and **Answer…**, as
-  the row of a Mission has. After an answer in the pane, the coordinator passes it on with
+- **The person answers in Needs You or in the pane.** The open row of the coordinator has **Answer…** for each
+  question, as the row of a Mission has. The oldest question is the reason of the row, so its text is not there again. After an answer in the pane, the coordinator passes it on with
   `mission reply --from-person`, by the rules of [042](042-decision-through-lead.md).
 - **The turn in which it asks ends with no second reminder**, because the question called the person. Only this turn is
   quiet: the next turn has the usual [rules](039-mission-reminders.md#a-quiet-turn), also while the question is open.

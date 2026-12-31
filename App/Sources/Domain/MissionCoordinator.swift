@@ -23,6 +23,8 @@ nonisolated struct MissionCoordinator: Equatable, Identifiable, Sendable {
 
   var state: MissionSummaryState { status.state }
   var reason: String { status.text }
+  /// The reason is the first line of its oldest question.
+  var showsQuestion: Bool { if case .question(.some) = status { true } else { false } }
   /// The person started it in New Mission, and it does not run yet.
   var isNewStart: Bool { status == .starting }
 

@@ -3705,7 +3705,9 @@ class NewMissionReplay(GateReplay):
         require("mission" not in result and result["person_answers_in"] == "pane", result)
         self.one_reminder(title)
         self.write_script("coordinator", "end", [["state", "done"]])
+        self.app.is_silent = True  # Text of the person after the question would make the end of the turn a reminder.
         self.app.send(pane, "end")
+        self.app.is_silent = False
         self.last_send["coordinator"] = time.monotonic()
         self.state("coordinator", "done")
         self.one_reminder(title)

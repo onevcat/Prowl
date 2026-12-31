@@ -104,8 +104,8 @@ struct MissionCoordinatorRowView: View {
   var body: some View {
     MissionRowFrame(isSelected: isSelected, isHighlighted: false) {
       MissionRowHeader(
-        name: name, rank: row.rank, reason: row.reason, showsAllOfReason: false, time: row.lastEvent?.time,
-        isOpen: isOpen, label: String(localized: "Coordinator \(name)"), help: row.reason, onTap: onTap,
+        name: name, rank: row.rank, reason: row.reason, showsAllOfReason: isOpen && row.showsQuestion,
+        time: row.lastEvent?.time, isOpen: isOpen, label: String(localized: "Coordinator \(name)"), help: row.reason, onTap: onTap,
         onToggle: onToggle
       ) {
         MissionAgentIcon(profileID: row.profileID, runtime: row.runtime)
@@ -116,7 +116,7 @@ struct MissionCoordinatorRowView: View {
         Spacer(minLength: 0)
       }
       if isOpen, let needsYou {
-        MissionCoordinatorItems(id: row.id, store: needsYou)
+        MissionCoordinatorItems(row: row, store: needsYou)
           .padding(.leading, MissionRowLayout.textLeading)
           .padding(.trailing, MissionRowLayout.trailing)
       }

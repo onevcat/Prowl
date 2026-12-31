@@ -24,14 +24,15 @@ struct MissionRowItems: View {
 
 /// The questions of a coordinator, which belong to no Mission.
 struct MissionCoordinatorItems: View {
-  let id: MissionCoordinator.ID
+  let row: MissionCoordinator
   let store: StoreOf<NeedsYouFeature>
 
   var body: some View {
-    ForEach(store.items.filter { $0.coordinatorID == id && $0.isQuestion }, id: \.version) { item in
+    let items = store.items.filter { $0.coordinatorID == row.id && $0.isQuestion }
+    ForEach(items, id: \.version) { item in
       MissionRowItem(
         item: item, blocker: nil, answers: item.answers.reversed(), showsBlocker: false, closeReason: nil,
-        store: store, onWriting: { _ in })
+        showsText: !(item.version == items.first?.version && row.showsQuestion), store: store, onWriting: { _ in })
     }
   }
 }
@@ -67,6 +68,8 @@ private struct MissionRowItem: View {
   let answers: [NeedsYouAnswer]
   let showsBlocker: Bool
   let closeReason: String?
+  /// False when the reason of the row is this text.
+  var showsText = true
   let store: StoreOf<NeedsYouFeature>
   let onWriting: (Bool) -> Void
   @State private var isExpanded = false
@@ -78,7 +81,7 @@ private struct MissionRowItem: View {
   var body: some View {
     let version = item.version
     VStack(alignment: .leading, spacing: 6) {
-      text
+      if showsText { text }
       if let blocker, showsBlocker { note(String(localized: "You cannot accept this result yet.") + " " + blocker) }
       if let closeReason { note(closeReason) }
       if store.state.isLost(item) {
