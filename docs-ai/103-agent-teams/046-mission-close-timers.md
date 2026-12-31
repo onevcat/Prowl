@@ -64,6 +64,10 @@ with no remote refs can therefore stay open indefinitely. Uncommitted or untrack
 submodule, a missing or replaced folder, an archive or removal in progress and inconclusive checks also keep
 the Mission open. None of these checks requires the PR service.
 
+A timer close itself deletes no files. When a Mission blocked automatic cleanup on merge,
+[B13b](049-automatic-worktree-cleanup.md) checks the merge again after the last close and
+uses the current cleanup setting only if the worktree is still safe.
+
 ## Checks
 
 `MissionTimerTests` drives the two clocks independently. `MissionIdleCloseTests` changes the plan, activity,

@@ -111,21 +111,25 @@ extension RepositoriesFeature {
     if case .remote = tree.location { return .remote }
     guard tree.isGitCheckout else { return .unavailable }
     if let identity = archive.identity, !identity.matches(tree) { return .replaced }
+    return cleanupIsBusy(tree, state: state) ? .busy : nil
+  }
+
+  func cleanupIsBusy(_ tree: Worktree, state: State) -> Bool {
     guard !state.archivingWorktreeIDs.contains(tree.id),
       !state.removingRepositoryIDs.contains(tree.repositoryLocation.id),
       !terminalClient.hasProtectedPanes(tree.id),
       missionGuard.archiveFailure(for: tree.id) == nil
-    else { return .busy }
+    else { return true }
     let root = PathPolicy.trimmingTrailingSlashes(tree.location.path)
     for entry in state.activeAgents.entries {
-      if entry.worktreeID == tree.id { return .busy }
+      if entry.worktreeID == tree.id { return true }
       if let path = entry.workingDirectory?.path(percentEncoded: false),
         path == root || path.hasPrefix(root + "/")
       {
-        return .busy
+        return true
       }
     }
-    return nil
+    return false
   }
 
   func inspectArchive(

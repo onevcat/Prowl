@@ -143,6 +143,7 @@ struct TerminalClient {
     /// What only the person can settle. `new` has the items that the person did not get yet (docs-ai 103.032).
     case needsYouChanged([NeedsYouItem], new: [NeedsYouItem])
     case missionNotice(MissionNotice)
+    case reconsiderMerge(ReleasedMerge)
     /// The Missions that are not closed. Prowl sends it only with the switch of Missions (docs-ai 103.036).
     case missionsChanged([MissionRow], coordinators: [MissionCoordinator] = [])
     case missionPauseCommandsChanged([MissionPauseCommand])

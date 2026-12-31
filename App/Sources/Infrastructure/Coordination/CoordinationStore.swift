@@ -123,6 +123,7 @@ final class CoordinationStore {
   var showsMergeReason: (MissionWorktree) -> Bool = { _ in true }
   var reportSubmitted: (String) -> Void = { _ in }
   var offerQuestion: (TaskNotice) -> Void = { _ in }
+  var reconsiderMerge: (ReleasedMerge) -> Void = { _ in }
   /// The last check before a Mission uses a worktree. It runs in the same step as the registration.
   var worktreeRefusal: (MissionWorktree) -> MissionRefusal? = { _ in nil }
   /// The last check of a new task in a Mission. A throw refuses the task before anything is written.

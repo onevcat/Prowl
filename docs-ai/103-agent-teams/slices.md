@@ -1281,7 +1281,7 @@ settings, the phone shows Missions.
 | B11 | Tabs, Shelf, Command Palette, keyboard | M | B3a, B4a, B5, B10 | Planned |
 | B3b | Timers and archive | M | B3a, A1b, D11b | [Activity tracking](044-mission-activity.md) and [idle close](046-mission-close-timers.md); notice UI and archive planned |
 | B4b | Limits as settings; requests | S–M | B4a, B10 | Planned |
-| B13b | Automatic cleanup after the last close | S–M | B3b | Planned |
+| B13b | Automatic cleanup after the last close | S–M | B3b | [Implemented](049-automatic-worktree-cleanup.md) |
 | D7 | Missions on the phone | M | B5, B10 | Planned |
 | D8 | Cost of a Mission | S–M | B9 | Planned |
 | D9 | Canvas for one Mission | S–M | B5 | Planned |
@@ -1400,10 +1400,11 @@ of a saved team.
   check of [100](../100-merged-worktree-cleanup/002-lossless-selection.md). An action of the
   person on a guarded worktree offers to close the Missions first. Before an automatic delete of
   an archived worktree, Prowl makes the [risk check](049-automatic-worktree-cleanup.md) again.
-- **Verify.** Scenario `merged-while-working`, more variants: after the merge, a file is changed
-  or a different branch is checked out, and a timer closes the Mission: the worktree stays. With
-  two Missions, the close of the first one changes nothing. With no risk, the close of the last
-  one runs the action.
+- **Verify.** In `merged-while-working`, restart with a protected tree, remove the draft and
+  close the Mission. Only the current action runs, once. The Git integration tests also keep a
+  tree with a draft or a different branch. The timer and merge paths release a check only
+  after a successful close. Registration and reopen require exclusive use, so a store test
+  injects a second team and checks that its presence keeps the tree.
 
 ### D7 — Missions on the phone
 
