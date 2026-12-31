@@ -36,15 +36,13 @@ struct ClosedMissionLogView: View {
       HStack {
         Spacer()
         Button("Done") { store.send(.doneTapped) }
-          .keyboardShortcut(.defaultAction)
-          .help("Close the log (Return)")
+          .keyboardShortcut(.cancelAction)
+          .help("Close the log (Escape)")
           .accessibilityIdentifier("mission-log-done")
       }
     }
     .padding(20)
     .frame(width: 560, height: 440)
-    // Escape too. A button can have only one shortcut.
-    .onExitCommand { store.send(.doneTapped) }
     .task { store.send(.task) }
   }
 }
