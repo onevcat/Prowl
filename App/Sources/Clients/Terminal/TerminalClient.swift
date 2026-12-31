@@ -44,6 +44,11 @@ struct TerminalClient {
   var recoverMission: @MainActor @Sendable (String, MissionRecovery) async -> String? = { _, _ in
     NeedsYouFailure.other.message
   }
+  /// The last teams that closed, up to this number. Nil when Prowl cannot read them.
+  var closedMissions: @MainActor @Sendable (Int) -> ClosedMissionPage? = { _ in nil }
+  var reopenMission: @MainActor @Sendable (ClosedMission) async -> MissionReopenResult = { _ in
+    .failed(NeedsYouFailure.other.message)
+  }
   /// Nil when the Mission is not open.
   var missionAdoption: @MainActor @Sendable (String) -> MissionAdoptionOffer? = { _ in nil }
   /// Makes the agent (by ID) the parent. Returns nil then, or why nothing moved.

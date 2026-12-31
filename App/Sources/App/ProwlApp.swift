@@ -317,6 +317,7 @@ struct ProwlApp: App {
     } withDependencies: { values in
       values[MissionWorktreeGuard.self] = Self.makeMissionGuard(terminalManager, storeBox: storeBox)
       values.terminalClient = Self.makeTerminalClient(terminalManager: terminalManager).coordinators(terminalManager)
+        .closedMissions(terminalManager)
       values.worktreeInfoWatcher = WorktreeInfoWatcherClient(
         send: { worktreeInfoWatcher.handleCommand($0) },
         events: { worktreeInfoWatcher.eventStream() }
@@ -1694,6 +1695,17 @@ struct ProwlApp: App {
       terminalManager.startMission = { [weak missionTeam] input in
         guard let missionTeam else { throw MissionRefusal.launchEnded }
         return try await missionTeam.start(input, context: .app)
+      }
+      terminalManager.closedMissions = { [weak missionTeam] limit in
+        guard let missionTeam else { throw MissionRefusal.launchEnded }
+        return try missionTeam.closedMissions(limit: limit)
+      }
+      terminalManager.reopenMission = { [weak missionTeam] mission in
+        // The restore of the layout closes a pane that opens earlier.
+        guard let missionTeam, await pollUntil({ appStore.state.isLaunchLayoutReady }, clock: ContinuousClock()) else {
+          return .failed(String(localized: "Prowl is not ready yet. Try again in a moment."))
+        }
+        return await missionTeam.reopenInApp(mission)
       }
     }
     terminalManager.needsYou.recover = { [weak missionTeam] missionID, recovery in

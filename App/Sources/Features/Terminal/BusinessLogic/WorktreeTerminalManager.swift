@@ -35,6 +35,9 @@ final class WorktreeTerminalManager {
   @ObservationIgnored var coordinators: CoordinatorLauncher?
   /// Starts a Mission of the person. Nil while Missions are off.
   @ObservationIgnored var startMission: (@MainActor (MissionStartInput) async throws -> MissionStartPayload)?
+  /// Recently Closed in the sidebar (docs-ai 103.043). Nil while Missions are off.
+  @ObservationIgnored var closedMissions: (@MainActor (Int) throws -> ClosedMissionPage)?
+  @ObservationIgnored var reopenMission: (@MainActor (ClosedMission) async -> MissionReopenResult)?
   @ObservationIgnored let commandFocus = CommandFocus()
   /// Durable records of the agents launched from a Profile (docs-ai 103 A6a).
   @ObservationIgnored let agentRecords: AgentRecordBook

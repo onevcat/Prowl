@@ -822,9 +822,9 @@ extension CoordinationStore {
 
   /// The refusals of a new pane for a Mission that has its worktree already. An unknown creation date does not stop
   /// an explicit command.
-  func checkWorktree(_ worktree: Worktree, of mission: MissionRecord) throws {
+  func checkWorktree(_ worktree: Worktree, is saved: MissionWorktree) throws {
     let current = try Self.currentWorktree(worktree)
-    guard mission.worktree.isSame(as: current) != false else { throw MissionRefusal.worktreeChanged }
+    guard saved.isSame(as: current) != false else { throw MissionRefusal.worktreeChanged }
     if let refusal = worktreeRefusal(current) { throw refusal }
   }
 

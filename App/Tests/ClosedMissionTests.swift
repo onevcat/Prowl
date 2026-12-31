@@ -100,7 +100,55 @@ struct ClosedMissionTests {
       Issue.record("The lead did not return")
       return
     }
-    #expect(warnings.first?.hasPrefix("dev-1: ") == true)
+    #expect(warnings.count == 1 && warnings.first?.hasPrefix("dev-1: ") == true)
+    // The person reads this in the app, where no command helps.
+    #expect(warnings.first?.contains("prowl mission") == false)
     #expect(try team.store.closedMissions(root: mission.worktree.root).isEmpty)
+  }
+
+  @Test func aLeadThatDoesNotStartLeavesTheMissionOpenWithTheCause() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission
+    team.failingResumes = [try #require(try team.store.missionMembers(of: mission.id).first?.agentID)]
+    _ = try await team.run(.close(id: mission.id), from: team.person).get(MissionClosePayload.self)
+    let commands = try #require(team.teamCommands)
+    let row = try #require(try commands.closedMissions(limit: 1).rows.first)
+    guard case .interrupted(let cause) = await commands.reopenInApp(row.mission) else {
+      Issue.record("The lead started")
+      return
+    }
+    #expect(!cause.isEmpty && !cause.contains("prowl mission"))
+    #expect(try team.store.mission(id: mission.id)?.state == .interrupted)
+    #expect(try commands.closedMissions(limit: 1).rows.isEmpty)
+  }
+
+  @Test func aPageSaysIfThereAreMore() async throws {
+    let team = try MissionTeamFixture()
+    for _ in 0..<3 {
+      let mission = try await team.start(from: team.person).mission
+      _ = try await team.run(.close(id: mission.id), from: team.person).get(MissionClosePayload.self)
+    }
+    let commands = try #require(team.teamCommands)
+    let first = try commands.closedMissions(limit: 2)
+    #expect(first.rows.count == 2 && first.hasMore)
+    let all = try commands.closedMissions(limit: 3)
+    #expect(all.rows.prefix(2) == first.rows[...] && all.rows.count == 3 && !all.hasMore)
+    #expect(all.rows.allSatisfy { $0.blocker == nil })
+  }
+
+  @Test(arguments: [true, false])
+  func aRowWithoutItsWorktreeSaysWhyItCannotReopen(isReplaced: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission
+    _ = try await team.run(.close(id: mission.id), from: team.person).get(MissionClosePayload.self)
+    let commands = try #require(team.teamCommands)
+    let folder = try #require(team.worktrees.first?.location.localURL)
+    try FileManager.default.removeItem(at: folder)
+    if isReplaced { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+    let row = try #require(try commands.closedMissions(limit: 1).rows.first)
+    let blocker = try #require(row.blocker)
+    #expect(blocker.contains(isReplaced ? "different worktree" : "gone"))
+    #expect(await commands.reopenInApp(row.mission) == .failed(blocker))
+    #expect(try team.store.mission(id: mission.id)?.state == .closed)
   }
 }
