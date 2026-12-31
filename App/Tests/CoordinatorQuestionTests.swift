@@ -113,6 +113,13 @@ struct CoordinatorQuestionTests {
     #expect(try store.needsYou().map(\.id) == [ofLead])
   }
 
+  @Test func aLongRequestGivesAShortTitle() async throws {
+    let (_, pane) = try await startCoordinator(String(repeating: "word ", count: 40))
+    _ = try await ask(from: pane)
+    let title = try #require(try store.needsYou().first?.title)
+    #expect(title.count < 110 && title.contains("…”"))
+  }
+
   @Test func anApprovalIsAnsweredOnlyInTheApp() async throws {
     let (_, pane) = try await startCoordinator()
     let asked = try await ask(approval: true, from: pane)

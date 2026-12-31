@@ -11,6 +11,11 @@ nonisolated struct NewMissionRequest: Equatable, Sendable {
   /// The IDs of the Profiles that its Missions can use. Nil: each enabled Profile.
   var profiles: [String]?
 
+  /// The first line of a request can be a full paragraph.
+  static func shortTitle(_ title: String) -> String {
+    title.count > 60 ? title.prefix(60).trimmingCharacters(in: .whitespaces) + "…" : title
+  }
+
   /// The name of the coordinator in the list.
   var title: String? {
     text.split(whereSeparator: \.isNewline).lazy.map { $0.trimmingCharacters(in: .whitespaces) }

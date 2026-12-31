@@ -183,7 +183,8 @@ extension CoordinationStore {
     let hasRow: Bool
 
     var name: String {
-      title.map { String(localized: "The coordinator of “\($0)”") } ?? String(localized: "A coordinator")
+      title.map { String(localized: "The coordinator of “\(NewMissionRequest.shortTitle($0))”") }
+        ?? String(localized: "A coordinator")
     }
   }
 

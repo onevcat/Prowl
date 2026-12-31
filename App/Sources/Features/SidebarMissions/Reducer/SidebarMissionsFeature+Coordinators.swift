@@ -175,17 +175,10 @@ extension AgentResumeFailure {
   }
 }
 
-extension String {
-  /// The first line of a request can be a full paragraph.
-  fileprivate var shortened: String {
-    count > 60 ? prefix(60).trimmingCharacters(in: .whitespaces) + "…" : self
-  }
-}
-
 extension AlertState where Action == SidebarMissionsFeature.RemovalAlert {
   static func removal(of row: MissionCoordinator) -> Self {
     AlertState {
-      if let title = row.title?.shortened {
+      if let title = row.title.map(NewMissionRequest.shortTitle) {
         TextState("Remove “\(title)”?")
       } else {
         TextState("Remove this coordinator?")
