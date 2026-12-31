@@ -134,7 +134,7 @@ struct MissionsPageView: View {
       isSelected: focusedPane != nil && row.agents.contains { $0.pane?.surfaceID == focusedPane },
       isHighlighted: store.missions.highlightedID == row.id,
       isRecovering: store.missions.recovering.contains(row.id),
-      failure: store.missions.failures[row.id],
+      failure: store.missions.failure(of: row),
       needsYou: needsYou,
       pause: store.activeAgents.missionPauseCommands.first { $0.missionID == row.id },
       onClose: store.missionProtection == nil
@@ -145,6 +145,7 @@ struct MissionsPageView: View {
       onRecover: { store.send(.missions(.recoveryTapped(row.id, $0))) },
       onChooseParent: { store.send(.missions(.newParentTapped(row.id))) },
       onPause: { store.send(.activeAgents(.missionPauseTapped($0))) },
+      onKeepOpen: { store.send(.missions(.keepOpenTapped(row.id, $0))) },
       onWriting: { store.send(.missions(.writingChanged(row.id, $0))) }
     )
     .id(row.id)

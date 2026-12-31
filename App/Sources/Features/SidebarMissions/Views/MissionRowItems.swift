@@ -185,6 +185,11 @@ private struct MissionRowItem: View {
     .lineLimit(2...6)
     .focused($isFocused)
     .onExitCommand(perform: stopWriting)
+    // Command-Shift-Delete deletes a worktree. The command is off now, and AppKit would delete the line instead. The
+    // event has U+007F, but `KeyEquivalent.delete` is U+0008.
+    .onKeyPress(keys: ["\u{7F}"], phases: [.down, .repeat]) {
+      $0.modifiers.isSuperset(of: [.command, .shift]) ? .handled : .ignored
+    }
     .onChange(of: isFocused) { onWriting($1) }
     // The field accepts the focus only after the update that adds it.
     .task { isFocused = true }

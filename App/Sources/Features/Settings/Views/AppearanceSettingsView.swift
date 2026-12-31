@@ -261,7 +261,11 @@ struct SidebarMissionsSection: View {
     if featureFlags.missions {
       Section("Missions") {
         Toggle("Show Missions in the sidebar", isOn: $isOn)
-          .help("Show a page with all Missions, and a mark on each worktree that has one.")
+          .help(
+            """
+            Show a page with all Missions, and a mark on each worktree that has one. While this is off, Prowl does not \
+            close a completed Mission after three days without work.
+            """)
       }
     }
   }

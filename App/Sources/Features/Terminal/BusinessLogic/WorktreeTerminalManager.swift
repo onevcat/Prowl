@@ -623,6 +623,8 @@ final class WorktreeTerminalManager {
       setNotificationsEnabled(enabled)
     case .setCommandFinishedNotification(let enabled, let threshold):
       setCommandFinishedNotification(enabled: enabled, threshold: threshold)
+    case .setOffersMissionCloseNotices(let offersNotices):
+      missionList.setOffersCloseNotices(offersNotices)
     case .setRemoteAgentDetection(let consent):
       remoteAgentDetectionConsent = consent
       for state in states.values {

@@ -8,6 +8,7 @@ nonisolated struct MissionSummary: Equatable, Sendable {
   let reason: Reason
   let mergeCloseReason: String?
   private let pause: MissionStatusPause?
+  private let ownPause: String?
   /// Only for a completed Mission.
   var isSeen: Bool?
   /// The Mission has no other problem than a pause that the person made.
@@ -94,7 +95,7 @@ nonisolated struct MissionSummary: Equatable, Sendable {
   /// Nil for a closed Mission: nothing of it can change.
   init?(_ facts: MissionFacts) {
     guard facts.state != .closed else { return nil }
-    pause = facts.pause
+    (pause, ownPause) = (facts.pause, facts.ownPause)
     mergeCloseReason = facts.mergeCloseReason
     if let reason = facts.needsYou {
       (state, self.reason) = (.needsYou, reason)
@@ -199,6 +200,8 @@ nonisolated struct MissionFacts: Equatable, Sendable {
   var isParentGone = false
   var isSeen = false
   var pause: MissionStatusPause?
+  /// What the pause of only this Mission says.
+  var ownPause: String?
   var mergeCloseReason: String?
   /// Why an interrupted Mission is so.
   var interruption = Interruption.quit
@@ -493,6 +496,9 @@ nonisolated extension MissionSummary {
   /// A person that did not read any documentation must understand this line. An agent reads it too, but must not
   /// parse it.
   var text: String { (pause.map { $0.reason + " " } ?? "") + reason.text }
+
+  /// The Missions page itself says that all Missions are paused, and it has the buttons that end a pause.
+  var pageText: String { [ownPause, reason.text].compactMap(\.self).joined(separator: " ") }
 }
 
 nonisolated extension MissionSummary.Reason {

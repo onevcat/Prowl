@@ -1188,6 +1188,12 @@ You can omit it if you want to type directly into the lead's pane.
 - `prowl mission close <id>` closes a Mission and its panes and releases the worktree. If
   the Mission has open work, the command lists that work and changes nothing. To close the
   Mission anyway, choose **Close Missions…** in the context menu of its worktree.
+- Prowl closes a completed Mission after three days without work. The last day starts when its row on the
+  Missions page can show the date. Click **Keep Open 3 Days** in the row to start the three days again. They also
+  start again when you end a pause of the Mission or of all Missions. The close itself removes no files. If the
+  worktree has work that is not on a remote branch, the Mission stays open and the row says why. While
+  **Show Missions in the sidebar** is off, this close does not happen. The close after a merged pull request does not
+  use that setting.
 - `prowl mission reopen <id>` opens a closed Mission in the same worktree. The lead and the
   members that were running at the close resume their sessions. Cancelled tasks stay cancelled.
   Give the lead a new brief with `prowl mission assign lead --mission <id> --prompt brief.txt`.

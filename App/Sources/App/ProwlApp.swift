@@ -575,9 +575,8 @@ struct ProwlApp: App {
       openPane: { surfaceID in
         terminalManager.pane(at: surfaceID)
       },
-      markMissionSeen: { missionID in
-        terminalManager.missionList.markSeen(missionID)
-      },
+      markMissionSeen: { terminalManager.missionList.markSeen($0) },
+      keepMissionOpen: { terminalManager.missionList.keepOpen($0, notice: $1) },
       recoverMission: { missionID, recovery in
         await terminalManager.needsYou.recover(missionID, recovery)
       },
@@ -1675,7 +1674,7 @@ struct ProwlApp: App {
       #if DEBUG
         MissionTimerPlayback.start(terminalManager.missionList)
       #endif
-      terminalManager.missionList.start()
+      terminalManager.missionList.start(offersCloseNotices: appStore.state.settings.showSidebarMissions)
     }
     if FeatureFlags.liveValue.missions, let coordination {
       let coordinators = makeCoordinatorLauncher(
