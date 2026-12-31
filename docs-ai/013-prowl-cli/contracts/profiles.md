@@ -40,7 +40,8 @@ profiles, in Settings list order. It does not trigger or wait for an availabilit
         },
         "model": "claude-opus-5-5",
         "reasoning_effort": "high",
-        "icon": "checkmark.seal"
+        "icon": "checkmark.seal",
+        "description": "Reviews a change before it is merged.\nUse it when the author used a different model."
       },
       {
         "id": "…",
@@ -67,6 +68,9 @@ profiles, in Settings list order. It does not trigger or wait for an availabilit
 - `model`, `reasoning_effort` and `icon` (an SF Symbol name) appear only when the Profile sets
   them (added 2026-11-06 for the iOS mirror's New Session sheet, docs-ai 089 S3). They describe
   the Profile; launches still read the full Profile on the Mac.
+- `description` (added 2026-12-30, docs-ai 103.045) appears only when the Profile has one. It is the text of the person
+  about what the Profile is for and when to use it: plain text, also with line breaks, at most 2,000 characters.
+  `profiles add` and `profiles update` cannot set it. A duplicate keeps it.
 - `availability.reason` is optional human-readable context. Automation must branch on
   `status`, not parse this message.
 - `revision`, `execution_mode`, `effective_execution_mode` and `has_advanced` (added

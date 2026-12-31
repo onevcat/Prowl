@@ -27,8 +27,10 @@ nonisolated enum CoordinatorCard {
           + "which repository you need and for what. Do not try to go around the limit.")
     }
     lines.append(
-      "2. Profiles: run `prowl profiles list`, and use the names exactly as it shows them. Choose the model and the "
-        + "effort by the size of the work. In your report, say in a few words why a team has more than its lead.")
+      "2. Profiles: run `prowl profiles list`, and use the names exactly as it shows them. Choose each one by "
+        + "its description, which says what the person wants it for. When it has none, choose by the model and the "
+        + "effort. Look also at the size of the work. In your report, say in a few words why a team has more than its "
+        + "lead.")
     if let profiles {
       lines.append(
         "   The person permits only these Profiles: \(profiles.joined(separator: ", ")). Prowl refuses each other one, "

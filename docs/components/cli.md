@@ -942,7 +942,9 @@ prowl profiles list --json
 
 Each `.data.profiles[]` item contains `id`, `name`, `enabled`, `runtime`, and
 `availability`, plus `model`, `reasoning_effort` and `icon` (an SF Symbol name; absent for
-an image) when the Profile sets them. `availability.status` is `available`, `unavailable`, or `unknown` and
+an image) and `description` (what the person wants the Profile for, one or more lines) when the Profile sets
+them. The text output shows the description below its Profile. Choose a Profile for a member by it.
+`availability.status` is `available`, `unavailable`, or `unknown` and
 reflects the login-shell executable probe only; `reason` provides optional human context.
 Availability is advisory and never blocks launch. Disabled profiles remain visible but
 cannot be passed to `create --profile`. Use the Profile UUID for stable automation; an

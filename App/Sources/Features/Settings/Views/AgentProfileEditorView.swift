@@ -61,6 +61,35 @@ struct AgentProfileEditorView: View {
       }
       iconRow
       colorRow
+      descriptionRow
+    }
+  }
+
+  private var descriptionRow: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text("Description")
+      Text("What this profile is for, and when to use it. The coordinator of a Mission reads it to choose a team.")
+        .font(.caption)
+        .foregroundStyle(.secondary)
+      TextEditor(
+        text: Binding(
+          get: { store.profile.description ?? "" },
+          set: { $store.profile.description.wrappedValue = AgentProfile.limitedDescription($0) }
+        )
+      )
+      .font(.body)
+      .scrollContentBackground(.hidden)
+      .padding(6)
+      .frame(height: 90)
+      .background(.background, in: .rect(cornerRadius: 6))
+      .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.separator) }
+      .accessibilityLabel("Description")
+      .accessibilityIdentifier("agent-profile-description")
+      if store.profile.description?.count == AgentProfile.maximumDescriptionLength {
+        Text("The description has at most \(AgentProfile.maximumDescriptionLength) characters.")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+      }
     }
   }
 

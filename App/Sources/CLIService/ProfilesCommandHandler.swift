@@ -355,7 +355,8 @@ final class ProfilesCommandHandler: CommandHandler {
       hasAdvanced: !profile.environmentOverrides.isEmpty
         || Self.nonEmpty(profile.extraArguments) != nil
         || profile.bindsDedicatedHome,
-      trustProjectFolders: profile.appliesProjectTrust
+      trustProjectFolders: profile.appliesProjectTrust,
+      description: Self.nonEmpty(profile.description)
     )
   }
 
