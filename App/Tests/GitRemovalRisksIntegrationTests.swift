@@ -8,6 +8,40 @@ import Testing
 struct GitRemovalRisksIntegrationTests {
   private let client = GitClient(shell: .live, resolveGit: { _ in GitExecutable.xcodeGit ?? .testExecutable })
 
+  @MainActor
+  @Test func idleAndArchiveChecksReadTheLiveBranchOfALinkedWorktree() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let tree = Worktree(
+      name: "saved", detail: "", location: .local(fixture.worktree), repositoryLocation: .local(fixture.main))
+    let mission = try CoordinationStore.currentWorktree(tree)
+    let head = try fixture.git(["rev-parse", "HEAD"], in: fixture.worktree)
+
+    #expect(await client.archiveRevision(tree) == GitClient.ArchiveRevision(head: head, branch: nil))
+    #expect(try await client.idleCloseHold(in: mission) == nil)
+
+    try fixture.git(["switch", "-qc", "feature/current"], in: fixture.worktree)
+    #expect(await client.archiveRevision(tree) == GitClient.ArchiveRevision(head: head, branch: "feature/current"))
+    #expect(try await client.idleCloseHold(in: mission) == nil)
+  }
+
+  @MainActor
+  @Test func idleAndArchiveChecksRejectAnotherRepositoryOrAParentCheckout() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    // Git still finds the parent repository after a nested checkout is replaced by an ordinary directory.
+    let folder = fixture.main.appending(path: "replacement", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    for (path, root) in [(fixture.worktree, fixture.root), (folder, fixture.main)] {
+      let tree = Worktree(name: "saved", detail: "", location: .local(path), repositoryLocation: .local(root))
+      let mission = try CoordinationStore.currentWorktree(tree)
+      #expect(await client.archiveRevision(tree) == nil)
+      await #expect(throws: MissionIdleHold.checkout) {
+        _ = try await client.idleCloseHold(in: mission)
+      }
+    }
+  }
+
   @Test func anIdleMissionAcceptsAnyRemoteBranchThatContainsHead() async throws {
     let fixture = try Fixture()
     defer { fixture.remove() }
