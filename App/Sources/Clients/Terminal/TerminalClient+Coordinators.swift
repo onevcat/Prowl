@@ -45,9 +45,9 @@ extension TerminalClient {
         ).mission
         let pane = mission.members.first(where: \.lead)?.paneID.flatMap(UUID.init(uuidString:))
         return .started(pane.flatMap { manager?.pane(at: $0) })
-      } catch is MissionStartUnread {
-        // The page shows the Mission. An open form would ask for a second one.
-        return .started(nil)
+      } catch let error as MissionStartUnread {
+        // An open form would ask for a second Mission. The list may not show this one, so its pane matters.
+        return .started(error.pane.flatMap { manager?.pane(at: $0) })
       } catch {
         return Self.refusal(of: error)
       }

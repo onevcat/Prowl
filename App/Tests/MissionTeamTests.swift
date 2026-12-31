@@ -227,11 +227,15 @@ struct MissionTeamTests {
       BEGIN UPDATE missions SET body = '{}' WHERE id = NEW.id; END
       """
     #expect(sqlite3_exec(other, breaksRecord, nil, nil, nil) == SQLITE_OK)
-    let request = team.request()
-    let error = try #require(await team.run(.start(request), from: team.person).error)
-    #expect(error.code == CLIErrorCode.missionFailed && error.message.contains("\(request.id) started"))
-    // The lead keeps its pane and its place.
-    #expect(team.launches.count == 1)
+    let request = team.request(place: .existing(team.worktrees[0].id))
+    let error = try await #require(throws: MissionStartUnread.self) {
+      try await team.teamCommands?.start(request, context: .app)
+    }
+    // The lead keeps its pane and its place, and the form can show it.
+    #expect(error.id == request.id && team.launches.count == 1)
+    #expect(error.pane.map { team.openPanes.contains($0) } == true)
+    let answer = MissionCommandHandler.failure(error).error
+    #expect(answer.code == CLIErrorCode.missionFailed && answer.message.contains("\(request.id) started"))
     var running: OpaquePointer?
     #expect(
       sqlite3_prepare_v2(other, "SELECT 1 FROM missions WHERE state = 'running'", -1, &running, nil) == SQLITE_OK)

@@ -59,6 +59,8 @@ nonisolated enum MissionLimits {
 /// The Mission runs, but Prowl could not read it for the answer. Nothing was refused.
 nonisolated struct MissionStartUnread: CommandErrorConvertible, Equatable {
   let id: String
+  /// The pane of the lead.
+  var pane: UUID?
 
   var commandError: CommandError {
     .init(
