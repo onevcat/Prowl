@@ -186,6 +186,23 @@ struct CoordinatorQuestionTests {
     #expect(try store.unreadInbox(for: agentID).map(\.kind) == [.reply])
   }
 
+  /// The confirmation of the close promises this.
+  @Test func anAnswerAfterTheCloseReachesTheResumedCoordinator() async throws {
+    let (id, pane) = try await startCoordinator()
+    _ = try await startMission(from: pane)
+    let agentID = try #require(team.agentID(pane))
+    let question = try await askPerson(from: pane)
+    team.close(pane)
+    #expect(row(of: id)?.questionCount == 1)
+    #expect(await answer(question) == nil)
+    #expect(row(of: id)?.questionCount == 0)
+    let resumed = try team.resumeOutside(agentID)
+    try team.queue.restoreInbox(agentID, at: resumed, moved: [])
+    await team.queue.flushAll()
+    #expect(team.typed.contains { $0.pane == resumed })
+    #expect(try store.unreadInbox(for: agentID).map(\.kind) == [.reply])
+  }
+
   @Test func theQuestionGoesAwayWithTheRow() async throws {
     let (id, pane) = try await startCoordinator()
     let agentID = try #require(team.agentID(pane))

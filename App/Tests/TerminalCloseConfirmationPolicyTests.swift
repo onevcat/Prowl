@@ -224,7 +224,8 @@ struct TerminalCloseConfirmationPolicyTests {
     ),
     (
       [.init(count: 2, row: .stays)],
-      "The coordinator has 2 questions without an answer. Its row stays. You can answer after you resume it."
+      "The coordinator has 2 questions without an answer. "
+        + "Its row stays. You can still answer. The coordinator gets your answer when you resume it."
     ),
     (
       [.init(count: 1, row: .stays), .init(count: 2, row: .goesAway)],
@@ -232,7 +233,8 @@ struct TerminalCloseConfirmationPolicyTests {
     ),
     (
       [.init(count: 1, row: .stays), .init(count: 1, row: .stays)],
-      "2 coordinators have 2 questions without an answer. Their rows stay. You can answer after you resume them."
+      "2 coordinators have 2 questions without an answer. "
+        + "Their rows stay. You can still answer. The coordinators get your answers when you resume them."
     ),
     // A coordinator with no row in the sidebar: the text names no row.
     ([.init(count: 1, row: .notListed)], "The coordinator has 1 question without an answer."),

@@ -106,8 +106,11 @@ enum TerminalCloseConfirmationPolicy {
       }
     let row: String? =
       switch (questions.map(\.row).combined, isOne) {
-      case (.stays, true): String(localized: "Its row stays. You can answer after you resume it.")
-      case (.stays, false): String(localized: "Their rows stay. You can answer after you resume them.")
+      case (.stays, true):
+        String(localized: "Its row stays. You can still answer. The coordinator gets your answer when you resume it.")
+      case (.stays, false):
+        String(
+          localized: "Their rows stay. You can still answer. The coordinators get your answers when you resume them.")
       case (.goesAway, true): String(localized: "Its row goes away too.")
       case (.goesAway, false): String(localized: "A row with no open Mission goes away too.")
       case (.notListed, _): nil
