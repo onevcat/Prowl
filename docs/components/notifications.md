@@ -53,6 +53,8 @@ sound.
   Normal, Shelf, and Canvas. When an app update is available, its indicator
   appears in the same control immediately after the bell. The bell badge shows
   the unread count; opening the popover marks items read.
+  The list, the count and the orange color include plain folders and workspaces. **Dismiss All** clears
+  their notifications too.
 - **Shelf:** orange highlight on the relevant tab slot + a dot on the spine.
 - **Canvas:** the card's title bar turns orange.
 - **Dock:** an optional numeric badge: the worktrees with unseen notifications,

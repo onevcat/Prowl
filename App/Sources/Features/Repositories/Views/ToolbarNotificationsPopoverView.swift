@@ -71,19 +71,19 @@ struct ToolbarNotificationsPopoverView: View {
     ForEach(groups) { repository in
       VStack(alignment: .leading, spacing: 8) {
         Divider()
-        Text(repository.name)
-          .font(.subheadline)
+        HStack(spacing: 6) {
+          Text(repository.name)
+            .font(.subheadline)
+          if repository.hasOneName, repository.unseenWorktreeCount > 0 { unseenDot }
+        }
         ForEach(repository.worktrees) { worktree in
           VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-              Text(worktree.name)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-              if worktree.hasUnseenNotifications {
-                Circle()
-                  .fill(.orange)
-                  .frame(width: 6, height: 6)
-                  .accessibilityHidden(true)
+            if !repository.hasOneName {
+              HStack(spacing: 6) {
+                Text(worktree.name)
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+                if worktree.hasUnseenNotifications { unseenDot }
               }
             }
             ForEach(worktree.notifications) { notification in
@@ -112,5 +112,12 @@ struct ToolbarNotificationsPopoverView: View {
         }
       }
     }
+  }
+
+  private var unseenDot: some View {
+    Circle()
+      .fill(.orange)
+      .frame(width: 6, height: 6)
+      .accessibilityHidden(true)
   }
 }

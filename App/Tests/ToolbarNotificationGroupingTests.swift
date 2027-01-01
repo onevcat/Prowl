@@ -158,6 +158,66 @@ struct ToolbarNotificationGroupingTests {
     #expect(groups[0].name == "Repo")
   }
 
+  /// A plain folder and a workspace have a terminal but no worktrees.
+  @Test func foldersAndWorkspacesAreInTheListInDisplayOrder() {
+    let repo = makeRepository(
+      id: "/tmp/repo", name: "Repo", worktrees: [makeWorktree(id: "/tmp/repo", name: "main", repoRoot: "/tmp/repo")])
+    let folder = makeFolder(id: "/tmp/folder", name: "folder")
+    let workspace = makeFolder(
+      id: "/tmp/workspace", name: "workspace", workspace: ProjectWorkspace(title: "workspace", repositories: []))
+    let quiet = makeFolder(id: "/tmp/quiet", name: "quiet")
+    var state = RepositoriesFeature.State(repositories: [repo, folder, workspace, quiet])
+    state.repositoryRoots = [repo.location, folder.location, workspace.location, quiet.location]
+    state.sidebarLayout = SidebarLayout(repositoryIDs: [workspace.id, repo.id, folder.id, quiet.id])
+
+    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    for (repository, isRead) in [(repo, true), (folder, false), (workspace, false)] {
+      let worktree = repository.terminalWorktree ?? repository.worktrees[0]
+      manager.state(for: worktree).notifications = [
+        WorktreeTerminalNotification(surfaceId: UUID(), title: "Note", body: "done", isRead: isRead)
+      ]
+    }
+
+    let groups = state.toolbarNotificationGroups(terminalManager: manager)
+
+    #expect(groups.map(\.id) == [workspace.id, repo.id, folder.id])
+    #expect(groups.map { $0.worktrees.map(\.id) } == [[workspace.id], ["/tmp/repo"], [folder.id]])
+    #expect(groups.map(\.unseenWorktreeCount) == [1, 0, 1])
+  }
+
+  @Test func theInAppSettingAppliesToAFolder() {
+    let folder = makeFolder(id: "/tmp/folder", name: "folder")
+    var state = RepositoriesFeature.State(repositories: [folder])
+    state.repositoryRoots = [folder.location]
+    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    manager.setNotificationsEnabled(false)
+    let terminal = folder.terminalWorktree.map { manager.state(for: $0) }
+
+    _ = terminal?.appendNotification(title: "Note", body: "done", surfaceId: UUID())
+    #expect(state.toolbarNotificationGroups(terminalManager: manager).isEmpty)
+
+    manager.setNotificationsEnabled(true)
+    _ = terminal?.appendNotification(title: "Note", body: "done", surfaceId: UUID())
+    #expect(state.toolbarNotificationGroups(terminalManager: manager).map(\.unseenWorktreeCount) == [1])
+
+    manager.setNotificationsEnabled(false)
+    #expect(state.toolbarNotificationGroups(terminalManager: manager).map(\.unseenWorktreeCount) == [0])
+  }
+
+  /// The name of a folder is also the name of its only place, so one line has it.
+  @Test func aGroupShowsOneNameOnce() {
+    func group(_ name: String, _ worktrees: [String]) -> ToolbarNotificationRepositoryGroup {
+      ToolbarNotificationRepositoryGroup(
+        id: name, name: name,
+        worktrees: worktrees.map {
+          ToolbarNotificationWorktreeGroup(id: $0, name: $0, notifications: [], hasUnseenNotifications: true)
+        })
+    }
+    #expect(group("folder", ["folder"]).hasOneName)
+    #expect(!group("My Folder", ["folder"]).hasOneName)
+    #expect(!group("repo", ["repo", "feature"]).hasOneName)
+  }
+
   private func makeWorktree(
     id: String,
     name: String,
@@ -170,6 +230,11 @@ struct ToolbarNotificationGroupingTests {
       workingDirectory: URL(fileURLWithPath: id),
       repositoryRootURL: URL(fileURLWithPath: repoRoot)
     )
+  }
+
+  private func makeFolder(id: String, name: String, workspace: ProjectWorkspace? = nil) -> Repository {
+    Repository(
+      id: id, rootURL: URL(fileURLWithPath: id), name: name, kind: .plain, worktrees: [], workspace: workspace)
   }
 
   private func makeRepository(
