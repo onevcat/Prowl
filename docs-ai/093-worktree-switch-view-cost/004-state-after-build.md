@@ -24,9 +24,11 @@ is no fix.
 ## Change
 
 `WorktreeTerminalStateView` resolves the state for both terminal views, `WorktreeTerminalTabsView` and
-`ShelfOpenBookView`. It uses an existing state at once. It creates a new one in `onAppear`, after the update, and keeps
-it in `@State`.
+`ShelfOpenBookView`. Its `init` and `body` only read. All writes are in `onAppear`, after the update: a new state, and
+also the font size and the setup script request of an existing state, which are observed data too. The terminal view
+comes after these writes, in the same layout, so its first tab gets the setup script and no frame is empty.
 
-`body` still does not read `states`, so the view of an archived worktree does not create a state again (`447b92678`).
+The view keeps the state in `@State`. After a prune, a parent that builds the same view again thus does not create an
+empty state for the removed worktree. `body` still does not read the terminal states (`447b92678`).
 
 The terminal views consume the focus request when the terminal appears, not when the empty view before it does.

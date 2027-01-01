@@ -2,19 +2,20 @@ import SwiftUI
 
 /// Gives `content` the terminal state of a worktree, and creates the state when there is none.
 ///
-/// A new state is a write to the observed states of `WorktreeTerminalManager`. SwiftUI can stop the app when a view
-/// writes observed data while it is built, so the creation waits for `onAppear`. At a launch into Shelf, no state exists
-/// yet for a worktree without a saved layout.
+/// SwiftUI can stop the app when a view writes observed data while it is built. A new state is such a write, and so are
+/// the settings of an existing one. `init` and `body` thus only read. `onAppear` does the writes, and `content` comes
+/// after them, so its first tab gets the setup script.
 struct WorktreeTerminalStateView<Content: View>: View {
-  let worktree: Worktree
-  let manager: WorktreeTerminalManager
-  let shouldRunSetupScript: Bool
-  @ViewBuilder let content: (WorktreeTerminalState) -> Content
-  /// Resolved when the parent builds this view, never in `body`. If `body` read the terminal
-  /// states, a prune would make SwiftUI evaluate `body` of the view of a removed worktree
-  /// once more, and create an empty state again for that worktree.
-  private let existing: WorktreeTerminalState?
-  @State private var created: WorktreeTerminalState?
+  private let worktree: Worktree
+  private let manager: WorktreeTerminalManager
+  private let shouldRunSetupScript: Bool
+  private let content: (WorktreeTerminalState) -> Content
+  /// Read when the parent builds this view, never in `body`. If `body` read the terminal states, a prune would make
+  /// SwiftUI evaluate `body` of the view of a removed worktree once more.
+  private let current: WorktreeTerminalState?
+  /// Kept after a prune, so that a parent that builds this view again does not create an empty state for a removed
+  /// worktree.
+  @State private var resolved: WorktreeTerminalState?
 
   init(
     worktree: Worktree,
@@ -26,19 +27,16 @@ struct WorktreeTerminalStateView<Content: View>: View {
     self.manager = manager
     self.shouldRunSetupScript = shouldRunSetupScript
     self.content = content
-    // For a state that exists, this changes only its settings.
-    existing =
-      manager.stateIfExists(for: worktree.id) == nil
-      ? nil : manager.state(for: worktree) { shouldRunSetupScript }
+    current = manager.stateIfExists(for: worktree.id)
   }
 
   var body: some View {
-    if let state = existing ?? created {
-      content(state)
+    if let resolved {
+      content(current ?? resolved)
     } else {
       Color.clear
         .accessibilityHidden(true)
-        .onAppear { created = manager.state(for: worktree) { shouldRunSetupScript } }
+        .onAppear { resolved = manager.state(for: worktree) { shouldRunSetupScript } }
     }
   }
 }
