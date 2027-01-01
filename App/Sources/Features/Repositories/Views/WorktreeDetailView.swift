@@ -640,22 +640,26 @@ struct WorktreeDetailView: View {
       let shouldRunSetupScript = repositories.pendingSetupScriptWorktreeIDs.contains(
         selectedTerminalWorktree.id)
       let shouldFocusTerminal = repositories.shouldFocusTerminal(for: selectedTerminalWorktree.id)
-      WorktreeTerminalTabsView(
-        worktree: selectedTerminalWorktree,
-        manager: terminalManager,
-        shouldRunSetupScript: shouldRunSetupScript,
-        forceAutoFocus: shouldFocusTerminal,
-        createTab: { store.send(.newTerminal) },
-        barTint: barTint
-      )
-      .id(selectedTerminalWorktree.id)
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .onAppear {
-        if shouldFocusTerminal {
-          store.send(
-            .repositories(.worktreeCreation(.consumeTerminalFocus(selectedTerminalWorktree.id))))
+      WorktreeTerminalStateView(
+        worktree: selectedTerminalWorktree, manager: terminalManager, shouldRunSetupScript: shouldRunSetupScript
+      ) { state in
+        WorktreeTerminalTabsView(
+          state: state,
+          manager: terminalManager,
+          forceAutoFocus: shouldFocusTerminal,
+          createTab: { store.send(.newTerminal) },
+          barTint: barTint
+        )
+        // On the terminal itself, so that it still has the request when it appears.
+        .onAppear {
+          if shouldFocusTerminal {
+            store.send(
+              .repositories(.worktreeCreation(.consumeTerminalFocus(selectedTerminalWorktree.id))))
+          }
         }
       }
+      .id(selectedTerminalWorktree.id)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
     } else if let selectedRepository = repositories.selectedRepository {
       RepositoryDetailView(
         repository: selectedRepository,
