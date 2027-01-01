@@ -199,6 +199,34 @@ struct CoordinatorFolderTests {
     await store.finish()
   }
 
+  @Test(.dependencies) func closingTheLastCoordinatorTabWithoutProjectsReturnsToTheEmptyState() async {
+    var state = makeState([folder])
+    state.selection = .repository(folder.id)
+    state.openedWorktreeIDs = [folder.id]
+    state.pendingTerminalFocusWorktreeIDs = [folder.id]
+    let store = TestStore(initialState: state) { RepositoriesFeature() }
+
+    await store.send(.markWorktreeClosed(folder.id)) {
+      $0.openedWorktreeIDs = []
+      $0.pendingTerminalFocusWorktreeIDs = []
+      $0.selection = nil
+    }
+    await store.receive(\.delegate.selectedWorktreeChanged)
+    #expect(store.state.actionTargetTerminalWorktree(explicitTargetID: nil) == nil)
+    #expect(store.state.repositories[id: folder.id] == folder)
+  }
+
+  @Test(.dependencies) func closingTheCoordinatorDoesNotChangeTheSelectionWithProjects() async {
+    var state = makeState([project, folder])
+    state.selection = .repository(folder.id)
+    state.openedWorktreeIDs = [folder.id]
+    let store = TestStore(initialState: state) { RepositoriesFeature() }
+
+    await store.send(.markWorktreeClosed(folder.id)) {
+      $0.openedWorktreeIDs = []
+    }
+  }
+
   /// A selected worktree with the ID of a plain folder shows no terminal.
   @Test func aTerminalOfAFolderOpensTheFolder() {
     let state = makeState([project, folder])
