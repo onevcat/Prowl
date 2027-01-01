@@ -43,9 +43,25 @@ nonisolated struct MissionCoordinator: Equatable, Identifiable, Sendable {
 
 /// The questions to the person that the coordinator of a pane asked and that have no answer.
 nonisolated struct CoordinatorQuestions: Equatable, Sendable {
+  /// What a close of the pane does to the row of the coordinator.
+  enum Row: Equatable, Sendable {
+    /// A Mission of it is open, so the row and the questions stay.
+    case stays
+    case goesAway
+    /// A coordinator that the person started by hand has no row without an open Mission.
+    case notListed
+  }
+
   let count: Int
-  /// A Mission of the coordinator is open, so its row and its questions stay when the pane closes.
-  let keepsRow: Bool
+  let row: Row
+}
+
+nonisolated extension [CoordinatorQuestions.Row] {
+  /// One text for more than one coordinator: a row that goes away is always told.
+  var combined: CoordinatorQuestions.Row {
+    if contains(.goesAway) { return .goesAway }
+    return contains(.notListed) ? .notListed : .stays
+  }
 }
 
 nonisolated enum MissionCoordinatorAction: Equatable, Hashable, Sendable {

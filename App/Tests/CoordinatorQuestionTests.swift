@@ -217,18 +217,18 @@ struct CoordinatorQuestionTests {
 
     let first = try await askPerson("First?", from: pane)
     _ = try await askPerson("Second?", from: pane)
-    #expect(try store.coordinatorQuestions(at: pane) == .init(count: 2, keepsRow: true))
+    #expect(try store.coordinatorQuestions(at: pane) == .init(count: 2, row: .stays))
     try setMissions(.closed)
     #expect(await answer(first) == nil)
-    #expect(try store.coordinatorQuestions(at: pane) == .init(count: 1, keepsRow: false))
+    #expect(try store.coordinatorQuestions(at: pane) == .init(count: 1, row: .goesAway))
 
     // The agent can end before the pane closes. After a resume, only the new pane counts.
     let agentID = try #require(team.agentID(pane))
     team.endAgent(in: pane)
-    #expect(try store.coordinatorQuestions(at: pane) == .init(count: 1, keepsRow: false))
+    #expect(try store.coordinatorQuestions(at: pane) == .init(count: 1, row: .goesAway))
     let current = try team.resumeOutside(agentID)
     #expect(try store.coordinatorQuestions(at: pane) == nil)
-    #expect(try store.coordinatorQuestions(at: current) == .init(count: 1, keepsRow: false))
+    #expect(try store.coordinatorQuestions(at: current) == .init(count: 1, row: .goesAway))
   }
 
   @Test func theTerminalReadsTheQuestionsOfItsPane() async throws {
@@ -238,7 +238,7 @@ struct CoordinatorQuestionTests {
       runtime: GhosttyRuntime(), agentDispatchStore: AgentDispatchStore(coordination: store),
       skipsSurfaceCreationForTesting: true)
     let state = manager.state(for: team.worktrees[0])
-    #expect(state.coordinatorQuestions(pane) == .init(count: 1, keepsRow: false))
+    #expect(state.coordinatorQuestions(pane) == .init(count: 1, row: .goesAway))
     #expect(state.coordinatorQuestions(UUID()) == nil)
   }
 
@@ -246,8 +246,11 @@ struct CoordinatorQuestionTests {
   @Test func theQuestionOfAHandStartedCoordinatorGoesAwayWithItsPane() async throws {
     let pane = try team.openAgent("outsider")
     _ = try await startMission(from: pane)
-    try setMissions(.closed)
     let question = try await askPerson(from: pane)
+    #expect(try store.coordinatorQuestions(at: pane) == .init(count: 1, row: .stays))
+    try setMissions(.closed)
+    // It has no row now, so the confirmation of the close must not name one.
+    #expect(try store.coordinatorQuestions(at: pane) == .init(count: 1, row: .notListed))
     team.endAgent(in: pane)
     #expect(try store.needsYou().map(\.id) == [question])
     team.close(pane)

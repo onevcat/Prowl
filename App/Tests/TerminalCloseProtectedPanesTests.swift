@@ -122,7 +122,7 @@ struct TerminalCloseProtectedPanesTests {
     let state = makeState()
     let tab = try addTab(to: state, panes: 2)
     let asking = tab.surfaces[0].id
-    state.coordinatorQuestions = { $0 == asking ? .init(count: 1, keepsRow: false) : nil }
+    state.coordinatorQuestions = { $0 == asking ? .init(count: 1, row: .goesAway) : nil }
 
     let content = state.closeConfirmationContent(surfaceIDs: [asking], mode: .prompt(.pane))
     #expect(content?.informativeText.contains("1 question without an answer") == true)

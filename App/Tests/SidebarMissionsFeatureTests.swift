@@ -27,10 +27,14 @@ struct SidebarMissionsFeatureTests {
     .init(party: .member(name), activity: activity)
   }
 
+  nonisolated private static let rolePane = UUID()
+
+  nonisolated private static func role(_ name: String) -> MissionFacts.Role { .init(name: name, surfaceID: rolePane) }
+
   /// A lead, a member and a role, each in its own pane.
   private static func teamRow(_ facts: MissionFacts, role: String = "reviewer") throws -> MissionRow {
-    func agent(_ name: String, isBlocked: Bool) -> MissionRowAgent {
-      let pane = AgentPane(worktreeID: worktree, tabID: TerminalTabID(rawValue: UUID()), surfaceID: UUID())
+    func agent(_ name: String, isBlocked: Bool, in surfaceID: UUID = UUID()) -> MissionRowAgent {
+      let pane = AgentPane(worktreeID: worktree, tabID: TerminalTabID(rawValue: UUID()), surfaceID: surfaceID)
       return .init(id: pane.surfaceID.uuidString, name: name, state: isBlocked ? .blocked : .idle, pane: pane)
     }
     let lead = agent("lead", isBlocked: false)
@@ -38,12 +42,12 @@ struct SidebarMissionsFeatureTests {
       id: "m", name: "m", worktreeID: worktree, summary: try #require(MissionSummary(facts)), leadPane: lead.pane,
       agents: [
         lead, agent("dev-1", isBlocked: facts.members.contains(where: \.activity.isBlocked)),
-        agent(role, isBlocked: !facts.blockedRoles.isEmpty),
+        agent(role, isBlocked: !facts.blockedRoles.isEmpty, in: rolePane),
       ])
   }
 
   private static let needsYou = MissionFacts(items: [.question("q", from: .lead)])
-  private static let problem = MissionFacts(unseenRoles: ["reviewer"])
+  private static let problem = MissionFacts(unseenRoles: [.init(name: "reviewer")])
   private static let completed = MissionFacts(state: .completed)
 
   private static func coordinator(_ id: String, pane: AgentPane? = nil) -> MissionCoordinator {
@@ -92,11 +96,11 @@ struct SidebarMissionsFeatureTests {
   /// The reason can tell the person to look at a pane that is not the one of the lead.
   @Test(arguments: [
     (MissionFacts(members: [Self.member("dev-1", .init(isBlocked: true))]), "dev-1"),
-    (.init(blockedRoles: ["reviewer"]), "reviewer"),
+    (.init(blockedRoles: [Self.role("reviewer")]), "reviewer"),
     (.init(members: [Self.member("dev-1", .init(failed: true))]), "dev-1"),
     (.init(members: [Self.member("dev-1", .init(launch: .unseen))]), "dev-1"),
-    (.init(failedRoles: ["reviewer"]), "reviewer"),
-    (.init(unseenRoles: ["reviewer"]), "reviewer"),
+    (.init(failedRoles: [Self.role("reviewer")]), "reviewer"),
+    (.init(unseenRoles: [Self.role("reviewer")]), "reviewer"),
     (.init(items: [.question("q", from: .member("dev-1"))]), "lead"),
   ]) func aTapShowsThePaneThatTheReasonNames(facts: MissionFacts, name: String) async throws {
     let row = try Self.teamRow(facts)
@@ -109,7 +113,7 @@ struct SidebarMissionsFeatureTests {
   @Test func aTapKeepsARoleAndAMemberWithTheSameNameApart() async throws {
     for (facts, index) in [
       (MissionFacts(members: [Self.member("dev-1", .init(failed: true))]), 1),
-      (.init(failedRoles: ["dev-1"]), 2),
+      (.init(failedRoles: [Self.role("dev-1")]), 2),
     ] {
       let row = try Self.teamRow(facts, role: "dev-1")
       let store = makeStore([row])

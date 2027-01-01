@@ -362,8 +362,8 @@ too. The coordinator is from New Mission, or it is an agent that the person star
   also after a resume.
 - **A close of the pane asks first while a question is open.** It is the usual confirmation of a close, for ⌘W and for
   the button of the tab. It says how many questions have no answer, and if the row goes away. A row that went away has no
-  button in the app: only `prowl agents resume` brings it back with its questions. A close from the CLI does not look at
-  the questions.
+  button in the app: only `prowl agents resume` brings it back with its questions. A `prowl close` of the person asks
+  too. A `prowl close` of an agent, a close with `--force` and `prowl worktree archive` do not look at the questions.
 - **A coordinator that the person started by hand** has a row only while a Mission of it is open. The row shows its
   question as above. With no row, the question is in Needs You and is answered there or in the pane, until the pane
   closes.

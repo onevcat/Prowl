@@ -97,20 +97,22 @@ enum TerminalCloseConfirmationPolicy {
   private static func questionsMessage(for questions: [CoordinatorQuestions]) -> String? {
     guard !questions.isEmpty else { return nil }
     let count = questions.reduce(0) { $0 + $1.count }
-    let keepsRows = questions.allSatisfy(\.keepsRow)
-    guard questions.count == 1 else {
-      return String(localized: "\(questions.count) coordinators have \(count) questions without an answer.") + " "
-        + (keepsRows
-          ? String(localized: "Their rows stay, and they get an answer after a resume.")
-          : String(localized: "A row with no open Mission goes away too."))
-    }
-    return
-      (count == 1
-      ? String(localized: "The coordinator has 1 question without an answer.")
-      : String(localized: "The coordinator has \(count) questions without an answer.")) + " "
-      + (keepsRows
-        ? String(localized: "Its row stays, and it gets an answer after a resume.")
-        : String(localized: "Its row goes away too."))
+    let isOne = questions.count == 1
+    let open =
+      switch (isOne, count) {
+      case (true, 1): String(localized: "The coordinator has 1 question without an answer.")
+      case (true, _): String(localized: "The coordinator has \(count) questions without an answer.")
+      case (false, _): String(localized: "\(questions.count) coordinators have \(count) questions without an answer.")
+      }
+    let row: String? =
+      switch (questions.map(\.row).combined, isOne) {
+      case (.stays, true): String(localized: "Its row stays. You can answer after you resume it.")
+      case (.stays, false): String(localized: "Their rows stay. You can answer after you resume them.")
+      case (.goesAway, true): String(localized: "Its row goes away too.")
+      case (.goesAway, false): String(localized: "A row with no open Mission goes away too.")
+      case (.notListed, _): nil
+      }
+    return [open, row].compactMap(\.self).joined(separator: " ")
   }
 
   private static func closeMessage(

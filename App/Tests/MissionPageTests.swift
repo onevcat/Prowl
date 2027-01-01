@@ -9,7 +9,7 @@ import Testing
 struct MissionPageTests {
   nonisolated private static let needsYou = MissionFacts(items: [.question("q", from: .lead)])
   nonisolated private static let result = MissionFacts(items: [.result])
-  nonisolated private static let problem = MissionFacts(unseenRoles: ["reviewer"])
+  nonisolated private static let problem = MissionFacts(unseenRoles: [.init(name: "reviewer")])
   nonisolated private static let waiting = MissionFacts()
   nonisolated private static let running = MissionFacts(members: [.init(party: .lead, activity: .init(isWorking: true))]
   )
@@ -109,7 +109,7 @@ struct MissionPageTests {
     #expect(try rank(Self.pause(.automatic, all: true)) == .problem)
     // The pause is not the only cause.
     #expect(try rank(Self.pause(.person)) { $0.items = [.question("q", from: .lead)] } == .needsYou)
-    #expect(try rank(Self.pause(.person)) { $0.unseenRoles = ["reviewer"] } == .problem)
+    #expect(try rank(Self.pause(.person)) { $0.unseenRoles = [.init(name: "reviewer")] } == .problem)
     #expect(try rank(Self.pause(.person)) { $0.state = .completed } == .new)
   }
 

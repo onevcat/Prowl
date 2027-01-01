@@ -318,6 +318,41 @@ struct MissionListTests {
     #expect(!isMember(team.lead))
   }
 
+  /// Two runs can have a role with one name, which can also be the name of a member.
+  @Test func theReasonKeepsThePaneOfItsRole() async throws {
+    let team = try await makeTeam(MissionTeamFixture())
+    let store = team.fixture.store
+    let (first, second) = (UUID(), UUID())
+    for pane in [first, second] {
+      let run = UUID()
+      try store.saveWorkflowRun(
+        .init(
+          id: run, name: "Pair", worktreeID: "wt", root: "/w",
+          status: .init(state: "running", step: nil, dependent: nil, attention: nil), startedAt: .now, updatedAt: .now,
+          finishedAt: nil, directory: "pair", sourcePaneID: team.lead, participants: [:], sessions: [:]))
+      let launch = try #require(
+        try store.reserve(
+          MissionWorkflowPane(runID: run, role: "lead"), startedBy: .init(surfaceID: team.lead, agentID: "lead")))
+      try store.bind(launch, to: pane, agentID: nil)
+    }
+    var open: Set<UUID> = [team.lead, first, second]
+    team.list.pane = {
+      open.contains($0) ? AgentPane(worktreeID: "/w", tabID: TerminalTabID(rawValue: $0), surfaceID: $0) : nil
+    }
+    team.list.start()
+    for activity in [MemberActivity(failed: true), .init(isBlocked: true), .init(launch: .unseen)] {
+      for pane in [first, second] {
+        open = [team.lead, first, second]
+        store.memberActivity = { $0 == pane ? activity : .init() }
+        team.list.refresh()
+        #expect(team.row?.reasonPane?.surfaceID == pane)
+        open.remove(pane)
+        team.list.refresh()
+        #expect(team.row != nil && team.row?.reasonPane == nil)
+      }
+    }
+  }
+
   /// The pane of a role can stay open after its run.
   @Test func aRoleStartsOnlyWhileItsRunIsOpen() async throws {
     let team = try await makeTeam(MissionTeamFixture())

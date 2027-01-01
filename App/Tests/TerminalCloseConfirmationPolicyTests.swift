@@ -219,20 +219,30 @@ struct TerminalCloseConfirmationPolicyTests {
   /// A coordinator that asked and ended its turn is idle, and its question goes away with the pane.
   @Test(arguments: [
     (
-      [CoordinatorQuestions(count: 1, keepsRow: false)],
+      [CoordinatorQuestions(count: 1, row: .goesAway)],
       "The coordinator has 1 question without an answer. Its row goes away too."
     ),
     (
-      [.init(count: 2, keepsRow: true)],
-      "The coordinator has 2 questions without an answer. Its row stays, and it gets an answer after a resume."
+      [.init(count: 2, row: .stays)],
+      "The coordinator has 2 questions without an answer. Its row stays. You can answer after you resume it."
     ),
     (
-      [.init(count: 1, keepsRow: true), .init(count: 2, keepsRow: false)],
+      [.init(count: 1, row: .stays), .init(count: 2, row: .goesAway)],
       "2 coordinators have 3 questions without an answer. A row with no open Mission goes away too."
     ),
     (
-      [.init(count: 1, keepsRow: true), .init(count: 1, keepsRow: true)],
-      "2 coordinators have 2 questions without an answer. Their rows stay, and they get an answer after a resume."
+      [.init(count: 1, row: .stays), .init(count: 1, row: .stays)],
+      "2 coordinators have 2 questions without an answer. Their rows stay. You can answer after you resume them."
+    ),
+    // A coordinator with no row in the sidebar: the text names no row.
+    ([.init(count: 1, row: .notListed)], "The coordinator has 1 question without an answer."),
+    (
+      [.init(count: 1, row: .stays), .init(count: 1, row: .notListed)],
+      "2 coordinators have 2 questions without an answer."
+    ),
+    (
+      [.init(count: 1, row: .goesAway), .init(count: 1, row: .notListed)],
+      "2 coordinators have 2 questions without an answer. A row with no open Mission goes away too."
     ),
   ]) func unansweredQuestionsNeedAConfirmation(questions: [CoordinatorQuestions], text: String) {
     let candidates = questions.map { questions in
@@ -249,7 +259,7 @@ struct TerminalCloseConfirmationPolicyTests {
     let decision = TerminalCloseConfirmationPolicy.decision(for: [
       .init(
         hasAgent: true, agentDisplayState: .working, commandRunningDuration: nil,
-        questions: .init(count: 1, keepsRow: false))
+        questions: .init(count: 1, row: .goesAway))
     ])
     #expect(decision.protectedPaneCount == 1)
     #expect(

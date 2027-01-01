@@ -1916,7 +1916,8 @@ composes) stops a close without `--force`; use that flag only after positive
 identification. What happens depends on who runs the command:
 
 - **You, in a shell** (or a caller that Prowl cannot identify): Prowl asks on the Mac, and
-  the command waits until someone answers. Other CLI requests and Remote Mirror keep working
+  the command waits until someone answers. It also asks when the coordinator in the pane has
+  a question for you with no answer. Other CLI requests and Remote Mirror keep working
   meanwhile. It returns `CLOSE_FAILED` when the prompt is cancelled, when another close
   prompt is already open, or when the target went away, or a tab's panes changed, before
   the answer. The message says which.
