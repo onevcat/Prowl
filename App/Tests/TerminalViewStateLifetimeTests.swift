@@ -82,6 +82,35 @@ struct TerminalViewStateLifetimeTests {
     #expect(manager.stateIfExists(for: worktree.id) == nil)
   }
 
+  /// The first tab comes a moment after the view. Until then, "No terminals open" is not true.
+  @Test(arguments: [false, true]) func theEmptyNoteShowsOnlyWhenNoTabIsOnItsWay(isShelf: Bool) async {
+    let runtime = GhosttyRuntime()
+    let manager = WorktreeTerminalManager(runtime: runtime, skipsSurfaceCreationForTesting: true)
+    let state = manager.state(for: makeWorktree(name: "first-tab"))
+    let host = TerminalViewHost(
+      rootView: Group {
+        if isShelf {
+          ShelfOpenBookView(state: state, manager: manager, forceAutoFocus: false)
+        } else {
+          WorktreeTerminalTabsView(state: state, manager: manager, forceAutoFocus: false, createTab: {})
+        }
+      }
+      .environment(GhosttyShortcutManager(runtime: runtime))
+      .environment(CommandKeyObserver())
+    )
+    defer { host.close() }
+    host.layout()
+    #expect(state.isEnsuringInitialTab)
+    let opening = host.fittingHeight
+
+    await host.render()
+    #expect(!state.tabManager.tabs.isEmpty)
+    state.closeAllTabs()
+    await host.render()
+    #expect(state.tabManager.tabs.isEmpty)
+    #expect(host.fittingHeight > opening + 20)
+  }
+
   private func expectNoRecreatedState(
     _ makeView: @escaping @MainActor (Worktree, WorktreeTerminalManager) -> AnyView
   ) async {
@@ -180,6 +209,8 @@ private final class TerminalViewHost<Root: View> {
     window.contentView = hostingView
     window.orderFront(nil)
   }
+
+  var fittingHeight: CGFloat { hostingView.fittingSize.height }
 
   func layout() {
     hostingView.layoutSubtreeIfNeeded()

@@ -406,6 +406,9 @@ private struct Revealed<Content: View>: View {
   /// Also true while the content closes.
   @State private var hasContent: Bool
   @State private var changes = 0
+  /// The sheet stays centered, so its content moves up when it opens, and the second click of a double-click lands on
+  /// a control that was not there before. The content thus takes no clicks until that click can no longer come.
+  @State private var takesClicks: Bool
 
   init(isShown: Bool, animation: Animation?, @ViewBuilder content: () -> Content) {
     self.isShown = isShown
@@ -413,6 +416,7 @@ private struct Revealed<Content: View>: View {
     self.content = content()
     _fraction = State(initialValue: isShown ? 1 : 0)
     _hasContent = State(initialValue: isShown)
+    _takesClicks = State(initialValue: isShown)
   }
 
   var body: some View {
@@ -420,9 +424,14 @@ private struct Revealed<Content: View>: View {
       if hasContent { content }
     }
     .clipped()
-    .allowsHitTesting(isShown)
+    .allowsHitTesting(isShown && takesClicks)
+    .task(id: isShown) {
+      guard isShown, !takesClicks else { return }
+      try? await Task.sleep(for: .seconds(NSEvent.doubleClickInterval))
+      if !Task.isCancelled { takesClicks = true }
+    }
     .onChange(of: isShown) {
-      if isShown { hasContent = true }
+      if isShown { hasContent = true } else { takesClicks = false }
       changes += 1
       let change = changes
       withAnimation(animation) {
