@@ -169,8 +169,9 @@ struct CoordinatorFolderTests {
         continue
       }
     }
-    guard case .selectWorktree("/w", focusTerminal: true, recordHistory: false) =
-      state.showTerminalAction("/w", focusTerminal: true)
+    guard
+      case .selectWorktree("/w", focusTerminal: true, recordHistory: true) =
+        state.showTerminalAction("/w", focusTerminal: true)
     else { return #expect(Bool(false), "a worktree is not opened as a worktree") }
   }
 
