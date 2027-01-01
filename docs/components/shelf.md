@@ -62,7 +62,8 @@ consumes the gesture while `⌘` is held.
 
 **Coordinators of New Mission** share one book, **Coordinator**. It is always the last
 book and has one tab for each coordinator. It appears when a coordinator starts and goes
-away with its last tab. It has no spine menu; close a coordinator with the **×** of its tab.
+away with its last tab. A tab has the title that the agent sets, or **Coordinator**. The book
+has no spine menu; close a coordinator with the **×** of its tab.
 
 While holding `⌘`, the open book overlays its tab slots with `1…9` hints for quick
 selection.

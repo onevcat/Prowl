@@ -698,7 +698,7 @@ extension WorktreeTerminalState {
     view.bridge.onTitleChange = { [weak self, weak view] title in
       guard let self, let view else { return }
       if self.focusedSurfaceIdByTab[tabId] == view.id,
-        self.tabManager.updateTitle(tabId, title: title)
+        self.tabManager.updateTitle(tabId, title: self.tabTitle(fromTerminal: title))
       {
         // The tab's display title moved: refresh the whole tab because it is
         // the title fallback for panes without their own title.
@@ -913,12 +913,21 @@ extension WorktreeTerminalState {
     }
   }
 
+  /// At its prompt, a shell sets its folder as the title. The folder of the coordinators belongs to Prowl and its path
+  /// says nothing to a person, so the tab has its name.
+  func tabTitle(fromTerminal title: String) -> String {
+    guard Repository.isCoordinatorFolder(worktreeID), ["/", "~", "…"].contains(where: title.hasPrefix),
+      title.hasSuffix("/" + ProwlPaths.coordinatorDirectory.lastPathComponent)
+    else { return title }
+    return Repository.coordinatorFolder.name
+  }
+
   func updateTabTitle(for tabId: TerminalTabID) {
     guard let focusedId = focusedSurfaceIdByTab[tabId],
       let surface = surfaces[focusedId],
       let title = surface.bridge.state.title
     else { return }
-    if tabManager.updateTitle(tabId, title: title) {
+    if tabManager.updateTitle(tabId, title: tabTitle(fromTerminal: title)) {
       refreshAgentEntriesForTitleChange(in: tabId)
     }
   }

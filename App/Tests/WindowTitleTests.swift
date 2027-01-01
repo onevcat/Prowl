@@ -14,6 +14,7 @@ struct WindowTitleTests {
   @Test func formatDropsEmptyTab() {
     #expect(WindowTitle.format(repository: "Prowl", tab: nil) == "Prowl")
     #expect(WindowTitle.format(repository: "Prowl", tab: "") == "Prowl")
+    #expect(WindowTitle.format(repository: "Coordinator", tab: "Coordinator") == "Coordinator")
   }
 
   @Test func sanitizeRemovesControlCharacters() {

@@ -196,8 +196,9 @@ line names the trust question of Claude Code only when Prowl expects one.
 A second line says that Codex has no network and how to permit it. It shows when an enabled Profile of Codex gets the
 socket values of [below](#commands-without-a-question), by the check of the launch.
 
-**Options** is closed at first and shows its values in one line. The sheet changes its height with an animation, and the
-buttons stay at its lower edge. With Reduce Motion there is no animation. The line:
+**Options** is closed at first and shows its values in one line. A click anywhere in that line opens or closes it. It
+opens and closes like a blind: its content stays in place, and the sheet changes its height in the same animation. The
+buttons stay at the lower edge. With Reduce Motion there is no animation. The line:
 
 - **Coordinator:** the Agent Profile. The sheet starts with the last one used here. It lists only Profiles whose
   sessions Prowl can continue. With none, the sheet says why and opens the settings of the Profiles.

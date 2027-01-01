@@ -7,7 +7,7 @@ enum WindowTitle {
   static let canvasTitle = String(localized: "Canvas")
 
   static func format(repository: String, tab: String?) -> String {
-    guard let tab, !tab.isEmpty else { return repository }
+    guard let tab, !tab.isEmpty, tab != repository else { return repository }
     return "\(repository) · \(tab)"
   }
 
