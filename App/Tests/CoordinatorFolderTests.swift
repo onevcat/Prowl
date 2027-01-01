@@ -47,6 +47,45 @@ struct CoordinatorFolderTests {
     #expect(loaded.isEmpty)
   }
 
+  @Test(.dependencies) func theFirstCoordinatorCanStartWithoutProjects() async throws {
+    let exists = LockIsolated(false)
+    let loads = LockIsolated(0)
+    let store = TestStore(initialState: RepositoriesFeature.State()) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.coordinatorFolder = CoordinatorFolderClient(exists: { exists.value })
+      $0.repositoryPersistence.loadRepositoryEntries = {
+        loads.withValue { $0 += 1 }
+        return []
+      }
+    }
+    store.exhaustivity = .off
+    await store.send(.loadPersistedRepositories)
+    await store.receive(\.repositoriesLoaded)
+    #expect(store.state.isInitialLoadComplete)
+    #expect(store.state.repositories.isEmpty)
+
+    await store.send(.reloadRepositories(animated: false))
+    await store.finish()
+    #expect(loads.value == 1)
+
+    exists.setValue(true)
+    await store.send(.reloadRepositories(animated: false))
+    await store.receive(\.repositoriesLoaded)
+    await store.finish()
+    let contexts = ListRuntimeSnapshotBuilder.orderedWorktreeContexts(from: store.state)
+    let target = try ProwlApp.resolveCLITabCreationTarget(folder.id, worktrees: contexts).get()
+    #expect(target.worktreeID == folder.id)
+    #expect(store.state.repositoryRoots.isEmpty)
+    #expect(store.state.listedRepositories.isEmpty)
+    #expect(!store.state.canEnterShelf)
+
+    await store.send(.reloadRepositories(animated: false))
+    await store.finish()
+    #expect(loads.value == 2)
+    #expect(store.state.repositories.ids == [folder.id])
+  }
+
   @Test(.dependencies) func anEntryThatAPersonAddedByHandIsNotShown() {
     let entries = [
       PersistedRepositoryEntry(path: folder.id, kind: .git),

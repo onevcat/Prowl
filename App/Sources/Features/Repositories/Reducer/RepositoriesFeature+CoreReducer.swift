@@ -267,7 +267,8 @@ extension RepositoriesFeature {
         return .none
       }
       let roots = state.repositoryRoots
-      guard !roots.isEmpty else {
+      // The first New Mission creates a folder that is never in the person's roots.
+      guard !roots.isEmpty || (state.repositories.isEmpty && coordinatorFolder.exists()) else {
         state.isRefreshingWorktrees = false
         return .none
       }
