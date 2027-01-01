@@ -7,6 +7,9 @@ struct NewMissionView: View {
   /// The height of the window. A small screen could otherwise hide the buttons.
   var maximumHeight = CGFloat.infinity
   @FocusState private var isTextFocused: Bool
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  /// The height of the form without a limit. Nil until the first layout.
+  @State private var formHeight: CGFloat?
 
   var body: some View {
     HeightLimit(maximum: maximumHeight) {
@@ -15,8 +18,13 @@ struct NewMissionView: View {
           form
             .padding([.horizontal, .top], 20)
             .padding(.bottom, 14)
+            .animation(resizing, value: store.showsOptions)
+            .onGeometryChange(for: CGFloat.self, of: \.size.height) { height in
+              withAnimation(formHeight == nil ? nil : resizing) { formHeight = height }
+            }
         }
         .scrollBounceBehavior(.basedOnSize)
+        .modifier(AnimatedIdealHeight(height: formHeight ?? 0))
         Divider()
         footer
           .padding([.horizontal, .bottom], 20)
@@ -28,6 +36,10 @@ struct NewMissionView: View {
     .onAppear { isTextFocused = true }
     .task(id: store.profile) { await store.send(.profileShown).finish() }
     .task(id: store.codexProfiles) { await store.send(.codexProfilesShown).finish() }
+  }
+
+  private var resizing: Animation? {
+    reduceMotion ? nil : .easeInOut(duration: 0.25)
   }
 
   private var form: some View {
@@ -371,6 +383,23 @@ private struct HeightLimit: Layout {
 
   func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
     subviews.first?.place(at: bounds.origin, proposal: .init(bounds.size))
+  }
+}
+
+/// An ideal height that changes step by step in an animation. macOS gives a sheet the size of its content but does not
+/// animate this itself: the sheet would jump to the new height. 0 is the height of the content.
+private struct AnimatedIdealHeight: ViewModifier, Animatable {
+  var height: CGFloat
+
+  nonisolated var animatableData: CGFloat {
+    get { height }
+    set { height = newValue }
+  }
+
+  func body(content: Content) -> some View {
+    let ideal = height > 0 ? height : nil
+    // No minimum, so that `HeightLimit` can give it less.
+    content.frame(minHeight: 0, idealHeight: ideal, maxHeight: ideal)
   }
 }
 

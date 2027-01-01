@@ -54,6 +54,13 @@ extension RepositoriesFeature.State {
     worktree(for: id) ?? repositories[id: id]?.terminalWorktree
   }
 
+  /// The action that shows the terminal with this ID. A plain folder, a workspace and the folder of the coordinators
+  /// have no worktree row: their target is the repository.
+  func showTerminalAction(_ id: Worktree.ID, focusTerminal: Bool = false) -> RepositoriesFeature.Action {
+    worktree(for: id) == nil && repositories[id: id] != nil
+      ? .selectRepository(id) : .selectWorktree(id, focusTerminal: focusTerminal)
+  }
+
   /// A Mission has the path of its worktree without a slash at the end.
   func terminalWorktree(ofMission mission: MissionRow) -> Worktree? {
     let worktrees = repositories.flatMap { Array($0.worktrees) + [$0.terminalWorktree].compactMap(\.self) }

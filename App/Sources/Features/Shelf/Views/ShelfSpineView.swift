@@ -48,7 +48,7 @@ struct ShelfSpineView: View, @MainActor Equatable {
   /// "Repo Settings" — opens the per-repo Settings tab. Always
   /// available regardless of book kind since every book belongs to a
   /// repository.
-  let onOpenRepositorySettings: () -> Void
+  let onOpenRepositorySettings: (() -> Void)?
 
   @State private var isHovering = false
   @Environment(GhosttyShortcutManager.self) private var ghosttyShortcuts
@@ -67,6 +67,7 @@ struct ShelfSpineView: View, @MainActor Equatable {
       && (lhs.onSplitVertical == nil) == (rhs.onSplitVertical == nil)
       && (lhs.onSplitHorizontal == nil) == (rhs.onSplitHorizontal == nil)
       && (lhs.onCloseBook == nil) == (rhs.onCloseBook == nil)
+      && (lhs.onOpenRepositorySettings == nil) == (rhs.onOpenRepositorySettings == nil)
   }
 
   /// The distance as the body uses it: the tint ladders stop changing after
@@ -215,10 +216,12 @@ struct ShelfSpineView: View, @MainActor Equatable {
 
   @ViewBuilder
   private var bookContextMenu: some View {
-    Button {
-      onOpenRepositorySettings()
-    } label: {
-      Text("Repo Settings")
+    if let onOpenRepositorySettings {
+      Button {
+        onOpenRepositorySettings()
+      } label: {
+        Text("Repo Settings")
+      }
     }
     if let onCloseBook {
       Divider()

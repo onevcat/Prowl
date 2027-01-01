@@ -51,6 +51,30 @@ struct AppFeatureJumpToLatestUnreadTests {
       readNotifications.value.map { "\($0.0)|\($0.1.uuidString)" } == ["\(worktree.id)|\(notificationID.uuidString)"])
   }
 
+  /// The notification of a coordinator is in a plain folder, which has no worktree row.
+  @Test func jumpToLatestUnreadOpensAPlainFolder() async {
+    let folder = Repository(
+      id: "/tmp/folder", rootURL: URL(fileURLWithPath: "/tmp/folder"), name: "folder", kind: .plain, worktrees: [])
+    var repositoriesState = RepositoriesFeature.State(repositories: [folder])
+    repositoriesState.snapshotPersistencePhase = .active
+    let store = TestStore(initialState: AppFeature.State(repositories: repositoriesState)) {
+      AppFeature()
+    } withDependencies: {
+      $0.terminalClient.latestUnreadNotification = {
+        NotificationLocation(worktreeID: folder.id, tabID: TerminalTabID(), surfaceID: UUID(), notificationID: UUID())
+      }
+      $0.terminalClient.focusSurface = { _, _ in true }
+    }
+    store.exhaustivity = .off
+
+    await store.send(.jumpToLatestUnread)
+    await store.receive(\.repositories.selectRepository) {
+      $0.repositories.selection = .repository(folder.id)
+    }
+    #expect(store.state.repositories.shouldFocusTerminal(for: folder.id))
+    await store.finish()
+  }
+
   @Test func systemNotificationTappedSelectsWorktreeAndFocusesSurface() async {
     let worktree = makeWorktree()
     let repository = makeRepository(worktrees: [worktree])

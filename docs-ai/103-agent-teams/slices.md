@@ -905,8 +905,8 @@ Neither holds a slice: B16 and B17 show what the store has.
   [045](045-missions-sidebar-and-coordinator.md#the-folder): hidden in each list of projects, present in each list of
   panes and agents, refused as the worktree of a Mission. The person sees no change. B18b makes the folder, at the
   first New Mission and again when it is missing.
-- **Verify.** Unit tests for each list: the projects, their order and hotkeys, the Command Palette, the Shelf, and
-  `worktree list` do not have it. A pane in it is in Active Agents, `prowl list` and `agents list`. After a restart
+- **Verify.** Unit tests for each list: the projects, their order and hotkeys, the Command Palette, and
+  `worktree list` do not have it. A pane in it is in Active Agents, the Shelf, `prowl list` and `agents list`. After a restart
   the tab is there again, and `repository-entries.json` is the same as before.
 
 #### B18b — The coordinator: record, start, card
