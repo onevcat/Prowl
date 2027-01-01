@@ -125,6 +125,21 @@ public enum TaskDecision: String, Codable, Sendable {
   case merged
 }
 
+/// An open task that the calling pane holds.
+public struct HeldTask: Codable, Equatable, Sendable {
+  public let id: String
+  /// Nil for a dispatch without task metadata.
+  public let assignment: Int?
+  /// True for the brief of a Mission, which only `mission report` submits.
+  public let brief: Bool?
+
+  public init(id: String, assignment: Int?, brief: Bool? = nil) {
+    self.id = id
+    self.assignment = assignment
+    self.brief = brief
+  }
+}
+
 public struct TaskReadPayload: Codable, Sendable {
   public enum Viewer: String, Codable, Sendable {
     case giver, holder
@@ -147,6 +162,8 @@ public struct TaskReadPayload: Codable, Sendable {
   public var reason: String?
   public var replayed: Bool?
   public var serves: String?
+  /// The task that this one serves, when the giver accepted this one and still has to answer that one.
+  public var stillHeld: HeldTask?
   /// The Mission of the task. `brief` is true for the task that the parent gave to its lead.
   public var mission: String?
   public var brief: Bool?
@@ -160,6 +177,7 @@ public struct TaskReadPayload: Codable, Sendable {
     case decision, reason, replayed, serves, status, viewer, mission, brief, gate
     case awaitingDecision = "awaiting_decision"
     case queueReason = "queue_reason"
+    case stillHeld = "still_held"
   }
 
   public init(

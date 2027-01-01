@@ -117,6 +117,11 @@ final class DispatchSchemaTests: XCTestCase {
         of: #""state":"pending""#, with: #""state":"completed","submission":1,"decision":"accepted","outcome":"succeeded","facts":{"changed_files":1},"summary":"done","replayed":false"#)
       try assertValid(decision)
       try assertInvalid(decision.replacingOccurrences(of: "accepted", with: "wrong"))
+      let held = decision.replacingOccurrences(
+        of: #""decision":"accepted""#,
+        with: #""decision":"accepted","serves":"j2","still_held":{"id":"j2","assignment":1,"brief":true}"#)
+      try assertValid(held)
+      try assertInvalid(held.replacingOccurrences(of: #""id":"j2","#, with: ""))
     }
     try assertInvalid(read.replacingOccurrences(of: #""assignment":1,"#, with: ""))
     try assertValid(success)
