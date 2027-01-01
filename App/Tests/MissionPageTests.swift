@@ -257,9 +257,9 @@ struct MissionPageTests {
 
   private func status(
     _ activity: MemberActivity, _ work: MissionCoordinatorStatus.Work, isGone: Bool = false,
-    state: MissionState = .running
+    stoppedByQuit: Bool = false, state: MissionState = .running
   ) -> MissionCoordinatorStatus {
-    .init(state: state, activity: activity, isGone: isGone, work: work)
+    .init(state: state, activity: activity, isGone: isGone, stoppedByQuit: stoppedByQuit, work: work)
   }
 
   @Test func theStatusOfACoordinator() {
@@ -288,6 +288,17 @@ struct MissionPageTests {
     #expect(status(.init(isWorking: true), .none) == .reading)
     #expect(status(.init(), .none) == .endedWithoutMission)
     #expect(status(.init(), .none, isGone: true) == .goneWithoutMission)
+  }
+
+  @Test func aCoordinatorThatStoppedWithProwlSaysSo() {
+    let (unfinished, unstarted) = (
+      status(.init(), .open, isGone: true, stoppedByQuit: true),
+      status(.init(), .none, isGone: true, stoppedByQuit: true)
+    )
+    #expect(unfinished.state == .problem && unstarted.state == .problem)
+    #expect(unfinished.text == "Prowl quit before its Missions were completed.")
+    #expect(unstarted.text == "Prowl quit before it started a Mission.")
+    #expect(status(.init(), .completed, isGone: true, stoppedByQuit: true) == .completed)
   }
 
   @Test func theEndOfACoordinatorIsNewOnlyWhileThePersonCanLookAtIt() {

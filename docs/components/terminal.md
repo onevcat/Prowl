@@ -353,6 +353,7 @@ worktree, so keyboard input goes to the highlighted card.
   it back.
 - Closing a pane or tab asks for confirmation after editing within the last 10 seconds or
   during input-method composition. See [recent input close protection](../reference/keyboard-shortcuts.md#recent-input-close-protection).
+- It also asks when the coordinator in the pane has a question for you with no answer, and says how many.
 - A closed pane or tab stays restorable for Ghostty's `undo-timeout` (5 s by
   default). Observers see the close immediately: `prowl agents wait` reports the
   pane as gone, and a restored pane gets a **new** short handle. See

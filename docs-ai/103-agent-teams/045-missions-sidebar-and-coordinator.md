@@ -68,6 +68,9 @@ main item of the page, with one sentence that says what a coordinator does.
   focus.
 - **A click opens the pane of the lead.** If the lead is gone, the click opens the row, because the buttons that bring
   it back are there. The chevron always opens and closes the row. All rows are closed at first.
+- **When the reason tells the person to look at a different pane, the click opens that pane**, also when the lead is
+  gone. This is the pane of a member or a workflow role that shows a prompt, stopped with an error, or was not detected,
+  and of a role that stopped while a member waits for it.
 - **An open row has**, in this order: the first line of the question or the text of the result, the buttons, and the
   members and workflow roles with their states. A click on a member opens its pane.
 
@@ -325,7 +328,7 @@ its Missions. Until now a coordinator had no state for a surface ([036](036-miss
 | --- | --- |
 | Needs you | Its pane shows a prompt: folder trust or a permission |
 | Needs you | It has an open question to the person. The reason is the first line of the oldest one |
-| Problem | It did not start, or it is gone before it started a Mission or while one is not completed |
+| Problem | It did not start, or it is gone before it started a Mission or while one is not completed. The reason says if its agent ended or if Prowl quit |
 | Problem | Prowl has not detected its agent, or its last turn ended with an error of the runtime |
 | Running | It starts, or its turn or its background work runs |
 | Waiting | Its turn ended, and it has a Mission that is not completed or an item to read |
@@ -357,6 +360,10 @@ too. The coordinator is from New Mission, or it is an agent that the person star
   You, with a text that says so, and is in the field again after the resume. "Dismiss" deletes it. **Remove** withdraws
   the question, and its confirmation says how many questions have no answer. A removed coordinator cannot ask again,
   also after a resume.
+- **A close of the pane asks first while a question is open.** It is the usual confirmation of a close, for ⌘W and for
+  the button of the tab. It says how many questions have no answer, and if the row goes away. A row that went away has no
+  button in the app: only `prowl agents resume` brings it back with its questions. A close from the CLI does not look at
+  the questions.
 - **A coordinator that the person started by hand** has a row only while a Mission of it is open. The row shows its
   question as above. With no row, the question is in Needs You and is answered there or in the pane, until the pane
   closes.

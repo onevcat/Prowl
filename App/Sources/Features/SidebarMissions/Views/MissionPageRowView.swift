@@ -2,7 +2,8 @@ import ComposableArchitecture
 import ProwlCLIShared
 import SwiftUI
 
-/// A Mission of the Missions page (docs-ai 103.045). A click shows the pane of its lead, and the chevron opens the row.
+/// A Mission of the Missions page (docs-ai 103.045). A click shows a pane, in most cases the one of its lead, and the
+/// chevron opens the row.
 struct MissionPageRowView: View {
   let row: MissionRow
   let place: MissionRowPlace

@@ -216,4 +216,45 @@ struct TerminalCloseConfirmationPolicyTests {
         == "This will close 2 panes in “wt” with active agent work, unseen agent results, or long-running commands."
     )
   }
+  /// A coordinator that asked and ended its turn is idle, and its question goes away with the pane.
+  @Test(arguments: [
+    (
+      [CoordinatorQuestions(count: 1, keepsRow: false)],
+      "The coordinator has 1 question without an answer. Its row goes away too."
+    ),
+    (
+      [.init(count: 2, keepsRow: true)],
+      "The coordinator has 2 questions without an answer. Its row stays, and it gets an answer after a resume."
+    ),
+    (
+      [.init(count: 1, keepsRow: true), .init(count: 2, keepsRow: false)],
+      "2 coordinators have 3 questions without an answer. A row with no open Mission goes away too."
+    ),
+    (
+      [.init(count: 1, keepsRow: true), .init(count: 1, keepsRow: true)],
+      "2 coordinators have 2 questions without an answer. Their rows stay, and they get an answer after a resume."
+    ),
+  ]) func unansweredQuestionsNeedAConfirmation(questions: [CoordinatorQuestions], text: String) {
+    let candidates = questions.map { questions in
+      TerminalCloseProtectionCandidate(
+        hasAgent: true, agentDisplayState: .idle, commandRunningDuration: nil, questions: questions)
+    }
+    let decision = TerminalCloseConfirmationPolicy.decision(for: candidates)
+    #expect(decision.requiresConfirmation && decision.protectedPaneCount == questions.count)
+    let message = TerminalCloseConfirmationPolicy.informativeMessage(for: decision, worktreeName: "wt")
+    #expect(message == "This will close \(questions.count) \(questions.count == 1 ? "pane" : "panes") in “wt”. " + text)
+  }
+
+  @Test func questionsComeAfterTheOtherReasons() {
+    let decision = TerminalCloseConfirmationPolicy.decision(for: [
+      .init(
+        hasAgent: true, agentDisplayState: .working, commandRunningDuration: nil,
+        questions: .init(count: 1, keepsRow: false))
+    ])
+    #expect(decision.protectedPaneCount == 1)
+    #expect(
+      TerminalCloseConfirmationPolicy.informativeMessage(for: decision, worktreeName: "wt")
+        == "This will close 1 pane in “wt” with active agent work or an unseen agent result. "
+        + "The coordinator has 1 question without an answer. Its row goes away too.")
+  }
 }

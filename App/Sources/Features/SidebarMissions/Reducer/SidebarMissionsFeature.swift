@@ -323,7 +323,8 @@ struct SidebarMissionsFeature {
     .cancellable(id: CancelID.highlight, cancelInFlight: true)
   }
 
-  /// Shows the pane of the row. With no agent in it, the row itself has what the person can do.
+  /// Shows the pane that the row tells the person to look at, else the one of the lead. With no lead, the row itself
+  /// has what the person can do.
   private func open(_ id: MissionRow.ID, state: inout State) -> Effect<Action> {
     if let coordinator = state.coordinators.first(where: { $0.id == id }) {
       if let pane = coordinator.pane { return .send(.delegate(.openPane(pane))) }
@@ -331,7 +332,7 @@ struct SidebarMissionsFeature {
       return .none
     }
     guard let row = state.rows.first(where: { $0.id == id }) else { return .none }
-    if row.recoveries.isEmpty, let pane = row.leadPane {
+    if let pane = row.reasonPane ?? (row.recoveries.isEmpty ? row.leadPane : nil) {
       return .merge(markSeen(row), .send(.delegate(.openPane(pane))))
     }
     state.expandedIDs.insert(id)

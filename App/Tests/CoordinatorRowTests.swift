@@ -9,7 +9,7 @@ import Testing
 @MainActor
 struct CoordinatorRowTests {
   private let team: MissionTeamFixture
-  private let list: MissionList
+  private var list: MissionList
   private let clock = TestClock()
   private let viewed = Viewed()
 
@@ -18,6 +18,10 @@ struct CoordinatorRowTests {
   init() throws {
     team = try MissionTeamFixture()
     list = MissionList(store: team.store, clock: clock)
+    startList()
+  }
+
+  private func startList() {
     list.pane = { [weak team] in
       team?.openPanes.contains($0) == true
         ? AgentPane(worktreeID: "/w", tabID: TerminalTabID(rawValue: $0), surfaceID: $0) : nil
@@ -129,6 +133,25 @@ struct CoordinatorRowTests {
     #expect(row?.status == .gone && row?.actions == [.resume(agentID: agentID)])
     try setMissions(.closed)
     #expect(row?.status == .completed && row?.actions == [.resume(agentID: agentID), .remove])
+  }
+
+  /// A quit is not the fault of the agent. When the agent ends after a resume, the row says so again.
+  @Test(arguments: [false, true]) mutating func aRestartNamesTheQuitAndNotTheAgent(hasMission: Bool) async throws {
+    let (_, pane) = try await start()
+    try team.startSession(in: pane)
+    let agentID = try #require(team.agentID(pane))
+    if hasMission { _ = try await startMission(from: pane) }
+    // The old list holds the store, and a folder has one store.
+    list = MissionList(store: nil)
+    try team.restart()
+    list = MissionList(store: team.store, clock: clock)
+    startList()
+    #expect(row?.status == (hasMission ? .stoppedByQuit : .stoppedByQuitWithoutMission))
+    #expect(row?.actions.first == .resume(agentID: agentID))
+
+    let current = try team.resumeOutside(agentID)
+    team.endAgent(in: current)
+    #expect(row?.status == (hasMission ? .gone : .goneWithoutMission))
   }
 
   @Test func theRowGoesAwayWithItsPaneWhenNoMissionIsOpen() async throws {

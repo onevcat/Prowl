@@ -23,6 +23,25 @@ struct SidebarMissionsFeatureTests {
       agents: [.init(id: id + "-lead", name: "lead", state: .idle, pane: lead)])
   }
 
+  nonisolated private static func member(_ name: String, _ activity: MemberActivity) -> MissionFacts.Member {
+    .init(party: .member(name), activity: activity)
+  }
+
+  /// A lead, a member and a role, each in its own pane.
+  private static func teamRow(_ facts: MissionFacts, role: String = "reviewer") throws -> MissionRow {
+    func agent(_ name: String, isBlocked: Bool) -> MissionRowAgent {
+      let pane = AgentPane(worktreeID: worktree, tabID: TerminalTabID(rawValue: UUID()), surfaceID: UUID())
+      return .init(id: pane.surfaceID.uuidString, name: name, state: isBlocked ? .blocked : .idle, pane: pane)
+    }
+    let lead = agent("lead", isBlocked: false)
+    return MissionRow(
+      id: "m", name: "m", worktreeID: worktree, summary: try #require(MissionSummary(facts)), leadPane: lead.pane,
+      agents: [
+        lead, agent("dev-1", isBlocked: facts.members.contains(where: \.activity.isBlocked)),
+        agent(role, isBlocked: !facts.blockedRoles.isEmpty),
+      ])
+  }
+
   private static let needsYou = MissionFacts(items: [.question("q", from: .lead)])
   private static let problem = MissionFacts(unseenRoles: ["reviewer"])
   private static let completed = MissionFacts(state: .completed)
@@ -68,6 +87,44 @@ struct SidebarMissionsFeatureTests {
     await store.send(.rowTapped("a"))
     await store.receive(\.delegate.openPane, try #require(row.leadPane))
     await store.send(.rowTapped("gone"))
+  }
+
+  /// The reason can tell the person to look at a pane that is not the one of the lead.
+  @Test(arguments: [
+    (MissionFacts(members: [Self.member("dev-1", .init(isBlocked: true))]), "dev-1"),
+    (.init(blockedRoles: ["reviewer"]), "reviewer"),
+    (.init(members: [Self.member("dev-1", .init(failed: true))]), "dev-1"),
+    (.init(members: [Self.member("dev-1", .init(launch: .unseen))]), "dev-1"),
+    (.init(failedRoles: ["reviewer"]), "reviewer"),
+    (.init(unseenRoles: ["reviewer"]), "reviewer"),
+    (.init(items: [.question("q", from: .member("dev-1"))]), "lead"),
+  ]) func aTapShowsThePaneThatTheReasonNames(facts: MissionFacts, name: String) async throws {
+    let row = try Self.teamRow(facts)
+    let store = makeStore([row])
+    await store.send(.rowTapped("m"))
+    await store.receive(\.delegate.openPane, try #require(row.agents.first { $0.name == name }?.pane))
+  }
+
+  /// A role can have the name of a member.
+  @Test func aTapKeepsARoleAndAMemberWithTheSameNameApart() async throws {
+    for (facts, index) in [
+      (MissionFacts(members: [Self.member("dev-1", .init(failed: true))]), 1),
+      (.init(failedRoles: ["dev-1"]), 2),
+    ] {
+      let row = try Self.teamRow(facts, role: "dev-1")
+      let store = makeStore([row])
+      await store.send(.rowTapped("m"))
+      await store.receive(\.delegate.openPane, try #require(row.agents[index].pane))
+    }
+  }
+
+  /// The buttons for the lead stay behind the chevron while a member waits for the person.
+  @Test func aTapShowsThePromptAlsoWhenTheLeadIsGone() async throws {
+    var row = try Self.teamRow(.init(members: [Self.member("dev-1", .init(isBlocked: true))]))
+    row.recoveries = [.newSession, .resumeLead]
+    let store = makeStore([row])
+    await store.send(.rowTapped("m"))
+    await store.receive(\.delegate.openPane, try #require(row.agents[1].pane))
   }
 
   /// The open row has the buttons that bring the lead back. A second click must not hide them.

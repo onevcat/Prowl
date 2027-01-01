@@ -129,6 +129,23 @@ extension CoordinationStore {
     }
   }
 
+  /// The open questions of the coordinator that ran last in this pane. Its agent can be gone while the pane stays.
+  func coordinatorQuestions(at surfaceID: UUID) throws -> CoordinatorQuestions? {
+    let rows = try database.run(
+      """
+      SELECT a.agent_id, EXISTS (SELECT 1 FROM missions WHERE parent_mission = m.id AND state != 'closed')
+      FROM missions m JOIN mission_members a ON a.mission_id = m.id JOIN agents agent ON agent.id = a.agent_id
+      WHERE m.kind = 'coordinator' AND m.state != 'closed' AND json_extract(agent.body, '$.last_pane') = ?
+      """, [surfaceID.uuidString])
+    // A different coordinator can run in the pane of one that ended.
+    let asking = try rows.compactMap { row in
+      let count = try questions(ofCoordinator: row[0]).count
+      return count > 0 ? (count, row[1] == "1") : nil
+    }
+    guard !asking.isEmpty else { return nil }
+    return .init(count: asking.reduce(0) { $0 + $1.0 }, keepsRow: asking.allSatisfy(\.1))
+  }
+
   /// The agent ended a turn. This is news for the person when it has no Mission that still runs: its last text is the
   /// report, or it asks for something.
   func coordinatorTurnEnded(agentID: String) throws {

@@ -164,6 +164,16 @@ final class MissionList {
 
   func surface(of agentID: String) -> UUID? { store?.inboxPane(for: agentID) }
 
+  /// Nil when a close of this pane loses no question to the person.
+  func coordinatorQuestions(at surfaceID: UUID) -> CoordinatorQuestions? {
+    do {
+      return try store?.coordinatorQuestions(at: surfaceID)
+    } catch {
+      missionListLogger.warning("Could not read the questions of a coordinator.", error: error)
+      return nil
+    }
+  }
+
   /// A pane or an agent of an open Mission.
   func hasMember(_ maker: PaneMaker) -> Bool {
     guard let id = (try? store?.missionParty(of: maker))?.membership?.missionID else { return false }
@@ -250,8 +260,8 @@ final class MissionList {
         runtime: agent?.runtime,
         status: .init(
           state: coordinator.state, failure: coordinator.failure,
-          activity: surfaceID.map(store.memberActivity) ?? .init(), isGone: isGone, work: coordinator.work,
-          question: question),
+          activity: surfaceID.map(store.memberActivity) ?? .init(), isGone: isGone,
+          stoppedByQuit: agent?.goneReason == .restart, work: coordinator.work, question: question),
         pane: surfaceID.flatMap(pane),
         lastEvent: events.compactMap { lastEvents[$0] }.max { $0.sequence < $1.sequence },
         isSeen: coordinator.isSeen, questionCount: questions.count, actions: actions)

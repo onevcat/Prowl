@@ -65,6 +65,20 @@ nonisolated extension MissionRow {
   }
 }
 
+nonisolated extension MissionRow {
+  /// The pane that the reason tells the person to look at. Nil when it names none, or when the pane is not open.
+  var reasonPane: AgentPane? {
+    switch summary.reason {
+    case .prompt, .rolePrompt: agents.first { $0.state == .blocked }?.pane
+    case .runtimeError(.lead), .unseen(.lead): leadPane
+    // The members come before the roles, and a role can have the name of a member.
+    case .runtimeError(let party), .unseen(let party): agents.first { $0.name == party.name }?.pane
+    case .roleError(let role), .unseenRole(let role), .role(let role, _): agents.last { $0.name == role }?.pane
+    default: nil
+    }
+  }
+}
+
 /// Why the agent of a pane ended its turn and is not done.
 nonisolated struct PaneWait: Equatable, Sendable {
   let surfaceID: UUID
