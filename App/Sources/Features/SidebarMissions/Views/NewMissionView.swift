@@ -406,9 +406,6 @@ private struct Revealed<Content: View>: View {
   /// Also true while the content closes.
   @State private var hasContent: Bool
   @State private var changes = 0
-  /// The sheet stays centered, so its content moves up when it opens, and the second click of a double-click lands on
-  /// a control that was not there before. The content thus takes no clicks until that click can no longer come.
-  @State private var takesClicks: Bool
 
   init(isShown: Bool, animation: Animation?, @ViewBuilder content: () -> Content) {
     self.isShown = isShown
@@ -416,7 +413,6 @@ private struct Revealed<Content: View>: View {
     self.content = content()
     _fraction = State(initialValue: isShown ? 1 : 0)
     _hasContent = State(initialValue: isShown)
-    _takesClicks = State(initialValue: isShown)
   }
 
   var body: some View {
@@ -424,14 +420,10 @@ private struct Revealed<Content: View>: View {
       if hasContent { content }
     }
     .clipped()
-    .allowsHitTesting(isShown && takesClicks)
-    .task(id: isShown) {
-      guard isShown, !takesClicks else { return }
-      try? await Task.sleep(for: .seconds(NSEvent.doubleClickInterval))
-      if !Task.isCancelled { takesClicks = true }
-    }
+    .overlay { LateClickShield(isShown: isShown) }
+    .allowsHitTesting(isShown)
     .onChange(of: isShown) {
-      if isShown { hasContent = true } else { takesClicks = false }
+      if isShown { hasContent = true }
       changes += 1
       let change = changes
       withAnimation(animation) {
@@ -442,6 +434,41 @@ private struct Revealed<Content: View>: View {
       }
     }
   }
+}
+
+/// The sheet stays centered, so its content moves up when it opens, and the second click of a double-click on the
+/// button lands on a control that was not there before. This view takes the later clicks of a multi-click that did
+/// not start on the content. The system ends a multi-click when the pointer moves away, so a click on another control
+/// works at once.
+private struct LateClickShield: NSViewRepresentable {
+  let isShown: Bool
+
+  func makeNSView(context: Context) -> LateClickShieldView { LateClickShieldView() }
+
+  func updateNSView(_ nsView: LateClickShieldView, context: Context) {
+    if !isShown { nsView.reset() }
+  }
+}
+
+final class LateClickShieldView: NSView {
+  private var hasFirstClick = false
+
+  func reset() { hasFirstClick = false }
+
+  /// AppKit can ask more than once for the same click.
+  func stops(clickCount: Int) -> Bool {
+    if clickCount <= 1 { hasFirstClick = true }
+    return !hasFirstClick
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard let event = NSApp.currentEvent, event.type == .leftMouseDown, let hit = super.hitTest(point) else {
+      return nil
+    }
+    return stops(clickCount: event.clickCount) ? hit : nil
+  }
+
+  override func mouseDown(with event: NSEvent) {}
 }
 
 private struct RevealedHeight: Layout {

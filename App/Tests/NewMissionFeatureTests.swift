@@ -10,6 +10,16 @@ import Testing
 @Suite(.dependencies)
 @MainActor
 struct NewMissionFeatureTests {
+  @Test func theOptionsStopOnlyAMultiClickThatStartedOutsideThem() {
+    let shield = LateClickShieldView()
+    #expect(shield.stops(clickCount: 2))
+    #expect(shield.stops(clickCount: 3))
+    #expect(!shield.stops(clickCount: 1))
+    #expect(!shield.stops(clickCount: 2))
+    shield.reset()
+    #expect(shield.stops(clickCount: 2))
+  }
+
   private static let repositories = [
     NewMissionRepository(id: "/a", name: "A"), NewMissionRepository(id: "/b", name: "B"),
   ]
