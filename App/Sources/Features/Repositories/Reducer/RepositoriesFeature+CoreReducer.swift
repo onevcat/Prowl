@@ -654,13 +654,12 @@ extension RepositoriesFeature {
         state: state
       )
       state.removeOpenedWorktreeID(worktreeID)
-      // With no projects, leaving this folder selected lets New Tab open a shell in Prowl’s own directory.
-      if state.selectedRepositoryID == worktreeID, Repository.isCoordinatorFolder(worktreeID),
-        state.listedRepositories.isEmpty
-      {
-        setSingleWorktreeSelection(nil, state: &state)
+      if state.selectedRepositoryID == worktreeID, Repository.isCoordinatorFolder(worktreeID) {
         state.pendingTerminalFocusWorktreeIDs.remove(worktreeID)
-        return .send(.delegate(.selectedWorktreeChanged(nil)))
+        if replacement == nil {
+          setSingleWorktreeSelection(nil, state: &state)
+          return .send(.delegate(.selectedWorktreeChanged(nil)))
+        }
       }
       if let replacement {
         return shelfBookSelectionEffect(for: replacement)

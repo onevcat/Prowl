@@ -199,8 +199,9 @@ struct CoordinatorFolderTests {
     await store.finish()
   }
 
-  @Test(.dependencies) func closingTheLastCoordinatorTabWithoutProjectsReturnsToTheEmptyState() async {
-    var state = makeState([folder])
+  @Test(.dependencies, arguments: [true, false])
+  func closingTheOnlyOpenCoordinatorBookClearsTheTerminalTarget(hasProject: Bool) async {
+    var state = makeState(hasProject ? [project, folder] : [folder])
     state.selection = .repository(folder.id)
     state.openedWorktreeIDs = [folder.id]
     state.pendingTerminalFocusWorktreeIDs = [folder.id]
@@ -216,14 +217,33 @@ struct CoordinatorFolderTests {
     #expect(store.state.repositories[id: folder.id] == folder)
   }
 
-  @Test(.dependencies) func closingTheCoordinatorDoesNotChangeTheSelectionWithProjects() async {
+  @Test(.dependencies) func closingTheLastCoordinatorTabReturnsToAnOpenProjectInNormalView() async {
     var state = makeState([project, folder])
     state.selection = .repository(folder.id)
-    state.openedWorktreeIDs = [folder.id]
+    state.openedWorktreeIDs = [project.id, folder.id]
+    state.pendingTerminalFocusWorktreeIDs = [folder.id]
     let store = TestStore(initialState: state) { RepositoriesFeature() }
 
     await store.send(.markWorktreeClosed(folder.id)) {
-      $0.openedWorktreeIDs = []
+      $0.openedWorktreeIDs = [project.id]
+      $0.pendingTerminalFocusWorktreeIDs = []
+    }
+    await store.receive(\.selectRepository) {
+      $0.selection = .repository(project.id)
+    }
+    await store.receive(\.delegate.selectedWorktreeChanged)
+    #expect(store.state.actionTargetTerminalWorktree(explicitTargetID: nil)?.id == project.id)
+    #expect(!store.state.isShelfActive)
+  }
+
+  @Test(.dependencies) func closingABackgroundCoordinatorLeavesTheCurrentSelectionAlone() async {
+    var state = makeState([project, folder])
+    state.selection = .repository(project.id)
+    state.openedWorktreeIDs = [project.id, folder.id]
+    let store = TestStore(initialState: state) { RepositoriesFeature() }
+
+    await store.send(.markWorktreeClosed(folder.id)) {
+      $0.openedWorktreeIDs = [project.id]
     }
   }
 
