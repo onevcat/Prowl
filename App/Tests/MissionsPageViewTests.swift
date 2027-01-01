@@ -186,6 +186,35 @@ struct MissionsPageViewTests {
     #expect(await eventually { needsYou.drafts == [items[1].version: "Add a test"] })
   }
 
+  @Test(arguments: [true, false])
+  func openPaneClosesThePopoverOfTheBell(_ hasPane: Bool) async throws {
+    let item = result(in: "a")
+    let pane = AgentPane(worktreeID: "/tmp/wt", tabID: TerminalTabID(rawValue: UUID()), surfaceID: UUID())
+    var state = NeedsYouFeature.State()
+    state.items = [item]
+    let needsYou = Store(initialState: state) {
+      NeedsYouFeature()
+    } withDependencies: {
+      $0.terminalClient.agentPane = { _ in hasPane ? pane : nil }
+    }
+    let popovers = ToolbarPopoverCoordinator()
+    let window = makeWindow(
+      ToolbarNotificationsPopoverButton(
+        groups: [], unseenWorktreeCount: 0, onSelectNotification: { _, _ in }, onDismissAll: {}
+      )
+      .environment(popovers)
+      .environment(needsYou))
+    window.contentView?.layoutSubtreeIfNeeded()
+    popovers.showPinned(.notifications)
+    await needsYou.send(.openPaneTapped(version: item.version)).finish()
+    if hasPane {
+      #expect(await eventually { popovers.presented == nil })
+    } else {
+      try await Task.sleep(for: .milliseconds(300))
+      #expect(popovers.presented == .notifications)
+    }
+  }
+
   /// The text of the empty list is above the scroll view, and has the width of it.
   @Test func theEmptyListHasTheWidthOfThePage() async throws {
     let window = makeWindow(page(try makeStore(missions: [])))

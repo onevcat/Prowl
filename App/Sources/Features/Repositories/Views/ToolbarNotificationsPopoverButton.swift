@@ -71,6 +71,7 @@ struct ToolbarNotificationsPopoverButton: View {
     .onChange(of: needsYou?.shown, initial: true) { _, item in
       if item != nil { popovers.showPinned(.notifications) }
     }
+    .onChange(of: needsYou?.openedPaneCount) { popovers.dismiss(.notifications) }
     .onDisappear { popovers.dismiss(.notifications) }
   }
 }

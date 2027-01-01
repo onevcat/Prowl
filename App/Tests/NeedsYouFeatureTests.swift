@@ -248,6 +248,20 @@ struct NeedsYouFeatureTests {
     #expect(sent.value.count == 1)
   }
 
+  /// The popover closes only for a pane that opens. Without one, it would look as if the click worked.
+  @Test(arguments: [true, false])
+  func openPaneTellsThePopoverAboutAPaneThatOpens(_ hasPane: Bool) async {
+    let item = Self.item(.question(.judgment))
+    let pane = AgentPane(worktreeID: "/tmp/wt", tabID: TerminalTabID(rawValue: UUID()), surfaceID: UUID())
+    let store = makeStore([item])
+    store.dependencies.terminalClient.agentPane = { $0 == "lead" && hasPane ? pane : nil }
+    await store.send(.openPaneTapped(version: item.version))
+    if hasPane {
+      await store.receive(.delegate(.openPane(pane))) { $0.openedPaneCount = 1 }
+    }
+    await store.finish()
+  }
+
   /// Later, the last step would be at the place where the person expects "Return".
   @Test func aCloseOfThePopoverEndsTheConfirmationAndKeepsTheDraft() async {
     let sent = LockIsolated<[NeedsYouDecision]>([])

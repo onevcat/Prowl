@@ -105,6 +105,8 @@ the task, from its own pane, and for the person. Outside Missions it stays as it
 - The popover opens on hover, and then no field takes the keyboard from the terminal. A click into a field pins the
   popover, so a move of the pointer does not hide the text.
   A draft stays when the popover closes. When its item ends elsewhere, the row stays with the text until "Dismiss".
+- "Open Pane" closes the popover when the pane opens, as a click on a notification does. When the pane is gone, the
+  popover stays.
 - "Cancel Task" asks again in the row, because nobody can undo it. The question ends when the popover closes.
 
 ## Notifications of the person
