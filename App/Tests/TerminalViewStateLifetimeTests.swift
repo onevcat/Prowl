@@ -15,26 +15,45 @@ struct TerminalViewStateLifetimeTests {
   @Test func tabsViewOfARemovedWorktreeDoesNotRecreateItsPrunedState() async {
     await expectNoRecreatedState { worktree, manager in
       AnyView(
-        WorktreeTerminalTabsView(
-          worktree: worktree,
-          manager: manager,
-          shouldRunSetupScript: false,
-          forceAutoFocus: false,
-          createTab: {}
-        ))
+        WorktreeTerminalStateView(worktree: worktree, manager: manager, shouldRunSetupScript: false) { state in
+          WorktreeTerminalTabsView(state: state, manager: manager, forceAutoFocus: false, createTab: {})
+        })
     }
   }
 
   @Test func shelfOpenBookViewOfARemovedWorktreeDoesNotRecreateItsPrunedState() async {
     await expectNoRecreatedState { worktree, manager in
       AnyView(
-        ShelfOpenBookView(
-          worktree: worktree,
-          manager: manager,
-          shouldRunSetupScript: false,
-          forceAutoFocus: false
-        ))
+        WorktreeTerminalStateView(worktree: worktree, manager: manager, shouldRunSetupScript: false) { state in
+          ShelfOpenBookView(state: state, manager: manager, forceAutoFocus: false)
+        })
     }
+  }
+
+  /// A new state is a write to observed data. SwiftUI stopped the app when `ShelfView` did this while it was built.
+  @Test func theStateIsCreatedAfterTheViewIsBuilt() async {
+    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime(), skipsSurfaceCreationForTesting: true)
+    let worktree = makeWorktree(name: "new")
+    var setupScripts: [Bool] = []
+    let view = WorktreeTerminalStateView(worktree: worktree, manager: manager, shouldRunSetupScript: true) { state in
+      let _ = setupScripts.append(state.pendingSetupScript)
+      Color.clear
+    }
+    _ = view.body
+    #expect(manager.stateIfExists(for: worktree.id) == nil && setupScripts.isEmpty)
+
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.borderless], backing: .buffered,
+      defer: false)
+    window.contentView = NSHostingView(rootView: view)
+    window.orderFront(nil)
+    defer { window.orderOut(nil) }
+    for _ in 0..<3 {
+      window.contentView?.layoutSubtreeIfNeeded()
+      await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+    }
+    #expect(manager.stateIfExists(for: worktree.id) != nil)
+    #expect(setupScripts.first == true)
   }
 
   private func expectNoRecreatedState(

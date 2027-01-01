@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct WorktreeTerminalTabsView: View {
+  let state: WorktreeTerminalState
   let manager: WorktreeTerminalManager
   let forceAutoFocus: Bool
   let createTab: () -> Void
@@ -9,27 +10,8 @@ struct WorktreeTerminalTabsView: View {
   /// bands so the bar reads as part of the same tinted chrome. `nil` keeps
   /// the neutral system bar background.
   var barTint: WindowChromeTint.Fill?
-  /// Resolved when the parent builds this view, never in `body`. If `body` read the terminal
-  /// states, a prune would make SwiftUI evaluate `body` of the view of a removed worktree
-  /// once more, and create an empty state again for that worktree.
-  private let state: WorktreeTerminalState
   @State private var windowActivity = WindowActivityState.inactive
   @State private var configReloadCounter = 0
-
-  init(
-    worktree: Worktree,
-    manager: WorktreeTerminalManager,
-    shouldRunSetupScript: Bool,
-    forceAutoFocus: Bool,
-    createTab: @escaping () -> Void,
-    barTint: WindowChromeTint.Fill? = nil
-  ) {
-    self.manager = manager
-    self.forceAutoFocus = forceAutoFocus
-    self.createTab = createTab
-    self.barTint = barTint
-    state = manager.state(for: worktree) { shouldRunSetupScript }
-  }
 
   var body: some View {
     let _ = configReloadCounter

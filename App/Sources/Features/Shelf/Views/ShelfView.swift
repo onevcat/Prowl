@@ -235,19 +235,21 @@ struct ShelfView: View {
         .accessibilityHidden(true)
     } else if let worktree = state.selectedTerminalWorktree, worktree.id == book.id {
       let shouldFocus = state.shouldFocusTerminal(for: worktree.id)
-      ShelfOpenBookView(
+      WorktreeTerminalStateView(
         worktree: worktree,
         manager: terminalManager,
-        shouldRunSetupScript: state.pendingSetupScriptWorktreeIDs.contains(worktree.id),
-        forceAutoFocus: shouldFocus
-      )
+        shouldRunSetupScript: state.pendingSetupScriptWorktreeIDs.contains(worktree.id)
+      ) { terminalState in
+        ShelfOpenBookView(state: terminalState, manager: terminalManager, forceAutoFocus: shouldFocus)
+          // On the terminal itself, so that it still has the request when it appears.
+          .onAppear {
+            if shouldFocus {
+              store.send(.worktreeCreation(.consumeTerminalFocus(worktree.id)))
+            }
+          }
+      }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .id(worktree.id)
-      .onAppear {
-        if shouldFocus {
-          store.send(.worktreeCreation(.consumeTerminalFocus(worktree.id)))
-        }
-      }
     } else {
       emptyOpenArea()
     }
