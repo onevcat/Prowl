@@ -175,6 +175,21 @@ struct CoordinatorFolderTests {
     else { return #expect(Bool(false), "a worktree is not opened as a worktree") }
   }
 
+  /// A shell sets its folder as the title at its prompt.
+  @Test func aTabDoesNotShowThePathOfTheFolder() throws {
+    let worktree = try #require(folder.terminalWorktree)
+    let terminal = WorktreeTerminalState(runtime: GhosttyRuntime(), worktree: worktree)
+    let path = PathPolicy.trimmingTrailingSlashes(folder.id)
+    for title in [path, "~/.prowl/coordinator", "…/data/coordinator"] {
+      #expect(terminal.tabTitle(fromTerminal: title) == "Coordinator")
+    }
+    for title in ["✳ Split the work", "~/coordinator/other", "vim notes/coordinator"] {
+      #expect(terminal.tabTitle(fromTerminal: title) == title)
+    }
+    let other = WorktreeTerminalState(runtime: GhosttyRuntime(), worktree: try #require(project.terminalWorktree))
+    #expect(other.tabTitle(fromTerminal: "~/coordinator") == "~/coordinator")
+  }
+
   @Test func thePaletteHasNoProjectCommandsForTheFolder() {
     var state = makeState([project, folder])
     state.selection = .repository(project.id)

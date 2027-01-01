@@ -8,8 +8,6 @@ struct NewMissionView: View {
   var maximumHeight = CGFloat.infinity
   @FocusState private var isTextFocused: Bool
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  /// The height of the form without a limit. Nil until the first layout.
-  @State private var formHeight: CGFloat?
 
   var body: some View {
     HeightLimit(maximum: maximumHeight) {
@@ -18,13 +16,8 @@ struct NewMissionView: View {
           form
             .padding([.horizontal, .top], 20)
             .padding(.bottom, 14)
-            .animation(resizing, value: store.showsOptions)
-            .onGeometryChange(for: CGFloat.self, of: \.size.height) { height in
-              withAnimation(formHeight == nil ? nil : resizing) { formHeight = height }
-            }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .modifier(AnimatedIdealHeight(height: formHeight ?? 0))
         Divider()
         footer
           .padding([.horizontal, .bottom], 20)
@@ -36,10 +29,6 @@ struct NewMissionView: View {
     .onAppear { isTextFocused = true }
     .task(id: store.profile) { await store.send(.profileShown).finish() }
     .task(id: store.codexProfiles) { await store.send(.codexProfilesShown).finish() }
-  }
-
-  private var resizing: Animation? {
-    reduceMotion ? nil : .easeInOut(duration: 0.25)
   }
 
   private var form: some View {
@@ -141,46 +130,67 @@ struct NewMissionView: View {
     }
   }
 
+  private var opening: Animation? {
+    reduceMotion ? nil : .easeInOut(duration: 0.25)
+  }
+
   private var options: some View {
-    DisclosureGroup(isExpanded: $store.showsOptions) {
-      VStack(alignment: .leading, spacing: 12) {
-        place
-        Picker(store.leadWorktree == nil ? "Coordinator" : "Lead", selection: profileSelection) {
-          ForEach(store.profiles) { profile in
-            Text(verbatim: profile.name).tag(Optional(profile.id))
+    VStack(alignment: .leading, spacing: 0) {
+      // Not a `DisclosureGroup`: only its arrow takes clicks, and it removes its content at once when it closes.
+      Button {
+        store.showsOptions.toggle()
+      } label: {
+        HStack(spacing: 8) {
+          Image(systemName: "chevron.right")
+            .font(.caption.weight(.semibold))
+            .rotationEffect(.degrees(store.showsOptions ? 90 : 0))
+            .frame(width: 10)
+            .accessibilityHidden(true)
+          Text("Options")
+          if !store.showsOptions {
+            Text(verbatim: optionsSummary)
+              .foregroundStyle(.secondary)
+              .lineLimit(1)
+              .truncationMode(.tail)
           }
         }
-        .fixedSize()
-        .help(
-          store.leadWorktree == nil ? "The Agent Profile of the coordinator" : "The Agent Profile of the lead"
-        )
-        .accessibilityIdentifier("new-mission-profile")
-        if store.leadWorktree == nil {
-          if !store.repositories.isEmpty {
-            repositories
-          } else if store.hasNoRepository {
-            Text("The repositories for this request are not in Prowl. Add one first.")
-              .font(.callout)
-              .foregroundStyle(.red)
-              .fixedSize(horizontal: false, vertical: true)
-          }
-          missionProfiles
-        }
+        .animation(opening, value: store.showsOptions)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect)
       }
-      .padding(.top, 8)
-      .frame(maxWidth: .infinity, alignment: .leading)
-    } label: {
-      HStack(spacing: 8) {
-        Text("Options")
-        if !store.showsOptions {
-          Text(verbatim: optionsSummary)
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-            .truncationMode(.tail)
+      .buttonStyle(.plain)
+      .help(store.showsOptions ? "Hide the options" : "Show the options")
+      .accessibilityValue(store.showsOptions ? Text("Expanded") : Text("Collapsed"))
+      .accessibilityIdentifier("new-mission-options")
+      Revealed(isShown: store.showsOptions, animation: opening) {
+        VStack(alignment: .leading, spacing: 12) {
+          place
+          Picker(store.leadWorktree == nil ? "Coordinator" : "Lead", selection: profileSelection) {
+            ForEach(store.profiles) { profile in
+              Text(verbatim: profile.name).tag(Optional(profile.id))
+            }
+          }
+          .fixedSize()
+          .help(
+            store.leadWorktree == nil ? "The Agent Profile of the coordinator" : "The Agent Profile of the lead"
+          )
+          .accessibilityIdentifier("new-mission-profile")
+          if store.leadWorktree == nil {
+            if !store.repositories.isEmpty {
+              repositories
+            } else if store.hasNoRepository {
+              Text("The repositories for this request are not in Prowl. Add one first.")
+                .font(.callout)
+                .foregroundStyle(.red)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            missionProfiles
+          }
         }
+        .padding(.top, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
       }
     }
-    .accessibilityIdentifier("new-mission-options")
   }
 
   private var profileSelection: Binding<UUID?> {
@@ -386,20 +396,58 @@ private struct HeightLimit: Layout {
   }
 }
 
-/// An ideal height that changes step by step in an animation. macOS gives a sheet the size of its content but does not
-/// animate this itself: the sheet would jump to the new height. 0 is the height of the content.
-private struct AnimatedIdealHeight: ViewModifier, Animatable {
-  var height: CGFloat
+/// Opens and closes its content like a blind: the content stays in its place, and the edge below it moves. The sheet
+/// follows, because the height is different in each frame. macOS does not animate the size of a sheet itself.
+private struct Revealed<Content: View>: View {
+  let isShown: Bool
+  let animation: Animation?
+  @ViewBuilder let content: Content
+  @State private var fraction: CGFloat
+  /// Also true while the content closes.
+  @State private var hasContent: Bool
 
-  nonisolated var animatableData: CGFloat {
-    get { height }
-    set { height = newValue }
+  init(isShown: Bool, animation: Animation?, @ViewBuilder content: () -> Content) {
+    self.isShown = isShown
+    self.animation = animation
+    self.content = content()
+    _fraction = State(initialValue: isShown ? 1 : 0)
+    _hasContent = State(initialValue: isShown)
   }
 
-  func body(content: Content) -> some View {
-    let ideal = height > 0 ? height : nil
-    // No minimum, so that `HeightLimit` can give it less.
-    content.frame(minHeight: 0, idealHeight: ideal, maxHeight: ideal)
+  var body: some View {
+    RevealedHeight(fraction: fraction) {
+      if hasContent { content }
+    }
+    .clipped()
+    .allowsHitTesting(isShown)
+    .onChange(of: isShown) {
+      if isShown { hasContent = true }
+      withAnimation(animation) {
+        fraction = isShown ? 1 : 0
+      } completion: {
+        // A new press can open it before it is closed.
+        if fraction == 0 { hasContent = false }
+      }
+    }
+  }
+}
+
+private struct RevealedHeight: Layout {
+  var fraction: CGFloat
+
+  var animatableData: CGFloat {
+    get { fraction }
+    set { fraction = newValue }
+  }
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    guard let content = subviews.first else { return .zero }
+    let size = content.sizeThatFits(.init(width: proposal.width, height: nil))
+    return CGSize(width: size.width, height: size.height * fraction)
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    subviews.first?.place(at: bounds.origin, proposal: .init(width: bounds.width, height: nil))
   }
 }
 
