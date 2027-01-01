@@ -909,7 +909,7 @@ struct WorktreeDetailView: View {
       historyStore.send(.openRequested)
       return
     }
-    store.send(.repositories(.selectWorktree(worktreeID)))
+    store.send(.repositories(store.repositories.showTerminalAction(worktreeID)))
     if let terminalState = terminalManager.stateIfExists(for: worktreeID) {
       _ = terminalState.focusSurface(id: notification.surfaceId)
     }
@@ -926,7 +926,7 @@ struct WorktreeDetailView: View {
   private func handleWorkflowIntent(_ intent: WorkflowRunPanelIntent) {
     switch intent {
     case .focusPane(let worktreeID, let surfaceID):
-      store.send(.repositories(.selectWorktree(worktreeID)))
+      store.send(.repositories(store.repositories.showTerminalAction(worktreeID)))
       _ = terminalManager.stateIfExists(for: worktreeID)?.focusSurface(id: surfaceID)
     case .userAction(let runID, let action):
       store.send(.workflowRuns(.userAction(runID: runID, action)))

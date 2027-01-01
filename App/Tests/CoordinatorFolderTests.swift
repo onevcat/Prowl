@@ -122,6 +122,58 @@ struct CoordinatorFolderTests {
     #expect(CommandPaletteFeature.commandPaletteItems(from: state).map(\.id) == empty.map(\.id))
   }
 
+  // MARK: - Shelf
+
+  /// The Shelf shows panes. Without this book, a person in Shelf cannot see a coordinator at all.
+  @Test func theShelfHasTheFolderAsItsLastBook() {
+    var state = makeState([folder, project])
+    #expect(state.orderedShelfBooks().isEmpty)
+    state.openedWorktreeIDs = [folder.id, project.id]
+    let books = state.orderedShelfBooks()
+    #expect(books.map(\.id) == [project.id, folder.id])
+    #expect(books.map(\.isCoordinatorFolder) == [false, true])
+    #expect(books.last?.projectName == "Coordinator" && books.last?.branchName == nil)
+  }
+
+  /// The start of a coordinator, its row, its Needs You item and the list of agents all send `showPane`.
+  @Test(.dependencies) func aCoordinatorOpensItsBookAndTheBookGoesWithItsLastTab() async {
+    var state = makeState([project, folder])
+    state.isShelfActive = true
+    state.selection = .repository(project.id)
+    state.openedWorktreeIDs = [project.id]
+    state.snapshotPersistencePhase = .active
+    let store = TestStore(initialState: state) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.coordinatorFolder = CoordinatorFolderClient(exists: { true })
+      $0.terminalClient.focusSurface = { _, _ in true }
+    }
+    store.exhaustivity = .off
+    await store.send(.showPane(.init(worktreeID: folder.id, tabID: TerminalTabID(), surfaceID: UUID())))
+    await store.receive(\.selectRepository)
+    #expect(store.state.openShelfBook(in: store.state.orderedShelfBooks())?.id == folder.id)
+
+    await store.send(.markWorktreeClosed(folder.id))
+    await store.receive(\.selectRepository)
+    #expect(store.state.orderedShelfBooks().map(\.id) == [project.id])
+    #expect(store.state.openShelfBookID == project.id)
+    await store.finish()
+  }
+
+  /// A selected worktree with the ID of a plain folder shows no terminal.
+  @Test func aTerminalOfAFolderOpensTheFolder() {
+    let state = makeState([project, folder])
+    for id in [project.id, folder.id] {
+      guard case .selectRepository(id) = state.showTerminalAction(id) else {
+        Issue.record("\(id) is not opened as a folder")
+        continue
+      }
+    }
+    guard case .selectWorktree("/w", focusTerminal: true, recordHistory: false) =
+      state.showTerminalAction("/w", focusTerminal: true)
+    else { return #expect(Bool(false), "a worktree is not opened as a worktree") }
+  }
+
   @Test func thePaletteHasNoProjectCommandsForTheFolder() {
     var state = makeState([project, folder])
     state.selection = .repository(project.id)

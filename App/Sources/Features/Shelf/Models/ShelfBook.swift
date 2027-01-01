@@ -27,6 +27,9 @@ struct ShelfBook: Identifiable, Equatable, Hashable, Sendable {
   let kind: Kind
 
   var isPlainFolder: Bool { kind == .plainFolder }
+
+  /// All coordinators of New Mission share this book. Prowl owns its folder, so the book has no menu of a project.
+  var isCoordinatorFolder: Bool { Repository.isCoordinatorFolder(id) }
 }
 
 extension RepositoriesFeature.State {
@@ -60,7 +63,9 @@ extension RepositoriesFeature.State {
     // consumes id/name/branch. Use direct `IdentifiedArray` lookup and
     // `orderedWorktrees(in:)` for the lighter ordering path.
     var books: [ShelfBook] = []
-    for repositoryID in orderedRepositoryIDs() {
+    // The Shelf shows panes, so it also has the folder of the coordinators. Its book is last: the others keep their
+    // numbers.
+    for repositoryID in orderedRepositoryIDsWithCoordinators() {
       guard let repository = repositories[id: repositoryID] else { continue }
       let projectName = customTitles[repositoryID] ?? repository.name
       if repository.kind == .plain {

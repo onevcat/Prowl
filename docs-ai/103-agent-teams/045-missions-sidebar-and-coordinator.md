@@ -196,7 +196,8 @@ line names the trust question of Claude Code only when Prowl expects one.
 A second line says that Codex has no network and how to permit it. It shows when an enabled Profile of Codex gets the
 socket values of [below](#commands-without-a-question), by the check of the launch.
 
-**Options** is closed at first and shows its values in one line:
+**Options** is closed at first and shows its values in one line. The sheet changes its height with an animation, and the
+buttons stay at its lower edge. With Reduce Motion there is no animation. The line:
 
 - **Coordinator:** the Agent Profile. The sheet starts with the last one used here. It lists only Profiles whose
   sessions Prowl can continue. With none, the sheet says why and opens the settings of the Profiles.
@@ -382,10 +383,15 @@ it does for the members of a Mission, which also share one folder. The briefs go
 write the same file.
 
 - **Prowl hides the folder in each list of projects**: the Repos page, its order and its hotkeys, the Command Palette,
-  the Shelf, and `prowl worktree list`. It is not in `repository-entries.json`, so the person cannot remove or archive
-  it by accident.
-- **The pane stays in each list of panes and agents**: Active Agents, Canvas, `prowl list`, and `prowl agents list`. The
-  coordinator row of the Missions page opens it.
+  and `prowl worktree list`. It is not in `repository-entries.json`, so the person cannot remove or archive it by
+  accident.
+- **The pane stays in each list of panes and agents**: Active Agents, Canvas, the Shelf, `prowl list`, and
+  `prowl agents list`. The coordinator row of the Missions page opens it.
+- **On the Shelf, all coordinators share one book**, because they share the folder. Its spine says “Coordinator” and has
+  one tab for each coordinator. The book is always the last one, so the numbers of the other books do not change. It
+  opens when a coordinator starts and goes away with its last tab. It has no context menu: the folder has no settings,
+  and “Close Folder” would end all coordinators at once. (The first version counted the Shelf as a list of projects, so a
+  person in Shelf could not see the trust question of a coordinator.)
 - The folder stays a plain folder when it has a `.git`. A person who adds it by hand does not get a second project.
 - **An isolated Debug app uses the folder in its own data directory** (`PROWL_DEBUG_DATA_DIRECTORY`), never the real one.
 - The folder is made by the first New Mission. Prowl shows its panes at each start while it exists, also when the

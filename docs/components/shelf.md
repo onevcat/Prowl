@@ -60,6 +60,10 @@ consumes the gesture while `⌘` is held.
 - **Spine header context menu:** right-click → **Repo Settings**, **Close
   Worktree/Folder** (closes all its tabs, removing the book).
 
+**Coordinators of New Mission** share one book, **Coordinator**. It is always the last
+book and has one tab for each coordinator. It appears when a coordinator starts and goes
+away with its last tab. It has no spine menu; close a coordinator with the **×** of its tab.
+
 While holding `⌘`, the open book overlays its tab slots with `1…9` hints for quick
 selection.
 

@@ -324,6 +324,7 @@ extension CanvasView {
   /// Reads from the static dictionary populated by the parent reducer — no
   /// per-call `@Shared` subscription on the canvas hot path.
   func repositoryDisplayName(for state: WorktreeTerminalState) -> String {
-    repositoryCustomTitles[state.repositoryID] ?? Repository.name(for: state.worktree.repositoryLocation)
+    if Repository.isCoordinatorFolder(state.repositoryID) { return Repository.coordinatorFolder.name }
+    return repositoryCustomTitles[state.repositoryID] ?? Repository.name(for: state.worktree.repositoryLocation)
   }
 }

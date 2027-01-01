@@ -877,14 +877,15 @@ struct AppFeature {
           notificationJumpLogger.debug("jumpToLatestUnread invoked with no unread notification.")
           return .none
         }
-        guard state.repositories.worktree(for: location.worktreeID) != nil else {
+        guard state.repositories.terminalWorktree(for: location.worktreeID) != nil else {
           notificationJumpLogger.warning(
             "Unread notification worktree vanished: \(location.worktreeID)")
           return .none
         }
         analyticsClient.capture("notifications_jump_to_latest_unread", nil)
+        state.repositories.pendingTerminalFocusWorktreeIDs.insert(location.worktreeID)
         return .merge(
-          .send(.repositories(.selectWorktree(location.worktreeID, focusTerminal: true))),
+          .send(.repositories(state.repositories.showTerminalAction(location.worktreeID, focusTerminal: true))),
           .run { _ in
             _ = await terminalClient.focusSurface(location.worktreeID, location.surfaceID)
             await terminalClient.markNotificationRead(location.worktreeID, location.notificationID)
@@ -1225,13 +1226,9 @@ struct AppFeature {
           notificationJumpLogger.warning("Tapped notification worktree vanished: \(worktreeID)")
           return .none
         }
-        // A plain folder and a workspace have no worktree row: their target is the repository.
-        let isRepository = state.repositories.worktree(for: worktreeID) == nil
-        if isRepository { state.repositories.pendingTerminalFocusWorktreeIDs.insert(worktreeID) }
+        state.repositories.pendingTerminalFocusWorktreeIDs.insert(worktreeID)
         return .merge(
-          .send(
-            .repositories(
-              isRepository ? .selectRepository(worktreeID) : .selectWorktree(worktreeID, focusTerminal: true))),
+          .send(.repositories(state.repositories.showTerminalAction(worktreeID, focusTerminal: true))),
           .run { _ in
             _ = await terminalClient.focusSurface(worktreeID, surfaceID)
             await terminalClient.markNotificationsReadForSurface(worktreeID, surfaceID)
