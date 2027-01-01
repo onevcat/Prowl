@@ -405,6 +405,7 @@ private struct Revealed<Content: View>: View {
   @State private var fraction: CGFloat
   /// Also true while the content closes.
   @State private var hasContent: Bool
+  @State private var changes = 0
 
   init(isShown: Bool, animation: Animation?, @ViewBuilder content: () -> Content) {
     self.isShown = isShown
@@ -422,11 +423,13 @@ private struct Revealed<Content: View>: View {
     .allowsHitTesting(isShown)
     .onChange(of: isShown) {
       if isShown { hasContent = true }
+      changes += 1
+      let change = changes
       withAnimation(animation) {
         fraction = isShown ? 1 : 0
       } completion: {
-        // A new press can open it before it is closed.
-        if fraction == 0 { hasContent = false }
+        // A quick second press replaces this animation, and its completion then comes while the next one still runs.
+        if change == changes, !isShown { hasContent = false }
       }
     }
   }
