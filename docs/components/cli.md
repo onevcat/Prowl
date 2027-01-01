@@ -1166,8 +1166,9 @@ In the app, open the **Missions** page of the sidebar, choose **New Mission** an
 the work. Prowl starts a *coordinator*: an agent that splits your text into Missions, chooses
 where each one works, and reports at the end. You can start a coordinator before adding a
 project. Use the folder button with a plus sign in the toolbar to add a repository for the
-team. When you close the last coordinator tab, Prowl returns to a neighboring open project
-if there is one. With no projects, you return to **Open a repository or folder**.
+team. When you close the last coordinator tab while viewing it, Prowl returns to a
+neighboring open project if there is one. With no projects, you return to **Open a
+repository or folder**.
 
 In **Options**, choose the coordinator’s Agent Profile and the repositories its Missions
 can use. If the start fails, the row keeps your text for **Edit and Retry**.
