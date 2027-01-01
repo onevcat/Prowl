@@ -22,6 +22,22 @@ final class DispatchOutputRendererTests: XCTestCase {
     XCTAssertTrue(text.contains("queue reason: unconfirmed_input"))
   }
 
+  func testAcceptedTaskNamesTheTaskThatIsStillHeld() {
+    var task = TaskReadPayload(
+      id: "j2", assignment: 1, giver: "lead", target: Self.target, prompt: "Check.", state: .completed)
+    task.decision = .accepted
+    task.viewer = .giver
+    task.serves = "j1"
+    XCTAssertFalse(OutputRenderer.taskReadText(task).contains("still hold"))
+    task.stillHeld = HeldTask(id: "j1", assignment: 3)
+    XCTAssertTrue(
+      OutputRenderer.taskReadText(task).contains("prowl task done j1 --assignment 3 --summary \"<result>\""))
+    task.stillHeld = HeldTask(id: "j1", assignment: 3, brief: true)
+    let brief = OutputRenderer.taskReadText(task)
+    XCTAssertTrue(brief.contains("prowl mission report --kind result"))
+    XCTAssertFalse(brief.contains("task done"))
+  }
+
   func testTaskReadShowsWhoDecidesAndWhatAnInterruptionMeans() {
     func render(_ state: DispatchRecordState, viewer: TaskReadPayload.Viewer, failed: Bool = false) -> String {
       var task = TaskReadPayload(

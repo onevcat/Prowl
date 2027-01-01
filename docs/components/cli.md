@@ -576,6 +576,12 @@ prowl task read j0a23456789bc --json
 prowl task accept j0a23456789bc --assignment 2 --submission 2
 ```
 
+When the accepted task serves a task that your pane still holds, the response names that
+task in `data.still_held` (`id`, `assignment`, and `brief: true` for the brief of a Mission).
+Answer it under its own ID when it is complete. If `task done` or `task fail` gets an ID that your
+pane does not hold, `DISPATCH_SOURCE_MISMATCH` lists the open tasks of your pane in
+`error.details.tasks`.
+
 To review successful answers, add `--gate dev=prowl.review-loop` to
 `prowl mission start --adhoc` with a matching worker seat. Read the verdict and summary
 before the worker report. A decision question goes to the lead. Only a `clean` verdict with
@@ -2025,7 +2031,7 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `TASK_HOLDER_GONE` | The holder is gone. Use `task move` or `task cancel`. |
 | `DISPATCH_TARGET_BUSY` | Another input delivery is in flight, or interactive input is protected. Check the pane before retrying. |
 | `DISPATCH_ALREADY_COMPLETED` | The answer differs from the stored receipt. Check the result by ID. |
-| `DISPATCH_SOURCE_MISMATCH` | The caller does not hold the task, or `dispatch-abandon` targeted a pending workflow step. Use `workflow cancel <run-id>` to stop the run. Interrupted steps can still be abandoned by ID. |
+| `DISPATCH_SOURCE_MISMATCH` | The caller does not hold the task (for `task done` and `task fail`, `.error.details.tasks` lists the open tasks that it does hold), or `dispatch-abandon` targeted a pending workflow step. Use `workflow cancel <run-id>` to stop the run. Interrupted steps can still be abandoned by ID. |
 | `DISPATCH_ALREADY_TERMINAL` | The record completed, is gone or was abandoned with a different reason. Repeating the original abandonment returns the same receipt. |
 | `DISPATCH_FAILED` | For `agents wait --dispatch`, only a completed record with `outcome=failed` confirms worker failure. If the record is pending or absent, restore storage access and wait on the same ID without dispatching again. |
 | `DISPATCH_ABANDONED` / `DISPATCH_NEEDS_INPUT` / `DISPATCH_INCOMPLETE` | `agents wait --dispatch` structured outcomes; `.error.details` retains the record, target, and evidence (see **Dispatch completion and waiting**). |

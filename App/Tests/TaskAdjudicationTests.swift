@@ -552,6 +552,7 @@ struct TaskAdjudicationTests {
 
   private let giver = UUID()
   private let worker = TaskAdjudicationTests.binding("worker")
+  private let helper = TaskAdjudicationTests.binding("helper")
 
   static func binding(_ name: String, surfaceID: UUID = UUID()) -> AgentDispatchBinding {
     AgentDispatchBinding(
@@ -763,6 +764,63 @@ struct TaskAdjudicationTests {
     #expect(refusal.error?.code == CLIErrorCode.dispatchSourceMismatch)
     #expect(refusal.error?.message.contains("Stop working") == true)
     #expect(store.snapshot(dispatchID: id)?.record.state == .pending)
+  }
+
+  @Test(arguments: [TaskInput.Action.done, .fail])
+  func anAnswerWithTheWrongIDNamesTheTasksThatThePaneHolds(_ action: TaskInput.Action) async throws {
+    let store = AgentDispatchStore()
+    let (parent, child) = try delegateTask(in: store)
+    let refusal = await send(.init(action: action, id: child, assignment: 1, summary: "ready"), from: worker, to: store)
+    let error = try #require(refusal.error)
+    #expect(error.code == CLIErrorCode.dispatchSourceMismatch)
+    #expect(error.message.contains("Stop working on it"))
+    #expect(error.message.contains("\(parent) (assignment 1)"))
+    #expect(
+      try #require(error.details).decode(as: [String: [HeldTask]].self) == ["tasks": [.init(id: parent, assignment: 1)]]
+    )
+    #expect(store.snapshot(dispatchID: parent)?.record.state == .pending)
+    #expect(store.snapshot(dispatchID: child)?.record.state == .pending)
+
+    try answer(store, parent, 1)
+    let none = await send(.init(action: action, id: child, assignment: 1, summary: "ready"), from: worker, to: store)
+    #expect(none.error?.message.hasSuffix("Stop working on it.") == true)
+    #expect(none.error?.details == nil)
+  }
+
+  @Test func acceptNamesTheServedTaskOnlyWhileTheGiverHoldsIt() async throws {
+    let store = AgentDispatchStore()
+    let (parent, child) = try delegateTask(in: store)
+    _ = try store.answerTask(
+      id: child, caller: helper.surfaceID, assignment: 1, outcome: .succeeded, summary: "ready")
+    func payload(_ input: TaskInput) async throws -> TaskReadPayload {
+      try #require(await send(input, from: worker, to: store).data).decode(as: TaskReadPayload.self)
+    }
+    #expect(try await payload(.init(action: .read, id: child)).stillHeld == nil)
+    let accept = TaskInput(action: .accept, id: child, assignment: 1, submission: 1)
+    #expect(try await payload(accept).stillHeld == .init(id: parent, assignment: 1))
+    try answer(store, parent, 1)
+    let replay = try await payload(accept)
+    #expect(replay.replayed == true && replay.serves == parent && replay.stillHeld == nil)
+  }
+
+  private func send(
+    _ input: TaskInput, from pane: AgentDispatchBinding, to store: AgentDispatchStore
+  ) async -> CommandResponse {
+    let handler = TaskCommandHandler(
+      store: store, resolveCaller: { _ in .init(worktreeID: "wt", surfaceID: pane.surfaceID) })
+    return await handler.handle(
+      envelope: .init(output: .json, command: .task(input)), context: .init(callerProcessID: 1))
+  }
+
+  /// The worker holds `parent` and gave `child`, which serves it, to the helper.
+  private func delegateTask(in store: AgentDispatchStore) throws -> (parent: String, child: String) {
+    let parent = try bind(store)
+    let child = try CoordinationStore.$actor.withValue("pane:" + worker.surfaceID.uuidString) {
+      let id = try store.issue(taskBody: "Check", serves: parent).record.id
+      try store.bind(dispatchID: id, binding: helper)
+      return id
+    }
+    return (parent, child)
   }
 
   @Test func moveInvalidatesQueuedPointerAndReportsDelivery() async throws {

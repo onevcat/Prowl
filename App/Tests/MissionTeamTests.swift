@@ -283,6 +283,25 @@ struct MissionTeamTests {
     #expect(try team.tasks(mission.id).map(\.member) == ["lead", "dev-1", "dev-1"])
   }
 
+  @Test func acceptRemindsTheLeadOfItsBrief() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.openAgent("root")).mission
+    let lead = try team.pane(of: "lead", in: mission.id)
+    let task = try #require(try await team.assign("dev", "Write", from: lead).task)
+    let brief = try #require(mission.tasks.first?.id)
+    let dev = try team.pane(of: "dev-1", in: mission.id)
+    let done = TaskInput(action: .done, id: task, assignment: 1, summary: "ready")
+    #expect(await team.run(done, from: dev).ok)
+    let accept = TaskInput(action: .accept, id: task, assignment: 1, submission: 1)
+    let accepted = try await team.run(accept, from: lead).get(TaskReadPayload.self)
+    #expect(accepted.stillHeld == .init(id: brief, assignment: 1, brief: true))
+
+    // The lead uses the ID of the member's task for its own result.
+    let wrong = await team.run(done, from: lead)
+    #expect(wrong.error?.message.contains("mission report --kind result") == true)
+    #expect(wrong.error?.message.contains(brief) == true)
+  }
+
   @Test func aMemberThatIsNotDetectedYetGetsItsTaskLater() async throws {
     let team = try MissionTeamFixture()
     let mission = try await team.start(from: team.openAgent("root")).mission

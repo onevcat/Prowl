@@ -62,7 +62,8 @@ holder can answer. Only the dispatching pane can adjudicate. Read returns `id`, 
 with the current `assignment` and `record` in details, without a write.
 The summary is a nonempty single line of at most 32 KiB with no control characters.
 Done and fail add `submission` to `target`, `receipt` and `replayed`. Identical retries replay the first receipt. A different answer fails with
-`DISPATCH_ALREADY_COMPLETED`. A different pane gets `DISPATCH_SOURCE_MISMATCH`,
+`DISPATCH_ALREADY_COMPLETED`. A different pane gets `DISPATCH_SOURCE_MISMATCH`
+(with its own open tasks as `id`, `assignment` and `brief` in `error.details.tasks`, when it has any),
 a caller without a pane gets `DISPATCH_CONTEXT_REQUIRED`, and an unknown task
 or workflow step gets `DISPATCH_NOT_FOUND`.
 
@@ -107,6 +108,9 @@ change, and `question` has the receipt of the question. That party answers with 
 `task accept` or `task cancel`, or passes the question up with `prowl message --forward`. The giver gets a reply
 with the decision. When the question is with the person, only the app answers it, and a command fails with
 `MISSION_NOT_PERMITTED`. The person has no return limit for the result of a Mission.
+
+An accept includes `still_held` (`id`, `assignment`, `brief`) when the accepted task serves an open task that the
+pane of the giver holds. It is absent in all other responses.
 
 `agents dispatch-complete --outcome succeeded|failed --summary <text>` can
 only answer a single pending ordinary binding without task metadata. With

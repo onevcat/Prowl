@@ -584,6 +584,13 @@ enum OutputRenderer {
     var lines = [
       "Task \(task.id) (\(task.state.rawValue)), assignment \(task.assignment), from \(task.giver)\(warning)"
     ]
+    if let held = task.stillHeld, let assignment = held.assignment {
+      let command =
+        held.brief == true
+        ? "prowl mission report --kind result --summary <file>"
+        : "prowl task done \(held.id) --assignment \(assignment) --summary \"<result>\""
+      lines.append("You still hold task \(held.id), which this task serves. When it is complete, run \(command)")
+    }
     if let gate = task.gate { lines.append(gate.description) }
     if task.awaitingDecision == true {
       if task.viewer == .giver {

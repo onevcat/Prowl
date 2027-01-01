@@ -9686,6 +9686,16 @@
           }
         },
         "serves": { "type": "string" },
+        "still_held": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "assignment"],
+          "properties": {
+            "id": { "type": "string", "minLength": 1 },
+            "assignment": { "type": "integer", "minimum": 1 },
+            "brief": { "type": "boolean" }
+          }
+        },
         "mission": { "type": "string" },
         "brief": { "type": "boolean" },
         "status": { "enum": ["delivered", "queued"] },

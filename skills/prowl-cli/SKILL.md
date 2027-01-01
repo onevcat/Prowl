@@ -212,7 +212,8 @@ if the reply was lost. Only a single legacy dispatch accepts `agents dispatch-co
 Never guess from `PROWL_DISPATCH_ID`.
 
 Choose another agent's pane for dispatch or move. The giver cannot hold its own task.
-If a submission returns `DISPATCH_SOURCE_MISMATCH`, stop working on that task.
+If a submission returns `DISPATCH_SOURCE_MISMATCH`, stop working on that task. If you used the
+wrong ID, `.error.details.tasks` lists the tasks that you hold. Answer the correct one.
 
 In the dispatching pane, inspect `prowl task read <id> --json` before deciding.
 Check `.data.facts.head` and `.data.facts.changed_files` when present, then
@@ -236,7 +237,8 @@ Only the giver or the user may stop the gate with
 Use the latest `.data.gate.attempt`. A retry (`--retry` in place of `--cancel`) repeats
 the workflow. Check for side effects of the previous run before retrying.
 
-- Accept a success with `prowl task accept <id> --assignment <n> --submission <s>`.
+- Accept a success with `prowl task accept <id> --assignment <n> --submission <s>`. When
+  `.data.still_held` is present, you still hold that task: answer it under its own ID when it is complete.
 - Pipe a reason to `prowl task return <id> --assignment <n> --submission <s> --reason -`.
   The same task returns to its holder with a new assignment. Read the reason before
   revising the work. At most two returns are allowed.

@@ -114,9 +114,8 @@ final class TaskCommandHandler: CommandHandler {
         return failure(error.code, error.message)
       }
       if input.action == .done || input.action == .fail {
-        return failure(
-          CLIErrorCode.dispatchSourceMismatch,
-          "This pane does not hold the task. It may have moved to another agent. Stop working on it.")
+        return CommandResponse(
+          ok: false, command: name, schemaVersion: schema, error: answerRefusal(at: caller.surfaceID))
       }
       if input.action == .accept || input.action == .return, input.fromPerson != true,
         let brief = briefOfLead(input.id, context: context)
@@ -336,7 +335,8 @@ final class TaskCommandHandler: CommandHandler {
       let result = try await settle(input, caller: caller, sender: AgentMessageLine.sender(senderLabel(pane)))
       return try read(
         result.snapshot, caller: caller, prompt: result.prompt, reason: result.reason, replayed: result.replayed,
-        question: result.question)
+        question: result.question,
+        stillHeld: input.action == .accept ? heldParent(of: result.snapshot, at: pane.surfaceID) : nil)
     }
   }
 
@@ -383,22 +383,23 @@ final class TaskCommandHandler: CommandHandler {
 
   private func read(
     _ item: AgentDispatchSnapshot, caller: TaskParty, prompt: String, reason: String?, replayed: Bool? = nil,
-    question: QuestionReceipt? = nil
+    question: QuestionReceipt? = nil, stillHeld: HeldTask? = nil
   ) throws -> RawJSON {
     try read(
       item, viewer: caller == item.binding.map { .pane($0.surfaceID) } ? .holder : .giver, prompt: prompt,
-      reason: reason, replayed: replayed, question: question)
+      reason: reason, replayed: replayed, question: question, stillHeld: stillHeld)
   }
 
   private func read(
     _ item: AgentDispatchSnapshot, viewer: TaskReadPayload.Viewer, prompt: String, reason: String?,
-    replayed: Bool? = nil, question: QuestionReceipt? = nil
+    replayed: Bool? = nil, question: QuestionReceipt? = nil, stillHeld: HeldTask? = nil
   ) throws -> RawJSON {
     guard let binding = item.binding, let task = binding.task else { throw AgentDispatchStoreError.notFound }
     var payload = TaskReadPayload(
       id: item.record.id, assignment: task.assignment, giver: task.giver,
       target: binding.target, prompt: prompt, state: item.record.state)
     payload.serves = task.serves
+    payload.stillHeld = stillHeld
     payload.mission = task.mission
     payload.question = question
     payload.brief = task.isBrief
@@ -511,19 +512,42 @@ final class TaskCommandHandler: CommandHandler {
     return result
   }
 
-  static func legacyRefusal(store: AgentDispatchStore, caller: UUID) -> CommandError? {
-    let pending = store.pendingDispatches(surfaceID: caller)
-    if pending.count == 1, pending.first?.binding?.task == nil { return nil }
-    struct Open: Encodable {
-      let id: String
-      let assignment: Int?
+  private static func heldTasks(in store: AgentDispatchStore, at pane: UUID) -> [HeldTask] {
+    store.pendingDispatches(surfaceID: pane).map {
+      HeldTask(id: $0.record.id, assignment: $0.binding?.task?.assignment, brief: $0.binding?.task?.isBrief)
     }
-    let tasks = pending.map { Open(id: $0.record.id, assignment: $0.binding?.task?.assignment) }
+  }
+
+  /// The pane does not hold the task that it answers: the task moved, or the agent used the wrong ID.
+  private func answerRefusal(at pane: UUID) -> CommandError {
+    let message = "This pane does not hold the task. It may have moved to another agent. Stop working on it."
+    let held = Self.heldTasks(in: store, at: pane).filter { $0.assignment != nil }
+    guard !held.isEmpty else { return CommandError(code: CLIErrorCode.dispatchSourceMismatch, message: message) }
+    let list = held.map { task in
+      "\(task.id) (assignment \(task.assignment.map(String.init) ?? "unknown"))"
+        + (task.brief == true ? ", a brief that you submit with prowl mission report --kind result" : "")
+    }
+    return CommandError(
+      code: CLIErrorCode.dispatchSourceMismatch,
+      message: message + " If you used the wrong ID, answer the correct task. This pane holds: "
+        + list.joined(separator: "; ") + ".",
+      details: try? RawJSON(encoding: ["tasks": held]))
+  }
+
+  /// The task that `item` serves, while this pane still has to answer it. An agent can mix up the two IDs.
+  private func heldParent(of item: AgentDispatchSnapshot, at pane: UUID) -> HeldTask? {
+    guard let parent = item.binding?.task?.serves else { return nil }
+    return Self.heldTasks(in: store, at: pane).first { $0.id == parent && $0.assignment != nil }
+  }
+
+  static func legacyRefusal(store: AgentDispatchStore, caller: UUID) -> CommandError? {
+    let tasks = heldTasks(in: store, at: caller)
+    if tasks.count == 1, tasks.first?.assignment == nil { return nil }
     return CommandError(
       code: tasks.isEmpty ? CLIErrorCode.dispatchNotFound : CLIErrorCode.taskIDRequired,
       message: tasks.isEmpty
         ? "This pane has no open tasks."
-        : pending.contains { $0.binding?.task?.isBrief == true }
+        : tasks.contains { $0.brief == true }
           ? "Submit the brief of the Mission with prowl mission report --kind result. Open tasks: "
             + tasks.map(\.id).joined(separator: ", ")
           : "Use prowl task read <id>, then task done or fail with --assignment. Open tasks: "
