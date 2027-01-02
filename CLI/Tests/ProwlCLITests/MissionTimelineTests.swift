@@ -28,6 +28,9 @@ final class MissionTimelineTests: XCTestCase {
         """
       return try schema.validate(instance: response).isValid
     }
+    let entry = #""coordinator_id":"c","sequence":1,"time":"now","last_event":"coordinator.created""#
+    XCTAssertTrue(try accepts(#"{"coordinators":[{\#(entry),"request_preview":"Build the CLI"}]}"#))
+    XCTAssertFalse(try accepts(#"{"coordinators":[{\#(entry)}]}"#))
     XCTAssertTrue(try accepts(#"{"coordinators":[]}"#))
     XCTAssertTrue(try accepts(#"{"coordinator_id":"c","events":[]}"#))
     XCTAssertFalse(try accepts(#"{"coordinators":[],"coordinator_id":"c","events":[]}"#))

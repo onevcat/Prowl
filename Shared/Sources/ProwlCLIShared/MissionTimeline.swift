@@ -68,13 +68,18 @@ public struct MissionTimelinePayload: Codable, Sendable, Equatable {
     public let time: String
     public let agent: AgentIdentity?
     public let lastEvent: String
+    public let requestPreview: String
 
-    public init(coordinatorID: String, sequence: Int, time: String, agent: AgentIdentity?, lastEvent: String) {
+    public init(
+      coordinatorID: String, sequence: Int, time: String, agent: AgentIdentity?, lastEvent: String,
+      requestPreview: String
+    ) {
       self.coordinatorID = coordinatorID
       self.sequence = sequence
       self.time = time
       self.agent = agent
       self.lastEvent = lastEvent
+      self.requestPreview = requestPreview
     }
   }
 
@@ -116,6 +121,7 @@ extension MissionTimelinePayload.Coordinator {
   enum CodingKeys: String, CodingKey {
     case coordinatorID = "coordinator_id"
     case lastEvent = "last_event"
+    case requestPreview = "request_preview"
     case sequence, time, agent
   }
 }

@@ -1004,7 +1004,7 @@ enum OutputRenderer {
     if let index = page.coordinators {
       lines = index.map { item in
         let line = "\(item.sequence)  \(item.time)  \(item.coordinatorID)  \(item.lastEvent)"
-        return line + note(item.agent, after: line)
+        return line + note(item.agent, after: line) + "\n  " + item.requestPreview
       }
       if lines.isEmpty { lines.append("No coordinators.") }
       if let count = page.missingOwnership {

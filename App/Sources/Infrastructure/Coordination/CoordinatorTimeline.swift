@@ -103,24 +103,45 @@ extension CoordinationStore {
         WHERE ?1 = '' OR coordinator_id IN (
           SELECT coordinator_id FROM coordinator_events WHERE agent_id = ?1 AND agent_id != '')
         GROUP BY coordinator_id HAVING min(sequence) > CAST(?2 AS INTEGER))
-      SELECT b.coordinator_id, b.first, start.time, latest.kind, h.agent_id, h.detail
+      SELECT b.coordinator_id, b.first, start.time, latest.kind, h.agent_id, h.detail,
+        coalesce((SELECT r.detail FROM coordinator_events r JOIN events e USING(sequence)
+          WHERE r.coordinator_id = b.coordinator_id AND
+            (e.kind IN ('coordinator.registered','coordinator.retried') OR json_extract(r.detail,'$.noRequest') = 1)
+          ORDER BY r.sequence DESC LIMIT 1), '{}')
       FROM bounds b JOIN events start ON start.sequence = b.first LEFT JOIN updated u USING(coordinator_id)
       JOIN events latest ON latest.sequence = max(b.last, coalesce(u.last, 0))
       JOIN coordinator_events h ON h.coordinator_id = b.coordinator_id AND h.sequence = b.last
       WHERE ?3 = '' OR h.agent_id = ?3
       ORDER BY b.first LIMIT CAST(?4 AS INTEGER)
       """, [page.agentID ?? owner ?? "", String(page.after), owner ?? "", String(page.limit + 1)])
-    let entries = try rows.prefix(page.limit).map { row in
+    var entries: [Timeline.Coordinator] = []
+    var bytes = 0
+    for row in rows.prefix(page.limit) {
       guard let first = Int(row[1]), let time = Double(row[2]) else { throw Failure.invalidRecord }
       let detail = try JSONDecoder().decode(CoordinatorEventDetail.self, from: Data(row[5].utf8))
-      return Timeline.Coordinator(
-        coordinatorID: row[0], sequence: first, time: Self.eventTime(Date(timeIntervalSinceReferenceDate: time)),
-        agent: detail.identity(row[4]), lastEvent: row[3])
+      let preview = try requestPreview(row[6])
+      bytes += preview.utf8.count
+      if bytes > WorkflowSizeLimits.contentPage && !entries.isEmpty { break }
+      entries.append(
+        Timeline.Coordinator(
+          coordinatorID: row[0], sequence: first, time: Self.eventTime(Date(timeIntervalSinceReferenceDate: time)),
+          agent: detail.identity(row[4]), lastEvent: row[3], requestPreview: preview))
     }
     let missing = owner == nil && page.agentID == nil && page.after == 0 ? try missingOwners() : nil
     return Timeline(
-      coordinators: entries, next: rows.count > page.limit ? entries.last?.sequence : nil,
+      coordinators: entries, next: rows.count > entries.count ? entries.last?.sequence : nil,
       missingOwnership: missing)
+  }
+
+  /// Resolve only visible rows. A retry replaces the preview even if its file went missing.
+  private func requestPreview(_ json: String) throws -> String {
+    let detail = try JSONDecoder().decode(CoordinatorEventDetail.self, from: Data(json.utf8))
+    if detail.noRequest == true { return "No request was submitted." }
+    guard let file = detail.request else { return "The original request is unavailable." }
+    guard let text = try? readBody(file), let line = NewMissionRequest.firstLine(of: text) else {
+      return "The text of this event is unavailable."
+    }
+    return NewMissionRequest.shortTitle(line)
   }
 
   private func history(of id: String, page: MissionTimelineInput) throws -> Timeline {

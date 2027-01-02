@@ -1237,6 +1237,7 @@ You can omit it if you want to type directly into the lead's pane.
 - `prowl mission status` lists open Missions and their members. Add a Mission ID to inspect
   a specific Mission, even after it closes.
 - `prowl mission timeline` lists coordinator IDs, including failed starts and removed coordinators.
+  Each entry shows the first nonempty line of the latest request, shortened for display.
   Run it in a shell you opened in Prowl. A coordinator in its own pane sees only its own history.
   Use `--coordinator <id>` to read the submitted requests, initial Mission briefs, questions, answers,
   launches, changes of parent, results, decisions and closures. A result and its decision can appear

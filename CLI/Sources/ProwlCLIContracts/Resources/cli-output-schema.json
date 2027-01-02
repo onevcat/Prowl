@@ -5443,7 +5443,8 @@
         "coordinator_id",
         "sequence",
         "time",
-        "last_event"
+        "last_event",
+        "request_preview"
       ],
       "properties": {
         "coordinator_id": {
@@ -5457,6 +5458,9 @@
           "type": "string"
         },
         "last_event": {
+          "type": "string"
+        },
+        "request_preview": {
           "type": "string"
         },
         "agent": {

@@ -123,6 +123,11 @@ Without a selector, `data.coordinators` lists histories in order of their first 
 history opens directly. Several matches give the same list, filtered to that agent. A manual launch can
 fail and the next launch can give the same agent a new coordinator ID.
 
+Each entry includes `request_preview`, the first nonempty line of the latest request, shortened
+to 60 characters followed by an ellipsis when longer. A manual coordinator shows “No request was
+submitted.” An absent reference shows “The original request is unavailable.” An unreadable file
+shows “The text of this event is unavailable.” No earlier request substitutes for a missing one.
+
 With `--coordinator`, or one match by agent ID, the data has this form:
 
 ```json

@@ -98,6 +98,7 @@ struct CoordinatorTimelineTests {
     let visible = try #require(try team.store.mission(id: mission)?.parentMissionID)
     let index = try await team.run(.timeline(.init()), from: pane).get(MissionTimelinePayload.self)
     #expect(index.coordinators?.map(\.coordinatorID) == [visible])
+    #expect(index.coordinators?.first?.requestPreview == "No request was submitted.")
     for caller in [nil, other, shell, try team.pane(of: "lead", in: mission)] {
       let result = await team.run(.timeline(.init(coordinatorID: visible)), from: caller)
       #expect(result.error?.code == CLIErrorCode.missionNotPermitted)
@@ -126,6 +127,8 @@ struct CoordinatorTimelineTests {
     #expect(await list.answer(.text(question: question, "Blue")) == nil)
     team.close(pane)
     let replacement = try team.resumeOutside(agent)
+    let visible = try await team.run(.timeline(.init()), from: replacement).get(MissionTimelinePayload.self)
+    #expect(visible.coordinators?.map(\.requestPreview) == ["Request"])
     let before = try team.store.unreadInbox(for: agent).map(\.id)
     let last = try team.store.lastEvent()
     let page = try await team.run(.timeline(.init(coordinatorID: row.id)), from: replacement)
@@ -284,5 +287,38 @@ struct CoordinatorTimelineTests {
     #expect(try store.timeline(.init(), caller: .person).missingOwnership == 5)
     let restricted = try await team.run(.timeline(.init()), from: next).get(MissionTimelinePayload.self)
     #expect(restricted.missingOwnership == nil)
+  }
+
+  @Test func previewsUseTheLastAttemptAndNeverBorrowOlderText() throws {
+    let team = try MissionTeamFixture()
+    let store = team.store
+    let row = try store.registerCoordinator(.init(text: "First", profileID: "p"))
+    try store.failCoordinator(row.id, .ended)
+    let line = String(repeating: "🐾", count: 61)
+    _ = try store.retryCoordinator(row.id, with: .init(text: "\n  \(line)\nSecret", profileID: "p"))
+    try store.failCoordinator(row.id, .quit)
+    try store.removeCoordinator(row.id)
+    func preview() throws -> String? {
+      let index = try store.timeline(.init(), caller: .person)
+      let data = try JSONEncoder().encode(index)
+      let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+      return (object?["coordinators"] as? [[String: Any]])?.first?["request_preview"] as? String
+    }
+    #expect(try preview() == String(line.prefix(60)) + "…")
+    let file = try #require(
+      try store.database.run(
+        """
+        SELECT json_extract(detail, '$.request') FROM coordinator_events JOIN events USING(sequence)
+        WHERE kind = 'coordinator.retried'
+        """
+      ).first?.first)
+    store.removeBody(file)
+    #expect(try preview() == "The text of this event is unavailable.")
+    try store.database.run(
+      """
+      UPDATE coordinator_events SET detail = '{"missingRequest":true}'
+      WHERE sequence IN (SELECT sequence FROM events WHERE kind = 'coordinator.retried')
+      """)
+    #expect(try preview() == "The original request is unavailable.")
   }
 }
