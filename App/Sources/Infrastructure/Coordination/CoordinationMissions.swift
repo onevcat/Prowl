@@ -800,7 +800,14 @@ extension CoordinationStore {
 
   /// The events of the Mission and of its members.
   func missionEvents(of missionID: String, after sequence: Int, limit: Int) throws -> [MissionLogEvent] {
-    try database.run(
+    var records: [UUID: [AgentRecord]] = [:]
+    func agent(_ actor: String, at time: Date) throws -> AgentIdentity? {
+      guard case .pane(let pane) = TaskParty(stored: actor) else { return nil }
+      let known = try records[pane] ?? agents(lastIn: pane.uuidString)
+      records[pane] = known
+      return identity(ofActorIn: pane.uuidString, at: time, among: known)
+    }
+    return try database.run(
       """
       SELECT e.sequence, e.time, e.actor, e.kind, coalesce(m.name, holder.name, ''), coalesce(d.id, '') FROM events e
       LEFT JOIN mission_members m ON m.id = e.record_id AND m.mission_id = ?1
@@ -811,9 +818,10 @@ extension CoordinationStore {
       ORDER BY e.sequence LIMIT CAST(?3 AS INTEGER)
       """, [missionID, String(sequence), String(limit)]
     ).map { row in
-      guard let sequence = Int(row[0]), let time = Double(row[1]) else { throw Failure.invalidRecord }
+      guard let sequence = Int(row[0]), let seconds = Double(row[1]) else { throw Failure.invalidRecord }
+      let time = Date(timeIntervalSinceReferenceDate: seconds)
       return MissionLogEvent(
-        sequence: sequence, time: Self.eventTime(Date(timeIntervalSinceReferenceDate: time)), actor: row[2],
+        sequence: sequence, time: Self.eventTime(time), actor: row[2], actorAgent: try agent(row[2], at: time),
         kind: row[3], member: row[4].isEmpty ? nil : row[4], task: row[5].isEmpty ? nil : row[5])
     }
   }

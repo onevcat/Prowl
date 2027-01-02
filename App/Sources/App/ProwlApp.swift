@@ -1649,6 +1649,11 @@ struct ProwlApp: App {
       runtime: workflowCoordinator
     )
     let coordination = terminalManager.agentDispatchStore.coordination
+    coordination?.agentName = { [weak appStore] record in
+      let entries = record.state == .live ? appStore?.state.repositories.activeAgents.entries : nil
+      return entries?.first { $0.surfaceID.uuidString == record.lastPane }?.displayName
+        ?? profileNames()[record.profileID]
+    }
     #if DEBUG
       let recorder = CommandRecorder.privateInstance(store: coordination)
       let eventsHandler = EventsCommandHandler(store: coordination) { try recorder?.commands() }

@@ -23,7 +23,7 @@ any state. Any caller can read.
         { "kind": "approval", "id": "…", "member": "lead", "task": "…", "time": "2026-12-28T00:00:00.000Z" }
       ],
       "worktree": { "id": "/path", "path": "/path/", "root": "/repo/", "branch": "fix-login" },
-      "parent": { "kind": "agent", "agent_id": "…" },
+      "parent": { "kind": "agent", "agent_id": "…", "pane_id": "…", "name": "Coordinator" },
       "seats": [{ "name": "lead", "profile_id": "…" }],
       "members": [
         { "name": "lead", "seat": "lead", "lead": true, "state": "live", "agent_id": "…", "pane_id": "…" }
@@ -67,7 +67,9 @@ any state. Any caller can read.
   returns `historical: true`. The lead does not receive a notice about its own pane. A failed turn
   shows a problem in the summary until a new turn starts or the pane closes.
 - `worktree.branch` is the branch at the start.
-- `parent.kind` is `person` or `agent`. Only an agent has `agent_id`.
+- `parent.kind` is `person` or `agent`. Only an agent has `agent_id`, `pane_id` and `name`. See
+  [the identity of an agent](#the-identity-of-an-agent).
+- `members[].name` is the name in the team, for example `lead`. It is not the `name` that `prowl agents` shows.
 - A member is `starting`, `live`, `unconfirmed`, `gone` or `dismissed`. An `unconfirmed` member has an open pane, but
   Prowl has not confirmed its session there, so it gets no task yet. `agent_id` is absent before the first launch, and
   `pane_id` is present only for a `live` or `unconfirmed` member.
@@ -84,6 +86,25 @@ any state. Any caller can read.
   A gate closes its own role panes on completion, failure or cancellation.
   It is `starting`, with no `pane_id`, or `live`.
 
+### The identity of an agent
+
+An agent ID says who an agent is and does not change. A pane ID is the target of a command and changes when the agent
+resumes in a new pane. Where an output refers to an agent, it has the same three fields:
+
+| Field | Meaning |
+| --- | --- |
+| `agent_id` | The agent, as in `prowl agents` |
+| `pane_id` | The pane where the agent is now. Absent while it has none, or while Prowl has not confirmed it there |
+| `name` | The name in `prowl agents`: the Agent Profile. Absent when that Profile no longer exists |
+
+They are in `parent` of `mission status`, `mission start` and `mission resume`, in `coordinator` of `mission resume`,
+and in an object next to the older field: `giver_agent` and `holder_agent` of a task, `actor_agent` of a log event and
+of `acceptance`, and `sender_agent` of an inbox item. The object is absent for the person and for Prowl.
+An agent without a record, and a command from a shell, have only `pane_id`.
+
+The text output of `mission status`, `task read` and `mission log` adds them after the parent, the giver and the actor,
+in this order and with complete IDs: `(Coordinator, agent <agent ID>, pane <pane ID>)`.
+
 ## `prowl mission log <mission> [--after <sequence>] [--limit <count>]`
 
 Shows the events of the Mission and of its members in order. An event never contains the text of a task or a
@@ -93,9 +114,13 @@ message.
 {
   "id": "…",
   "events": [
-    { "sequence": 12, "time": "2026-12-28T00:00:00.000Z", "actor": "app", "kind": "member.started", "member": "lead" }
+    { "sequence": 12, "time": "2026-12-28T00:00:00.000Z", "actor": "app", "kind": "member.started", "member": "lead" },
+    {
+      "sequence": 15, "time": "2026-12-28T00:01:00.000Z", "actor": "pane:…", "kind": "task.read", "member": "lead",
+      "task": "…", "actor_agent": { "agent_id": "…", "pane_id": "…", "name": "Developer" }
+    }
   ],
-  "next": 12
+  "next": 15
 }
 ```
 
@@ -103,6 +128,12 @@ message.
 failure removes. An event of a task has `task` and the holder in `member`. `task.delivered` and `task.read` occur
 once for each assignment. The sequence numbers are those of `prowl events export`, so they have gaps. `--limit`
 is from 1 to 5000 (default 1000). When `next` is present, pass it as `--after`.
+
+`actor_agent` is the agent in `actor`, and `member` is the one that the event is about. Here `pane_id` is the pane at
+the event, and not the present one. It is absent for `app`, for a process outside a pane, and for
+`person via pane:<pane ID>`, because the person decided. An event has the pane and no agent ID, and a
+record has only the last pane of its agent. So `actor_agent` has only `pane_id` for an event from before the agent
+resumed in a new pane.
 
 ## `prowl mission start --adhoc --seat <seat>=<profile>… [options]`
 
@@ -304,7 +335,7 @@ agent gets no line about the answer. The same answer again gives the same receip
 
 ## `prowl mission close <id>`
 
-Closes a Mission and its panes, and releases its worktree. The caller is the agent that started the Mission, or the
+Closes a Mission and its panes. The worktree and its branch stay, and a different Mission can use them. The caller is the agent that started the Mission, or the
 person. The lead cannot close its own Mission. A Mission that the person started can be closed only by the person.
 
 `data` has `mission`, `panes` (the IDs of the panes that closed) and `replayed`. `replayed` is `true` when the Mission
@@ -408,10 +439,10 @@ before those below it, and in each Mission the lead starts first.
 ```json
 {
   "mission": "…",
-  "coordinator": { "agent_id": "…", "result": "resumed", "pane_id": "…" },
+  "coordinator": { "agent_id": "…", "name": "Coordinator", "result": "resumed", "pane_id": "…" },
   "missions": [
     {
-      "id": "…", "name": "…", "state": "running", "parent": { "kind": "agent", "agent_id": "…" },
+      "id": "…", "name": "…", "state": "running", "parent": { "kind": "agent", "agent_id": "…", "pane_id": "…", "name": "Coordinator" },
       "members": [
         { "name": "lead", "result": "resumed", "target": {}, "continued": ["…"] },
         { "name": "dev-1", "result": "failed", "continued": [], "problem": "…" }

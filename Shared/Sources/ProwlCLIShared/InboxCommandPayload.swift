@@ -90,6 +90,8 @@ public struct InboxItem: Codable, Sendable, Equatable {
   public let kind: Kind
   public let sender: String
   public let senderAgentID: String?
+  /// The agent in `senderAgentID`. Only an output has it.
+  public var senderAgent: AgentIdentity?
   public let wake: Bool
   public let task: TaskVersion?
   /// The submission that has no decision, when a `noAction` notice is about one. `task` is then
@@ -118,6 +120,7 @@ public struct InboxItem: Codable, Sendable, Equatable {
   enum CodingKeys: String, CodingKey {
     case id, kind, sender, wake, task, undecided, state, question, historical
     case senderAgentID = "sender_agent_id"
+    case senderAgent = "sender_agent"
     case missionID = "mission"
     case questionKind = "question_kind"
   }

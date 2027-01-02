@@ -51,19 +51,28 @@ public struct MissionStatusParent: Codable, Sendable, Equatable {
   public let kind: Kind
   /// Absent when the parent is the person.
   public let agentID: String?
+  /// The pane where the agent is now. Absent while it has none.
+  public let paneID: String?
+  /// As `prowl agents` shows it. Absent when Prowl does not know it.
+  public let name: String?
   /// True when the agent has no session now, so a result or a question waits for it. Absent when it is there.
   public let gone: Bool?
 
-  public init(agentID: String?, isGone: Bool = false) {
+  public init(agentID: String?, paneID: String? = nil, name: String? = nil, isGone: Bool = false) {
     kind = agentID == nil ? .person : .agent
     self.agentID = agentID
+    self.paneID = paneID
+    self.name = name
     gone = isGone ? true : nil
   }
 
   enum CodingKeys: String, CodingKey {
-    case kind, gone
+    case kind, name, gone
     case agentID = "agent_id"
+    case paneID = "pane_id"
   }
+
+  public var identity: AgentIdentity { .init(agentID: agentID, paneID: paneID, name: name) }
 }
 
 public struct MissionStatusSeat: Codable, Sendable, Equatable {
@@ -328,19 +337,30 @@ public struct MissionLogEvent: Codable, Sendable, Equatable {
   public let sequence: Int
   public let time: String
   public let actor: String
+  /// The agent in `actor`. Its pane is the one at the event. Absent when the actor is not an agent.
+  public let actorAgent: AgentIdentity?
   public let kind: String
   /// The member that the event is about, or the holder of the task. Absent for an event of the Mission.
   public let member: String?
   /// Present for an event of a task.
   public let task: String?
 
-  public init(sequence: Int, time: String, actor: String, kind: String, member: String?, task: String? = nil) {
+  public init(
+    sequence: Int, time: String, actor: String, actorAgent: AgentIdentity? = nil, kind: String, member: String?,
+    task: String? = nil
+  ) {
     self.sequence = sequence
     self.time = time
     self.actor = actor
+    self.actorAgent = actorAgent
     self.kind = kind
     self.member = member
     self.task = task
+  }
+
+  enum CodingKeys: String, CodingKey {
+    case sequence, time, actor, kind, member, task
+    case actorAgent = "actor_agent"
   }
 }
 
@@ -620,20 +640,26 @@ public struct MissionReopenPayload: Codable, Sendable, Equatable {
 /// The parent agent at the top of the tree, which is a member of no Mission.
 public struct MissionResumeCoordinator: Codable, Sendable, Equatable {
   public let agentID: String
+  /// As `prowl agents` shows it. Absent when Prowl does not know it.
+  public let name: String?
   public let result: MissionResumePayload.Result
   /// The pane that the command opened or waited for.
   public let paneID: String?
   public let problem: String?
 
-  public init(agentID: String, result: MissionResumePayload.Result, paneID: String? = nil, problem: String? = nil) {
+  public init(
+    agentID: String, name: String? = nil, result: MissionResumePayload.Result, paneID: String? = nil,
+    problem: String? = nil
+  ) {
     self.agentID = agentID
+    self.name = name
     self.result = result
     self.paneID = paneID
     self.problem = problem
   }
 
   enum CodingKeys: String, CodingKey {
-    case result, problem
+    case name, result, problem
     case agentID = "agent_id"
     case paneID = "pane_id"
   }

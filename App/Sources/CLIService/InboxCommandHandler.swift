@@ -39,12 +39,12 @@ final class InboxCommandHandler: CommandHandler {
       let data: RawJSON
       switch input {
       case .list:
-        data = try RawJSON(encoding: InboxListPayload(items: store.unreadInbox(for: agentID)))
+        data = try RawJSON(encoding: InboxListPayload(items: store.unreadInbox(for: agentID).map(store.identified)))
       case .read(let id):
         guard let result = try store.readInbox(id: id, for: agentID) else {
           return failure(CLIErrorCode.inboxNotFound, "This inbox has no item with that ID.")
         }
-        data = try RawJSON(encoding: result)
+        data = try RawJSON(encoding: InboxReadPayload(item: store.identified(result.item), body: result.body))
       }
       return CommandResponse(ok: true, command: name, schemaVersion: schema, data: data)
     } catch {

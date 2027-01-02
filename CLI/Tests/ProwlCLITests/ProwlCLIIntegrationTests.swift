@@ -55,6 +55,23 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     )
   }
 
+  func testAWrongSubcommandNamesTheRightOnes() throws {
+    let result = try runProwl(args: ["mission", "show", "--json"])
+    XCTAssertEqual(result.exitCode, 64)
+    XCTAssertEqual(result.stdout, "")
+    XCTAssertEqual(
+      result.stderr,
+      """
+      Error: Unknown subcommand 'show' of 'prowl mission'. Did you mean: prowl mission status, prowl mission log?
+        See 'prowl mission --help' for more information.
+
+      """)
+    // A different error keeps the text of the parser.
+    let option = try runProwl(args: ["mission", "status", "--bogus"])
+    XCTAssertEqual(option.exitCode, 64)
+    XCTAssertTrue(option.stderr.hasPrefix("Error: Unknown option '--bogus'"), option.stderr)
+  }
+
   func testRetiredHandoffNeverContactsTheAppAndGuidesToWorkflow() throws {
     let result = try runProwl(
       args: ["handoff", "to", "claude", "--no-launch", "--json"],

@@ -1236,6 +1236,8 @@ steps:
                 alias, = args
                 recipient, item = self.notices[alias]
                 item["state"] = "read"
+                agent = result["item"].pop("sender_agent")
+                require((agent["agent_id"], agent["name"]) == (item["sender_agent_id"], "Acceptance"), agent)
                 require(role == recipient and result["item"] == item, result)
                 if item["kind"] == "submission":
                     # The two workers share a Profile name. Resolve the displayed handle back to a pane.
@@ -2850,8 +2852,8 @@ class MissionReplay(InboxCommands):
 
     def stranger(self):
         """The person starts the coordinator again by hand. It has the same Profile and is not the parent."""
-        require(self.status()["parent"] == {"kind": "agent", "agent_id": self.agent_ids[self.parent], "gone": True},
-                self.status())
+        require(self.status()["parent"] == {"kind": "agent", "agent_id": self.agent_ids[self.parent],
+                                            "name": "Acceptance", "gone": True}, self.status())
         self.panes["copy"] = self.app.launch_stub(self.worktree, "Acceptance")
         self.states["copy"] = "idle"
         self.write_script("copy")
@@ -3509,6 +3511,9 @@ exec "$PROWL_STUB_ROOT/prowl-stub" --reviewer
         require(record["acceptance"]["reason"] == "Inspected B", record)
         require(record["acceptance"]["actor"] == self.agent_ids["lead"], record)
         require(record["acceptance"]["member"] == "lead", record)
+        for acceptance in (gate["acceptance"], record["acceptance"]):
+            agent = acceptance["actor_agent"]
+            require((agent["agent_id"], agent["pane_id"]) == (self.agent_ids["lead"], self.panes["lead"]), agent)
         self.check_role_cleanup()
         require(record["gate"]["state"] == "completed" and record["gate"]["attempt"] == 1, record)
         self.action("report", "brief")

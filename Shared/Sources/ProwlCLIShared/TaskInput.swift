@@ -151,6 +151,10 @@ public struct TaskReadPayload: Codable, Sendable {
   public let id: String
   public let assignment: Int
   public let giver: String
+  /// The agent in `giver`. Absent when the person gave the task.
+  public var giverAgent: AgentIdentity?
+  /// The agent that holds the task. `target` is its pane at the assignment.
+  public var holderAgent: AgentIdentity?
   public let target: TabTarget
   public let prompt: String
   public let state: DispatchRecordState
@@ -178,6 +182,8 @@ public struct TaskReadPayload: Codable, Sendable {
     case awaitingDecision = "awaiting_decision"
     case queueReason = "queue_reason"
     case stillHeld = "still_held"
+    case giverAgent = "giver_agent"
+    case holderAgent = "holder_agent"
   }
 
   public init(

@@ -16,6 +16,8 @@ public struct TaskGateReview: Codable, Sendable, Equatable {
 
   public struct Decision: Codable, Sendable, Equatable {
     public let actor: String
+    /// The agent in `actor`. Only an output has it. Absent when the person accepted the result.
+    public var actorAgent: AgentIdentity?
     public let member: String?
     public let reason: String?
     public let facts: TaskFacts
@@ -66,5 +68,12 @@ public struct TaskGateReview: Codable, Sendable, Equatable {
     if let acceptance { lines.append(acceptance.description) }
     if let summary { lines.append("Review summary:\n" + summary) }
     return lines.joined(separator: "\n")
+  }
+}
+
+extension TaskGateReview.Decision {
+  enum CodingKeys: String, CodingKey {
+    case actor, member, reason, facts
+    case actorAgent = "actor_agent"
   }
 }
