@@ -10,10 +10,11 @@ struct EmptyStateView: View {
   var body: some View {
     let shortcutDisplay = AppShortcuts.display(
       for: AppShortcuts.CommandID.openRepository, in: resolvedKeybindings)
+    let prompt = EmptyStatePrompt(hasProjects: store.state.hasSidebarProjects, shortcutDisplay: shortcutDisplay)
     ContentUnavailableView {
-      Label("Open a repository or folder", systemImage: "folder.badge.plus")
+      Label(prompt.title, systemImage: prompt.systemImage)
     } description: {
-      Text(promptText(shortcutDisplay: shortcutDisplay))
+      Text(prompt.message)
     } actions: {
       Button("Add...") {
         isAddChoicePresented = true
@@ -72,11 +73,32 @@ struct EmptyStateView: View {
       }
     }
   }
+}
 
-  private func promptText(shortcutDisplay: String?) -> String {
-    if let shortcutDisplay {
-      return String(localized: "Press \(shortcutDisplay) or click Add to add one. You can also drop folders here.")
+/// What the empty detail pane says. With projects in the sidebar, asking to open one would
+/// read as if they were gone.
+struct EmptyStatePrompt: Equatable {
+  let title: String
+  let message: String
+  let systemImage: String
+
+  init(hasProjects: Bool, shortcutDisplay: String?) {
+    if hasProjects {
+      title = String(localized: "No worktree or folder selected")
+      systemImage = "folder"
+      if let shortcutDisplay {
+        message = String(localized: "Select one in the sidebar, or press \(shortcutDisplay) to add another.")
+      } else {
+        message = String(localized: "Select one in the sidebar, or click Add to add another.")
+      }
+    } else {
+      title = String(localized: "Open a repository or folder")
+      systemImage = "folder.badge.plus"
+      if let shortcutDisplay {
+        message = String(localized: "Press \(shortcutDisplay) or click Add to add one. You can also drop folders here.")
+      } else {
+        message = String(localized: "Click Add to add one. You can also drop folders here.")
+      }
     }
-    return String(localized: "Click Add to add one. You can also drop folders here.")
   }
 }
