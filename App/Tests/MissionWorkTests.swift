@@ -76,8 +76,8 @@ struct MissionWorkTests {
       let line = try #require(lines.first { $0.hasPrefix(prefix) })
       return try runFixtureGit(line.dropFirst(prefix.count).split(separator: " ").map(String.init), in: repository.root)
     }
-    #expect(try output("To see the full change").contains("+resolution"))
-    #expect(try !output("To see each commit").contains("+resolution"))
+    #expect(try output("To see the full change since the Mission started").contains("+resolution"))
+    #expect(try !output("To see each commit since the Mission started").contains("+resolution"))
   }
 
   @Test func aStartThatLeftTheHistoryGivesNoList() async throws {
@@ -163,8 +163,8 @@ struct MissionWorkTests {
         Committed since the Mission started (start..one): 1 commit, 1 file, +2 -1.
           one Work from start
           a.txt +2 -1
-        To see the full change: git -C \(folder) diff start one
-        To see each commit: git -C \(folder) log -p start..one
+        To see the full change since the Mission started: git -C \(folder) diff start one
+        To see each commit since the Mission started: git -C \(folder) log -p start..one
         """), "\(notice)")
     #expect(!notice.contains("since the last result"))
 
@@ -174,8 +174,15 @@ struct MissionWorkTests {
     _ = try await team.report("Second", from: lead)
     facts = try #require(try await team.read(first.task, from: parent).facts)
     #expect(facts.sinceStart?.start == "start" && facts.sinceLastResult?.start == "one")
+    let second = try self.notice(of: "coordinator", in: team)
+    #expect(second.contains("Committed since the last result (one..two): 1 commit"))
     #expect(
-      try self.notice(of: "coordinator", in: team).contains("Committed since the last result (one..two): 1 commit"))
+      second.contains(
+        """
+        To see the full change since the Mission started: git -C \(folder) diff start two
+        To see the full change since the last result: git -C \(folder) diff one two
+        To see each commit since the Mission started: git -C \(folder) log -p start..two
+        """), "\(second)")
 
     // The next brief of the same Mission, also after a restart.
     try await team.decide(.accept, first.task, assignment: 2, submission: 2, from: parent)
@@ -239,7 +246,36 @@ struct MissionWorkTests {
 
     facts.sinceStart = .init(start: "s", end: "h", problem: .notAncestor)
     let text = facts.committedWork(worktree: "/w").joined(separator: "\n")
-    #expect(text.contains("The commit s is not in the history of HEAD") && !text.contains("git -C"))
+    #expect(text.contains("The commit s is not in the history of HEAD"))
+    #expect(text.hasSuffix("To find the commits of this Mission yourself: git -C /w log --stat -n 20 h"))
+    #expect(!text.contains(" diff ") && !text.contains("log -p"))
+  }
+
+  @Test func anEmptyRangeIsASentenceAndHasNoCommand() {
+    let empty = TaskCommitContent(commits: [], mergeCount: 0, files: [])
+    var facts = TaskFacts(head: "h", changedFiles: 1)
+    facts.sinceStart = .init(start: "h", end: "h", content: empty)
+    #expect(facts.committedWork(worktree: "/w") == ["Nothing was committed since the Mission started."])
+
+    facts.sinceStart = .init(start: "s", end: "h", problem: .unread)
+    facts.sinceLastResult = .init(start: "h", end: "h", content: empty)
+    #expect(
+      facts.committedWork(worktree: "/w") == [
+        "Committed since the Mission started: Prowl could not read the commits in time.",
+        "Nothing was committed since the last result.",
+        "To see the full change since the Mission started: git -C /w diff s h",
+        "To see each commit since the Mission started: git -C /w log -p s..h",
+      ])
+  }
+
+  @Test func withoutAStartTheCommandsSayThatTheyAreSinceTheLastResult() {
+    var facts = TaskFacts(head: "h", changedFiles: 0)
+    facts.sinceLastResult = .init(start: "l", end: "h", problem: .unread)
+    #expect(
+      facts.committedWork(worktree: "/w").suffix(2) == [
+        "To see the full change since the last result: git -C /w diff l h",
+        "To see each commit since the last result: git -C /w log -p l..h",
+      ])
   }
 
   private func notice(of agent: String, in team: MissionTeamFixture) throws -> String {
