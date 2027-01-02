@@ -10,6 +10,7 @@ struct NeedsYouSection: View {
   let isPinned: Bool
   /// Pins the popover, so it stays open while the person writes.
   let onEdit: () -> Void
+  @Environment(\.hasPaneOfNeedsYouItem) private var hasPane
 
   static let width: CGFloat = 400
 
@@ -30,6 +31,7 @@ struct NeedsYouSection: View {
           isConfirming: store.confirming.contains(item.version),
           isPinned: isPinned,
           isShown: store.shown == item.version,
+          hasPane: hasPane(item),
           onEdit: onEdit,
           canSend: { store.state.canSend($0, to: item) },
           onAnswer: { answer in
@@ -44,6 +46,11 @@ struct NeedsYouSection: View {
       }
     }
   }
+}
+
+extension EnvironmentValues {
+  /// Whether "Open Pane" has a pane to open. The live `TerminalClient` is only in the store, so a view cannot ask it.
+  @Entry var hasPaneOfNeedsYouItem: @MainActor (NeedsYouItem) -> Bool = { _ in true }
 }
 
 /// The results that nobody settled in time, closed at first. They give the bell no color (docs-ai 103.050).
@@ -96,6 +103,8 @@ private struct NeedsYouRow: View {
   let isPinned: Bool
   /// The person asked for this item in the Missions page, so the text must not go to the first one.
   let isShown: Bool
+  /// False when the pane of "Open Pane" is closed.
+  let hasPane: Bool
   let onEdit: () -> Void
   let canSend: (NeedsYouAnswer) -> Bool
   let onAnswer: (NeedsYouAnswer) -> Void
@@ -118,7 +127,8 @@ private struct NeedsYouRow: View {
           Button("Open Pane", systemImage: "arrow.up.forward.square", action: onOpenPane)
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
-            .help("Go to the pane of this agent")
+            .disabled(!hasPane)
+            .help(hasPane ? "Go to the pane of this agent" : "The pane is closed")
         }
       }
       Text(verbatim: item.text)
@@ -171,7 +181,8 @@ private struct NeedsYouRow: View {
       if item.isInPane {
         Button("Open Pane", action: onOpenPane)
           .buttonStyle(.borderedProminent)
-          .help("Go to the pane that waits for you")
+          .disabled(!hasPane)
+          .help(hasPane ? "Go to the pane that waits for you" : "The pane is closed")
           .accessibilityIdentifier("needs-you-open-pane")
       }
       ForEach(item.answers, id: \.self) { answer in

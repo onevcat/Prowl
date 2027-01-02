@@ -22,7 +22,7 @@ any state. Any caller can read.
       "needs_you": [
         { "kind": "approval", "id": "…", "member": "lead", "task": "…", "time": "2026-12-28T00:00:00.000Z" }
       ],
-      "worktree": { "id": "/path", "path": "/path/", "root": "/repo/", "branch": "fix-login" },
+      "worktree": { "id": "/path", "path": "/path/", "root": "/repo/", "branch": "fix-login", "start_commit": "…" },
       "parent": { "kind": "agent", "agent_id": "…" },
       "seats": [{ "name": "lead", "profile_id": "…" }],
       "members": [
@@ -66,7 +66,9 @@ any state. Any caller can read.
   The lead cannot answer it. When the prompt clears, the notice leaves the unread list. A read by ID
   returns `historical: true`. The lead does not receive a notice about its own pane. A failed turn
   shows a problem in the summary until a new turn starts or the pane closes.
-- `worktree.branch` is the branch at the start.
+- `worktree.branch` is the branch at the start. `worktree.start_commit` is HEAD before the lead started. For a new
+  worktree this is the commit where its branch starts. It is absent when Prowl could not read it, and for a Mission
+  from before Prowl recorded it.
 - `parent.kind` is `person` or `agent`. Only an agent has `agent_id`.
 - A member is `starting`, `live`, `unconfirmed`, `gone` or `dismissed`. An `unconfirmed` member has an open pane, but
   Prowl has not confirmed its session there, so it gets no task yet. `agent_id` is absent before the first launch, and
@@ -253,6 +255,10 @@ gets `DISPATCH_SOURCE_MISMATCH`. The events of the decision have the actor `pers
   assignment number, so an accept of the old report fails with `TASK_STALE_ASSIGNMENT`. A parent agent gets one
   inbox item of the kind `result_void`, which does not wake it. An open question about one more return of the brief
   is withdrawn.
+
+**The commits of the result.** The submission notice of a parent agent, and the facts of the brief in
+[`prowl task read`](agents-wait.md), name the committed work of the Mission. The rules are in
+[103.051](../../103-agent-teams/051-commits-of-a-result.md).
 
 ## `prowl mission report --kind question|progress --text <file or -> [--task <id>] [--approval]`
 

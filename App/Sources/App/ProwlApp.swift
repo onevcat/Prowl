@@ -948,6 +948,10 @@ struct ProwlApp: App {
         reachesOnlyProwl: { pane in
           terminalManager.activeWorktreeStates.contains { $0.surfaceView(for: pane)?.reachesOnlyProwl == true }
         },
+        headCommit: { worktree in
+          guard worktree.isGitCheckout, let url = worktree.location.localURL else { return nil }
+          return await MissionWorkReader().head(of: url)
+        },
         closer: makeMissionCloser(terminalManager) { [weak appStore] in appStore }),
       sessions: .init(
         resume: { await resume.resume($0, member: $1, context: $2) },
@@ -1424,6 +1428,7 @@ struct ProwlApp: App {
         }
         return reading
       },
+      work: { await MissionWorkReader().read($0, isOpen: $1) },
       flags: FeatureFlags.liveValue,
       missionCaller: { try? missionGuard.caller($0) },
       personText: { [weak terminalManager] in terminalManager?.personTextTime(in: $0) })

@@ -214,9 +214,8 @@ extension TerminalClient: DependencyKey {
 }
 
 extension TerminalClient {
-  /// The pane that needs the person, or the one of the agent when that pane is closed.
   @MainActor func pane(of item: NeedsYouItem) -> AgentPane? {
-    item.surfaceID.flatMap(openPane) ?? item.agentID.flatMap(agentPane)
+    item.pane(at: openPane, ofAgent: agentPane)
   }
 }
 

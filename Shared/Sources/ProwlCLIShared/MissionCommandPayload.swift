@@ -33,12 +33,20 @@ public struct MissionStatusWorktree: Codable, Sendable, Equatable {
   public let root: String
   /// The branch at the start of the Mission.
   public let branch: String
+  /// HEAD before the lead started. Nil for a Mission from before Prowl recorded it.
+  public let startCommit: String?
 
-  public init(id: String, path: String, root: String, branch: String) {
+  enum CodingKeys: String, CodingKey {
+    case id, path, root, branch
+    case startCommit = "start_commit"
+  }
+
+  public init(id: String, path: String, root: String, branch: String, startCommit: String? = nil) {
     self.id = id
     self.path = path
     self.root = root
     self.branch = branch
+    self.startCommit = startCommit
   }
 }
 

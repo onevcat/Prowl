@@ -68,6 +68,9 @@ nonisolated struct AgentDispatchBinding: Codable, Equatable, Sendable {
     var reportIssue: MissionReportIssue?
   }
 
+  /// The folder of the Mission, when the task is its brief.
+  var briefWorktree: String? { task?.isBrief == true ? target.worktree.path : nil }
+
   struct Move: Codable, Equatable, Sendable {
     let fromAssignment: Int
     let submission: Int?

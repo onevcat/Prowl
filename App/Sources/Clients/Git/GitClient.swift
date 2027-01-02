@@ -1,4 +1,5 @@
 import Foundation
+import ProwlCLIShared
 
 struct GitClient {
   private struct WorktreeSortEntry {
@@ -199,6 +200,49 @@ struct GitClient {
       !branch.isEmpty, branch != "(detached)"
     else { return .init(head: String(head), changedFiles: changes, branch: nil) }
     return .init(head: String(head), changedFiles: changes, branch: String(branch))
+  }
+
+  /// The commits that `end` has and `start` does not have, and the difference between the two.
+  nonisolated func commitRange(from start: String, to end: String, at url: URL) async throws -> TaskCommitRange {
+    let folder = ["-C", url.path(percentEncoded: false), "--no-optional-locks"]
+    // It has a line when `start` is not in the history of `end`. Git fails when a commit does not exist.
+    async let outside = runGit(
+      operation: .commitRange, arguments: folder + ["rev-list", "--max-count=1", start, "^\(end)", "--"])
+    async let log = runGit(
+      operation: .commitRange,
+      arguments: folder + [
+        "log", "--reverse", "--no-color", "--no-show-signature", "--format=%H%x1f%P%x1f%s", "\(start)..\(end)", "--",
+      ])
+    async let stat = runGit(
+      operation: .commitRange,
+      arguments: [
+        "-C", url.path(percentEncoded: false), "--no-optional-locks", "-c", "core.quotePath=false", "diff", "--numstat",
+        "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", "--ignore-submodules=none", start, end, "--",
+      ])
+    guard try await outside.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      return .init(start: start, end: end, problem: .notAncestor)
+    }
+    return .init(start: start, end: end, content: try await Self.rangeContent(log: log, stat: stat))
+  }
+
+  /// Git quotes a path with a control character. A subject can have one, and it goes to the pane of an agent.
+  nonisolated static func rangeContent(log: String, stat: String) -> TaskCommitContent {
+    // Swift reads a CR and the LF after it as one character.
+    let isLineEnd: (Character) -> Bool = { $0 == "\n" || $0 == "\r\n" }
+    var merges = 0
+    let commits = log.split(whereSeparator: isLineEnd).compactMap { line -> TaskCommitRange.Commit? in
+      let parts = line.split(separator: "\u{1f}", maxSplits: 2, omittingEmptySubsequences: false)
+      guard parts.count == 3 else { return nil }
+      if parts[1].contains(" ") { merges += 1 }
+      let subject = String(parts[2].unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) })
+      return .init(id: String(parts[0]), subject: String(subject.prefix(200)))
+    }
+    let files = stat.split(whereSeparator: isLineEnd).compactMap { line -> TaskCommitRange.File? in
+      let parts = line.split(separator: "\t", maxSplits: 2)
+      guard parts.count == 3 else { return nil }
+      return .init(path: String(parts[2]), added: Int(parts[0]), removed: Int(parts[1]))
+    }
+    return .init(commits: commits, mergeCount: merges, files: files)
   }
 
   /// A best-effort list of remotes is insufficient to establish uniqueness.

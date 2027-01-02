@@ -30,6 +30,11 @@ final class MissionTeamFixture {
   private let turnClock: any Clock<Duration>
   var currentFacts = TaskFacts()
   var samplesGit = true
+  /// HEAD of each worktree before a lead starts.
+  var startCommit: String?
+  /// The commits of each result, and what Prowl asked for.
+  var work: @Sendable (MissionWorkReader.Request) -> MissionWorkReader.Work = { _ in .init() }
+  private(set) var workRequests: [MissionWorkReader.Request] = []
   var duringSample: (TaskFactReader.CanExtend?) async -> Void = { _ in }
   var fault: Fault?
   var trustQuestion: FolderTrustQuestion?
@@ -411,6 +416,10 @@ final class MissionTeamFixture {
       },
       available: { [unowned self] in agentID($0.surfaceID) != nil },
       facts: { [unowned self] _, canExtend in await sample(canExtend) },
+      work: { [unowned self] request, _ in
+        workRequests.append(request)
+        return work(request)
+      },
       flags: flags, missionCaller: { try? missionGuard.caller($0) },
       personText: { [unowned self] in personText[$0] })
     self.taskHandler = taskHandler
@@ -454,7 +463,8 @@ final class MissionTeamFixture {
         trustQuestion: { [unowned self] _, _ in trustQuestion },
         assign: { await dispatch.assign($0, issue: $1) },
         report: { try await taskHandler.report($0, pane: $1, isForced: $2) },
-        reachesOnlyProwl: { [unowned self] _ in reachesOnlyProwl }, closer: closer, clock: turnClock),
+        reachesOnlyProwl: { [unowned self] _ in reachesOnlyProwl },
+        headCommit: { [unowned self] _ in startCommit }, closer: closer, clock: turnClock),
       sessions: .init(
         resume: { [unowned self] in
           _ = $2

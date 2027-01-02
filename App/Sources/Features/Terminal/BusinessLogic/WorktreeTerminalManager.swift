@@ -1273,11 +1273,10 @@ final class WorktreeTerminalManager {
     }
   }
 
+  func pane(of item: NeedsYouItem) -> AgentPane? { item.pane(at: pane(at:), ofAgent: pane(ofAgent:)) }
+
   func pane(ofAgent agentID: String) -> AgentPane? {
-    guard let store = agentDispatchStore.coordination else { return nil }
-    let pane =
-      store.inboxPane(for: agentID) ?? (try? store.agent(id: agentID)).flatMap { UUID(uuidString: $0.lastPane) }
-    return pane.flatMap(self.pane(at:))
+    agentDispatchStore.coordination?.lastPane(of: agentID).flatMap(pane(at:))
   }
 
   func pane(at surfaceID: UUID) -> AgentPane? {

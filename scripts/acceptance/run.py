@@ -3741,13 +3741,14 @@ class NewMissionReplay(GateReplay):
         self.ask(name, "Done", "mission", "report", "--kind", "result", "--task", self.ids[name],
                  "--assignment", assignment, "--summary", "-")
 
-    def finish(self, name, assignment, submit=None):
-        """The lead submits, and the coordinator accepts."""
+    def finish(self, name, assignment, submit=None, check=lambda: None):
+        """The lead submits, and the coordinator accepts after the check."""
         (submit or self.submit)(name, assignment)
         wait_for("The coordinator got no line about the result", lambda: [
             item for owner, item in self.inspect()[1] if owner == self.agent_ids["coordinator"]
             and item["kind"] == "submission" and item["task"]["id"] == self.ids[name]
             and item["state"] in ("delivered", "read")])
+        check()
         self.ask("coordinator", "", "task", "accept", self.ids[name], "--assignment", assignment, "--submission", "1")
 
     def fail_and_retry(self):
@@ -3788,7 +3789,8 @@ class NewMissionReplay(GateReplay):
         require("hello" not in branches, branches)
 
         first, second = self.start_team("one"), self.start_team("two")
-        self.finish("one", "1", self.submit_while_closed)
+        commit = self.commit(first)
+        self.finish("one", "1", self.submit_while_closed, lambda: self.check_commits("one", first, commit))
         question = self.ask_person()
         app.stop()
         app.start()
@@ -3819,6 +3821,39 @@ class NewMissionReplay(GateReplay):
         self.app.send_control(pane, "end")
         self.last_send["coordinator"] = time.monotonic()
         self.state("coordinator", "done")
+
+    def commit(self, mission):
+        """The lead commits one file and leaves one without a commit."""
+        status, = self.app.run("mission", "status", mission)["missions"]
+        tree = Path(status["worktree"]["path"])
+        git = ["git", "-C", tree, "-c", "user.name=Stub", "-c", "user.email=test@example.invalid"]
+        (tree / "hello.txt").write_text("Hello\n")
+        subprocess.run([*git, "add", "hello.txt"], check=True, env=self.app.env)
+        subprocess.run([*git, "commit", "-qm", "Say hello"], check=True, env=self.app.env)
+        (tree / "draft.txt").write_text("Later\n")
+        return subprocess.check_output([*git, "rev-parse", "HEAD"], text=True, env=self.app.env).strip()
+
+    def check_commits(self, name, mission, commit):
+        """The result names the commits since the start of the Mission (docs-ai 103.051)."""
+        status, = self.app.run("mission", "status", mission)["missions"]
+        start = subprocess.check_output(
+            ["git", "-C", self.repos[name], "rev-parse", "main"], text=True, env=self.app.env).strip()
+        require(status["worktree"]["start_commit"] == start, status)
+        facts = self.command("coordinator", ["prowl", "task", "read", self.ids[name]])["facts"]
+        # Git sampling is bounded. A slow machine can lose the lists, but not the two commits.
+        if "head" not in facts:
+            return
+        since = facts["since_start"]
+        require((since["start"], since["end"], "since_last_result" in facts) == (start, commit, False), facts)
+        if since.get("problem") != "unread":
+            require(since["commits"] == [{"id": commit, "subject": "Say hello"}]
+                    and since["files"] == [{"path": "hello.txt", "added": 1, "removed": 0}], facts)
+        require(facts.get("changed_files", 1) == 1, facts)
+        item, = [item for owner, item in self.inspect()[1] if owner == self.agent_ids["coordinator"]
+                 and item["kind"] == "submission" and item["task"]["id"] == self.ids[name]]
+        body = self.command("coordinator", ["prowl", "inbox", "read", item["id"]])["body"]
+        require(f"diff {start} {commit}" in body and f"log -p {start}..{commit}" in body, body)
+        (self.app.logs / "commits.txt").write_text(json.dumps(facts, indent=2) + "\n\n" + body)
 
     def ask_person(self):
         """The first Mission ended and the second one runs. The question is the only reminder of this turn."""
