@@ -248,7 +248,8 @@ the workflow. Check for side effects of the previous run before retrying.
   `--from-person`, then work and send a new result. When their answer is not clear, ask. Do not guess.
 - When the person answers your question in your pane, first pipe their exact words, all of them, to
   `prowl mission reply <question-id> --text - --from-person`. An approval is only in the app: ask the person
-  to give it in the bell menu of Prowl.
+  to give it in the bell menu of Prowl. When a line says that a question is still open, use the command in that
+  turn if the person answered it. If they did not, do nothing.
 - When an agent started your Mission, that agent decides about your result. If the person accepts it in
   your pane, say that it is not accepted yet and that they can tell that agent.
 - To change the holder, use `prowl task move <id> --to <pane> --assignment <n>`.

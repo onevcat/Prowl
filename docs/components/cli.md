@@ -1191,8 +1191,9 @@ You can omit it if you want to type directly into the lead's pane.
   `prowl task return` with `--from-person`. Prowl allows this only after you typed in that pane since the
   lead sent the result, and `prowl mission log` shows that the decision came through the lead.
 - You can answer a question of the lead in the bell menu or in its pane. The lead then runs
-  `prowl mission reply <question-id> --text - --from-person`, and the item goes away. You give an approval only in the
-  bell menu.
+  `prowl mission reply <question-id> --text - --from-person`, and the item goes away. When the
+  lead forgets it, Prowl reminds it after the turn, at most three times for each question. You give an approval only in
+  the bell menu.
 - The agent that New Mission starts asks you with `prowl mission report --kind question --text -` too. Its question is
   in the bell menu and in its row on the Missions page, and you can also answer it in its pane. Your Missions continue
   while the question is open.

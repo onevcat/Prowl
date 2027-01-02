@@ -116,6 +116,7 @@ final class WorktreeTerminalManager {
     agentRecords.tasks = agentDispatchStore
     heldMessages.awaitingRecovery = { [weak agentRecords] in agentRecords?.awaitingRecovery(in: $0) == true }
     heldMessages.isResuming = { [weak agentRecords] in agentRecords?.isResuming($0) == true }
+    heldMessages.answers = answerInput()
     agentRecords.rosterAgent = { [weak agentObservationStore] in
       agentObservationStore?.snapshot(surfaceID: $0)?.agent?.agent
     }
@@ -780,7 +781,9 @@ final class WorktreeTerminalManager {
         session: hook.sessionID, id: hook.turnID, hookStartedAt: startedAt,
         hasBackgroundWork: hook.hasBackgroundWork == true),
       end: hook.reportsFailure ? .failed : .finished)
-    if isNew { state(ofSurface: surfaceID)?.turnAuthors[surfaceID]?.hookEndedTurn(startedAt: startedAt) }
+    guard isNew, let state = state(ofSurface: surfaceID) else { return }
+    state.turnAuthors[surfaceID]?.hookEndedTurn(startedAt: startedAt)
+    state.answerHandOvers[surfaceID]?.hookEndedTurn(startedAt: startedAt)
   }
 
   /// Reconciles the surface's evidence epoch with the agent generation and session the
@@ -827,6 +830,8 @@ final class WorktreeTerminalManager {
   private func configureDispatchEvidence() {
     agentObservationStore.onEvidenceInvalidated = { [weak self] surfaceID, epoch in
       self?.agentDispatchStore.invalidateEvidence(surfaceID: surfaceID, evidenceEpoch: epoch)
+      // A different session or process did not see the text of the person.
+      self?.state(ofSurface: surfaceID)?.answerHandOvers.removeValue(forKey: surfaceID)
     }
     agentDispatchStore.refreshEvidence = { [weak self] surfaceID in
       _ = self?.refreshEvidenceEpoch(surfaceID: surfaceID)
@@ -1112,6 +1117,27 @@ final class WorktreeTerminalManager {
   /// The time of the last text of the person that the present turn of the pane can answer.
   func personTextTime(in surfaceID: UUID) -> Date? {
     activeWorktreeStates.lazy.compactMap { $0.turnAuthors[surfaceID]?.textTime }.first
+  }
+
+  /// The line about this question started the present turn of the pane.
+  func canPassOnAnswer(to question: String, in surfaceID: UUID) -> Bool {
+    refreshEvidenceEpoch(surfaceID: surfaceID)
+    return state(ofSurface: surfaceID)?.answerHandOvers[surfaceID]?.permits(question) == true
+  }
+
+  private func answerInput() -> HeldMessageQueue.AnswerInput {
+    .init(
+      takeText: { [weak self] pane, hookStartedAt in
+        self?.refreshEvidenceEpoch(surfaceID: pane)
+        return self?.state(ofSurface: pane)?.answerHandOvers[pane]?.takeText(hookStartedAt: hookStartedAt)
+      },
+      isQueued: { [weak self] pane, text in
+        self?.refreshEvidenceEpoch(surfaceID: pane)
+        return self?.state(ofSurface: pane)?.answerHandOvers[pane]?.isQueued(text) == true
+      },
+      reminded: { [weak self] pane, questions in
+        self?.state(ofSurface: pane)?.noteAnswerReminder(of: questions, surfaceID: pane)
+      })
   }
 
   /// The coordinator's current resolution for readiness (docs-ai 079): the reducer

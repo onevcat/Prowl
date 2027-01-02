@@ -377,6 +377,7 @@ final class WorktreeTerminalState {
   var lastKeyInputTimeBySurface: [UUID: ContinuousClock.Instant] = [:]
   /// Who gave each pane its present work (docs-ai 103.039).
   var turnAuthors: [UUID: PaneTurnAuthor] = [:]
+  var answerHandOvers: [UUID: AnswerHandOver] = [:]
   var missionPrompts: [UUID: MissionPromptReminder] = [:]
   var askingTurns: [UUID: MissionAskingTurn] = [:]
   var onPersonInput: ((UUID) -> Void)?

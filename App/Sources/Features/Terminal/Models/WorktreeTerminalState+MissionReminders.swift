@@ -58,14 +58,23 @@ extension WorktreeTerminalState {
     guard hadText || isResting else { return }
     // The person waits for the end of this turn now.
     askingTurns.removeValue(forKey: surfaceID)
-    turnAuthors[surfaceID, default: .init()].personSubmitted(isResting: isResting, textTime: hadText ? .now : nil)
+    let textTime = hadText ? Date.now : nil
+    turnAuthors[surfaceID, default: .init()].personSubmitted(isResting: isResting, textTime: textTime)
+    answerHandOvers[surfaceID, default: .init()].personSubmitted(textTime: textTime)
   }
 
   func noteDelivery(surfaceID: UUID) {
+    answerHandOvers[surfaceID]?.delivered()
     let isResting = isAgentResting(surfaceID)
     // A delivery in a turn of an unknown author does not tell who started that turn.
     guard isResting || turnAuthors[surfaceID] != nil else { return }
     turnAuthors[surfaceID, default: .init()].delivered(isResting: isResting)
+  }
+
+  /// Prowl pressed Enter for the line about these questions, so this is after `noteDelivery`.
+  func noteAnswerReminder(of questions: [String], surfaceID: UUID) {
+    turnAuthors[surfaceID]?.endText()
+    answerHandOvers[surfaceID, default: .init()].reminded(of: Set(questions))
   }
 
   private func isAgentResting(_ surfaceID: UUID) -> Bool {

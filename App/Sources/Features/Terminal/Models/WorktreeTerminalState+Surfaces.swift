@@ -953,6 +953,7 @@ extension WorktreeTerminalState {
     forgetRemoteLaunch(surfaceID: surfaceID)
     surfaceRunningStartedAtById.removeValue(forKey: surfaceID)
     turnAuthors.removeValue(forKey: surfaceID)
+    answerHandOvers.removeValue(forKey: surfaceID)
     missionPrompts.removeValue(forKey: surfaceID)
     askingTurns.removeValue(forKey: surfaceID)
     autoCloseSurfaceIds.remove(surfaceID)

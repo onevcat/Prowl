@@ -93,6 +93,10 @@ final class CoordinationStore {
     /// The agent started a moment ago, so its pane can have no detected agent yet.
     var waitsForAgent = false
     var recovery: AgentRecovery?
+    var answers: AnswerReminder?
+
+    /// The other lines for an agent are not in its inbox.
+    var isInboxPointer: Bool { recipient != nil && recovery == nil && answers == nil }
   }
 
   /// How a held message leaves the store. A dropped message is never delivered; the event's

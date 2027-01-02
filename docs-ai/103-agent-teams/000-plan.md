@@ -898,6 +898,8 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
+- 2027-01-02 — [A forgotten answer](042-decision-through-lead.md#a-forgotten-answer). Prowl reminds an agent of an open
+  question after the person typed in its pane. Only the turn of this line can still pass the answer on.
 - 2026-12-30 — [The Missions page and the coordinator](045-missions-sidebar-and-coordinator.md). The sidebar gets a page
   for all Missions, and the rows below the worktrees go away. **New Mission** takes one text, and a coordinator splits it
   into Missions. From the acceptance of release 2 by onevcat.

@@ -204,9 +204,13 @@ extension WorktreeTerminalState {
   func commitAgentState(_ next: PaneAgentState, previous: PaneAgentState, surfaceID: UUID, tabId: TerminalTabID) {
     guard next != previous else { return }
     surfaceAgentStates[surfaceID] = next
-    if previous.isBusy, !next.isBusy { turnAuthors[surfaceID]?.turnEnded() }
+    if previous.isBusy, !next.isBusy {
+      turnAuthors[surfaceID]?.turnEnded()
+      answerHandOvers[surfaceID]?.turnEnded()
+    }
     if !previous.isBusy, next.isBusy {
       askingTurns.removeValue(forKey: surfaceID)
+      answerHandOvers[surfaceID]?.turnStarted(isTextOver: turnAuthors[surfaceID]?.textTime == nil)
       if turnAuthors[surfaceID]?.isUnknownInNextTurn == true { turnAuthors.removeValue(forKey: surfaceID) }
       turnAuthors[surfaceID]?.turnStarted()
     }

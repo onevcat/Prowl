@@ -51,7 +51,7 @@ private final class MissionTracePlayer {
   static let silentSteps: Set = [
     "type", "end", "ask", "reply", "forward", "message", "read", "refused", "refuse-accept", "stale", "abandon",
     "self-accept", "self-answer", "think", "wait-day", "limit", "allow", "refuse", "shell", "other", "workflow", "fill",
-    "refuse-close", "archive",
+    "refuse-close", "archive", "remind",
     "tell", "stays", "paused-child", "permission", "prompt-again", "stranger",
   ]
 
@@ -343,6 +343,8 @@ private final class MissionTracePlayer {
     case "archive":
       // The guard of the worktree asks for the open Missions.
       #expect(try team.store.openMissions().isEmpty)
+    // `AnswerReminderTests` has the rules, because this fixture has no panes.
+    case "remind": break
     case "self-accept", "think":
       if step[0] == "think" { team.personText = [:] }
       let (id, task) = (try #require(ids[step[1]]), try #require(tasks[step[1]]))
