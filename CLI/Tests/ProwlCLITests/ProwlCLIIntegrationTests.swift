@@ -1531,7 +1531,7 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     XCTAssertEqual(result.exitCode, 0)
     let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
     guard case .mission(.status("m1")) = envelope.command else { return XCTFail("Expected mission.status") }
-    XCTAssertTrue(result.stdout.contains("lead: live, pane x"), result.stdout)
+    XCTAssertTrue(result.stdout.contains("lead: live, agent a, pane x"), result.stdout)
   }
 
   func testMissionLogReportsThatMissionsAreOff() throws {

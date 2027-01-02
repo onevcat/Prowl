@@ -709,12 +709,13 @@ enum OutputRenderer {
     return readableText(text)
   }
 
-  /// Names the agent of a field in one form. Empty when the field has all that is known.
+  /// The name and the IDs of the agent that the field does not have, always in this order.
   private static func note(_ agent: AgentIdentity?, after field: String) -> String {
-    guard let agent, agent.name != nil || ![agent.agentID, agent.paneID].compactMap(\.self).allSatisfy(field.contains)
-    else { return "" }
-    let parts = [agent.name, agent.agentID.map { "agent " + $0 }, agent.paneID.map { "pane " + $0 }]
-    return " (\(parts.compactMap(\.self).joined(separator: ", ")))"
+    func missing(_ kind: String, _ id: String?) -> String? {
+      id.flatMap { field.contains($0) ? nil : "\(kind) \($0)" }
+    }
+    let parts = [agent?.name, missing("agent", agent?.agentID), missing("pane", agent?.paneID)].compactMap(\.self)
+    return parts.isEmpty ? "" : " (\(parts.joined(separator: ", ")))"
   }
 
   static func inboxText(_ payload: InboxListPayload) -> String {
@@ -806,7 +807,8 @@ enum OutputRenderer {
       }
       lines.append("  seats: \(mission.seats.map { seat in seat.name + (seat.gate.map { " (gate: \($0))" } ?? "") }.joined(separator: ", "))")
       lines += mission.members.map { member in
-        "  \(member.name): \(member.state.rawValue)" + (member.paneID.map { ", pane " + $0 } ?? "")
+        "  \(member.name): \(member.state.rawValue)" + (member.agentID.map { ", agent " + $0 } ?? "")
+          + (member.paneID.map { ", pane " + $0 } ?? "")
       }
       lines += mission.workflowPanes.map { pane in
         "  workflow role \(pane.role): \(pane.state.rawValue)" + (pane.paneID.map { ", pane " + $0 } ?? "")

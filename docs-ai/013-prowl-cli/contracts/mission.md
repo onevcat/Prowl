@@ -102,8 +102,10 @@ and in an object next to the older field: `giver_agent` and `holder_agent` of a 
 of `acceptance`, and `sender_agent` of an inbox item. The object is absent for the person and for Prowl.
 An agent without a record, and a command from a shell, have only `pane_id`.
 
-The text output of `mission status`, `task read` and `mission log` adds them after the parent, the giver and the actor,
-in this order and with complete IDs: `(Coordinator, agent <agent ID>, pane <pane ID>)`.
+The text output of `mission status`, `task read` and `mission log` adds what the line does not have after the parent, the
+giver and the actor, always in the order name, agent, pane and with complete IDs. For example
+`parent: agent <agent ID> (Coordinator, pane <pane ID>)` and `pane:<pane ID> (Coordinator, agent <agent ID>)`. A member
+has `lead: live, agent <agent ID>, pane <pane ID>`.
 
 ## `prowl mission log <mission> [--after <sequence>] [--limit <count>]`
 

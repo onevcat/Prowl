@@ -404,7 +404,7 @@ final class MissionCommandTests: XCTestCase {
         worktree: /w (started on main)
         parent: agent a9
         seats: lead, dev
-        lead: live, pane p1
+        lead: live, agent a1, pane p1
         dev-1: starting
         workflow role reviewer: live, pane p2, run r1, started by dev-1
         workflow role reviewer: starting, run r2
@@ -437,28 +437,31 @@ final class MissionCommandTests: XCTestCase {
     XCTAssertEqual(OutputRenderer.missionLogText(.init(id: "m1", events: [], next: nil)), "No events.")
   }
 
-  func testTheTextNamesTheAgentsInOneForm() {
-    let note = " (Coordinator, agent a9, pane p9)"
+  func testTheTextAddsWhatTheLineDoesNotHave() {
     var mission = mission(parent: "a9", identity: root)
     XCTAssertTrue(
-      OutputRenderer.missionStatusText(.init(missions: [mission])).contains("\n  parent: agent a9\(note)\n"))
+      OutputRenderer.missionStatusText(.init(missions: [mission])).contains(
+        "\n  parent: agent a9 (Coordinator, pane p9)\n"))
     mission = self.mission(parent: "a9", identity: .init(agentID: "a9", name: "Coordinator"), isGone: true)
     XCTAssertTrue(
       OutputRenderer.missionStatusText(.init(missions: [mission]))
-        .contains("\n  parent: agent a9 (Coordinator, agent a9)\n"))
+        .contains("\n  parent: agent a9 (Coordinator)\n"))
     var task = TaskReadPayload(
       id: "t1", assignment: 1, giver: "pane:p9", target: target, prompt: "Do it", state: .interrupted)
     task.viewer = .holder
     task.giverAgent = root
     XCTAssertTrue(
       OutputRenderer.taskReadText(task).hasPrefix(
-        "Task t1 (interrupted), assignment 1, from pane:p9\(note) Do not start this task.\n"))
+        "Task t1 (interrupted), assignment 1, from pane:p9 (Coordinator, agent a9) Do not start this task.\n"))
+    // The giver of a settled task can be in a new pane.
+    task.giverAgent = .init(agentID: "a9", paneID: "p10", name: "Coordinator")
+    XCTAssertTrue(OutputRenderer.taskReadText(task).contains("from pane:p9 (Coordinator, agent a9, pane p10) Do not"))
     func event(_ agent: AgentIdentity?) -> String {
       let event = MissionLogEvent(
         sequence: 1, time: "T", actor: "pane:p9", actorAgent: agent, kind: "mission.registered", member: nil)
       return OutputRenderer.missionLogText(.init(id: "m1", events: [event], next: nil))
     }
-    XCTAssertEqual(event(root), "1  T  mission.registered  pane:p9\(note)")
+    XCTAssertEqual(event(root), "1  T  mission.registered  pane:p9 (Coordinator, agent a9)")
     // The actor has the pane already.
     XCTAssertEqual(event(.init(paneID: "p9")), "1  T  mission.registered  pane:p9")
   }

@@ -361,9 +361,11 @@ have only `pane_id`.
 | `inbox`, `inbox read` | `sender_agent`, next to `sender_agent_id` |
 
 The object is absent when the person or Prowl acted. The text of `mission status`, `mission log` and
-`task read` shows the same after the parent, the actor and the giver:
-`(Coordinator, agent <agent ID>, pane <pane ID>)`. The name of a member in its team, for example
-`lead`, is a different name: `mission status` has it in `members[].name`, with its agent and pane.
+`task read` adds what the line does not have after the parent, the actor and the giver, in the order
+name, agent, pane: `parent: agent <agent ID> (Coordinator, pane <pane ID>)` or
+`pane:<pane ID> (Coordinator, agent <agent ID>)`. The name of a member in its team, for example
+`lead`, is a different name: `mission status` has it in `members[].name`, with its agent and pane. The
+text has `lead: live, agent <agent ID>, pane <pane ID>`.
 
 The log keeps the pane of an event, and no agent ID, and Prowl knows only the last pane of an
 agent. Events from before an agent resumed in a new pane have only `pane_id`.
