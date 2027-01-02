@@ -100,6 +100,7 @@ struct ToolbarNotificationsPopoverView: View {
                     .lineLimit(2)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
               }
               .buttonStyle(.plain)
               .help(
