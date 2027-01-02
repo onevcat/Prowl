@@ -44,3 +44,15 @@ so a missing file does not block it.
 A version 11 reader rejects a version 12 database. Before trying a newer build, quit Prowl and copy the
 complete data directory, including the body files. To return to the previous build, quit the newer build and
 open the previous copy with the previous build. Changes made after the copy stay in the newer directory.
+
+## Reading a timeline
+
+A Mission can fail before a task exists. Even when the launch succeeds, a later brief belongs to different
+work. Keep an independent copy of the first brief with the registration of a Mission by a coordinator.
+Stage its file before committing the event and remove it on rollback. A registration without a recoverable
+copy carries `missingBrief` on read. Neither a later task nor another launch with the same ID supplies it.
+
+Use the event owner for access and the actor snapshot for display. A person can read all histories. A
+coordinator in its own pane can read only its own history. Neither a pane that an agent created nor an
+unidentified caller speaks for the person. Listing coordinators applies the same restriction. Read the
+files directly, without acknowledging inbox items. An unavailable file affects only its event.

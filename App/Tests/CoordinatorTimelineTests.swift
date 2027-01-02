@@ -1,0 +1,229 @@
+import Foundation
+import ProwlCLIShared
+import Testing
+
+@testable import Prowl
+
+@MainActor
+struct CoordinatorTimelineTests {
+  @Test func aFailedLaunchAndItsReplacementKeepTheirOwnBriefs() async throws {
+    let team = try MissionTeamFixture()
+    let parent = try team.openAgent("root")
+    let request = team.request(brief: "First")
+    team.fault = .launch
+    #expect(await team.run(.start(request), from: parent).error != nil)
+    team.fault = nil
+    let retry = MissionStartInput(id: request.id, seats: request.seats, brief: "Second")
+    let result = try await team.run(.start(retry), from: parent).get(MissionStartPayload.self)
+    let brief = try #require(result.brief)
+    let lead = try team.pane(of: "lead", in: request.id)
+    _ = try await team.report("Done", from: lead)
+    try await team.decide(.accept, brief, assignment: 1, submission: 1, from: parent)
+    let more = MissionAssignInput(target: "lead", mission: request.id, prompt: "Third")
+    _ = try await team.run(.assign(more), from: parent).get(MissionAssignPayload.self)
+    let files = try team.store.database.run(
+      """
+      SELECT coalesce(json_extract(h.detail, '$.brief'), '') FROM coordinator_events h JOIN events e USING(sequence)
+      WHERE e.kind = 'mission.registered' AND e.record_id = ? ORDER BY sequence
+      """, [request.id]
+    ).map { $0[0] }
+    #expect(try files.map(team.store.readBody) == ["First", "Second"])
+    let index = try await team.run(.timeline(.init(agentID: "root")), from: parent).get(MissionTimelinePayload.self)
+    let entries = try #require(index.coordinators)
+    #expect(entries.count == 2)
+    var starts: [String] = []
+    for entry in entries {
+      let page = try await team.run(.timeline(.init(coordinatorID: entry.coordinatorID)), from: parent)
+        .get(MissionTimelinePayload.self)
+      starts += (page.events ?? []).filter { $0.kind == "mission.registered" }.compactMap(\.text)
+    }
+    #expect(starts == ["First", "Second"])
+    #expect(try !files.contains(team.store.dispatch(id: brief)?.binding?.task?.body ?? ""))
+  }
+
+  @Test func aRefusedRegistrationDiscardsBothStagedFiles() async throws {
+    let team = try MissionTeamFixture()
+    let parent = try team.openAgent("root")
+    let directory = team.root.appending(path: "state/coordination-bodies")
+    let before = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+    try team.store.database.run(
+      """
+      CREATE TRIGGER reject_brief BEFORE INSERT ON coordinator_events
+      WHEN json_extract(NEW.detail, '$.brief') IS NOT NULL
+      BEGIN SELECT raise(ABORT, 'registration refused'); END
+      """)
+    let request = team.request(protocolText: "Instructions")
+    #expect(await team.run(.start(request), from: parent).error != nil)
+    #expect(try team.store.mission(id: request.id) == nil)
+    #expect(try team.store.database.run("SELECT * FROM coordinator_events").isEmpty)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == before)
+  }
+
+  @Test func requestsPageAcrossRetriesAndADeletedFileOnlyAffectsOneRow() async throws {
+    let team = try MissionTeamFixture()
+    let store = team.store
+    let id = try store.registerCoordinator(.init(text: "First", profileID: "p")).id
+    try store.failCoordinator(id, .ended)
+    _ = try store.retryCoordinator(id, with: .init(text: "Second", profileID: "p"))
+    try store.failCoordinator(id, .quit)
+    try store.removeCoordinator(id)
+    let file = try #require(
+      try store.database.run(
+        "SELECT json_extract(detail, '$.request') FROM coordinator_events WHERE sequence = 1"
+      ).first?.first)
+    store.removeBody(file)
+    let index = try await team.run(.timeline(.init()), from: team.person).get(MissionTimelinePayload.self)
+    #expect(index.coordinators?.map(\.coordinatorID) == [id])
+    #expect(index.next == nil)
+    let page = try await team.run(.timeline(.init(coordinatorID: id, limit: 2)), from: team.person)
+      .get(MissionTimelinePayload.self)
+    let next = try #require(page.next)
+    let rest = try await team.run(.timeline(.init(coordinatorID: id, after: next, limit: 3)), from: team.person)
+      .get(MissionTimelinePayload.self)
+    #expect(rest.next == nil)
+    let events = (page.events ?? []) + (rest.events ?? [])
+    #expect(events.map(\.sequence) == [1, 2, 3, 4, 5])
+    #expect(events.first?.textUnavailable == true)
+    #expect(events.compactMap(\.text) == ["Second"])
+    #expect(events.compactMap(\.reason) == ["ended", "quit"])
+  }
+
+  @Test func anAgentCanOnlyReadItsOwnHistoryInItsOwnPane() async throws {
+    let team = try MissionTeamFixture()
+    let pane = try team.openAgent("a")
+    let other = try team.openAgent("b")
+    let shell = team.openShell(by: pane)
+    let mission = try await team.start(from: pane).mission.id
+    let hidden = try team.store.registerCoordinator(.init(text: "Secret", profileID: "p")).id
+    let visible = try #require(try team.store.mission(id: mission)?.parentMissionID)
+    let index = try await team.run(.timeline(.init()), from: pane).get(MissionTimelinePayload.self)
+    #expect(index.coordinators?.map(\.coordinatorID) == [visible])
+    for caller in [nil, other, shell, try team.pane(of: "lead", in: mission)] {
+      let result = await team.run(.timeline(.init(coordinatorID: visible)), from: caller)
+      #expect(result.error?.code == CLIErrorCode.missionNotPermitted)
+      #expect(result.data == nil)
+    }
+    for input in [MissionTimelineInput(coordinatorID: hidden), .init(agentID: "b")] {
+      #expect(await team.run(.timeline(input), from: pane).error?.code == CLIErrorCode.missionNotPermitted)
+    }
+    let own = try await team.run(.timeline(.init(agentID: "a")), from: pane).get(MissionTimelinePayload.self)
+    #expect(own.coordinatorID == visible)
+    #expect(own.events?.compactMap(\.text) == ["Ship it"])
+    #expect(own.events?.filter { $0.noRequest == true }.count == 1)
+  }
+
+  @Test func answersStayUnreadAndTheActorSurvivesAChangeOfPane() async throws {
+    let team = try MissionTeamFixture()
+    let launcher = try #require(team.coordinators)
+    let row = try await launcher.start(.init(text: "Request", profileID: team.profile.id.uuidString))
+    let pane = try #require(team.openPanes.last)
+    try team.startSession(in: pane)
+    let agent = try #require(team.agentID(pane))
+    let input = MissionMessageInput(kind: .question, approval: false, text: "Which color?")
+    let result = try await team.run(.message(input), from: pane).get(MissionMessagePayload.self)
+    let question = try #require(result.question?.id)
+    let list = NeedsYouList(store: team.store, clock: team.clock)
+    #expect(await list.answer(.text(question: question, "Blue")) == nil)
+    team.close(pane)
+    let replacement = try team.resumeOutside(agent)
+    let before = try team.store.unreadInbox(for: agent).map(\.id)
+    let last = try team.store.lastEvent()
+    let page = try await team.run(.timeline(.init(coordinatorID: row.id)), from: replacement)
+      .get(MissionTimelinePayload.self)
+    let events = try #require(page.events)
+    let pair = events.filter { $0.questionID == question }
+    #expect(pair.compactMap(\.text) == ["Which color?", "Blue"])
+    #expect(pair.first?.actorAgent?.paneID == pane.uuidString)
+    #expect(pair.first?.actorAgent?.agentID == agent)
+    #expect(pair.last?.actorAgent == nil)
+    #expect(pair.last?.actor == "person")
+    #expect(pair.last?.replyID != nil)
+    #expect(before.contains(pair.last?.replyID ?? ""))
+    #expect(try team.store.unreadInbox(for: agent).map(\.id) == before)
+    #expect(try team.store.lastEvent() == last)
+  }
+
+  @Test func aHandoverDoesNotGrantTheNewParentTheOriginalBrief() async throws {
+    let team = try MissionTeamFixture()
+    let first = try team.openAgent("a")
+    let id = try await team.start(from: first, brief: "Private brief").mission.id
+    let original = try #require(try team.store.mission(id: id)?.parentMissionID)
+    team.close(first)
+    let second = try team.openAgent("b")
+    try team.dispatches.adoptMission(id, by: "b", actor: "person")
+    let incoming = try await team.run(.timeline(.init(agentID: "b")), from: second).get(MissionTimelinePayload.self)
+    let change = try #require(incoming.events?.first { $0.kind == "mission.adopted" })
+    #expect(change.direction == "in" && change.otherAgentID == "a")
+    #expect(change.missionName != nil && change.missionID == id)
+    #expect(incoming.events?.compactMap(\.text).isEmpty == true)
+    #expect(
+      await team.run(.timeline(.init(coordinatorID: original)), from: second).error?.code
+        == CLIErrorCode.missionNotPermitted)
+    team.close(second)
+    let resumed = try team.resumeOutside("a")
+    try team.dispatches.adoptMission(id, by: "a", actor: "person")
+    let history = try await team.run(.timeline(.init(coordinatorID: original)), from: resumed)
+      .get(MissionTimelinePayload.self)
+    #expect(history.events?.compactMap(\.direction) == ["out", "in"])
+    #expect(history.events?.compactMap(\.text) == ["Private brief"])
+    let page = try await team.run(.timeline(.init(limit: 1)), from: team.person).get(MissionTimelinePayload.self)
+    let next = try #require(page.next)
+    let rest = try await team.run(.timeline(.init(after: next, limit: 1)), from: team.person)
+      .get(MissionTimelinePayload.self)
+    #expect(rest.next == nil)
+    #expect(page.coordinators?.first?.coordinatorID == original)
+    #expect(rest.coordinators?.first?.coordinatorID == incoming.coordinatorID)
+  }
+
+  @Test func aLegacyRegistrationCannotBorrowTheLatestBriefOrPane() async throws {
+    let team = try MissionTeamFixture()
+    let parent = try team.openAgent("a")
+    let id = try await team.start(from: parent).mission.id
+    try team.store.database.run(
+      """
+      UPDATE coordinator_events SET detail = json_remove(detail, '$.brief')
+      WHERE sequence IN (SELECT sequence FROM events WHERE record_id = ? AND kind = 'mission.registered')
+      """, [id])
+    try team.store.database.run("UPDATE events SET actor_agent = '' WHERE kind = 'mission.registered'")
+    let page = try await team.run(.timeline(.init(agentID: "a")), from: team.person).get(MissionTimelinePayload.self)
+    let start = try #require(page.events?.first { $0.kind == "mission.registered" })
+    #expect(start.text == nil && start.missingBrief == true)
+    #expect(start.actorAgent == AgentIdentity(paneID: parent.uuidString))
+  }
+
+  @Test func aLargeRequestEndsThePageBeforeTheNextBody() async throws {
+    let team = try MissionTeamFixture()
+    let store = team.store
+    let text = String(repeating: "a", count: WorkflowSizeLimits.contentPage)
+    let row = try store.registerCoordinator(.init(text: text, profileID: "p"))
+    try store.failCoordinator(row.id, .ended)
+    _ = try store.retryCoordinator(row.id, with: .init(text: "Next", profileID: "p"))
+    let page = try await team.run(.timeline(.init(coordinatorID: row.id)), from: team.person)
+      .get(MissionTimelinePayload.self)
+    let cursor = try #require(page.next)
+    #expect(page.events?.first?.text?.utf8.count == text.utf8.count)
+    #expect(cursor == page.events?.last?.sequence)
+    let rest = try await team.run(.timeline(.init(coordinatorID: row.id, after: cursor)), from: team.person)
+      .get(MissionTimelinePayload.self)
+    #expect(rest.events?.compactMap(\.text) == ["Next"])
+    #expect(rest.next == nil)
+  }
+
+  @Test func anOldBindingDoesNotGiveAccessToTheNextRequest() async throws {
+    let team = try MissionTeamFixture()
+    let pane = try team.openAgent("previous", sessionID: nil)
+    let store = team.store
+    let id = try store.registerCoordinator(.init(text: "First", profileID: "p")).id
+    try store.bindCoordinator(id, agentID: "previous")
+    try store.failCoordinator(id, .ended)
+    _ = try store.retryCoordinator(id, with: .init(text: "Private", profileID: "p"))
+    #expect(
+      await team.run(.timeline(.init(coordinatorID: id)), from: pane).error?.code == CLIErrorCode.missionNotPermitted)
+    #expect(await team.run(.timeline(.init(agentID: "previous")), from: pane).data == nil)
+    let index = try await team.run(.timeline(.init()), from: pane).get(MissionTimelinePayload.self)
+    #expect(index.coordinators == [])
+    let page = try await team.run(.timeline(.init(agentID: "previous")), from: team.person).get(
+      MissionTimelinePayload.self)
+    #expect(page.events?.compactMap(\.text) == ["First", "Private"])
+  }
+}

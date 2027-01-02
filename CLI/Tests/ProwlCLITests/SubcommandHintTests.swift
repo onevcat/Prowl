@@ -8,7 +8,8 @@ final class SubcommandHintTests: XCTestCase {
     let help = "\n  See 'prowl mission --help' for more information."
     XCTAssertEqual(
       hint("mission show"),
-      "Unknown subcommand 'show' of 'prowl mission'. Did you mean: prowl mission status, prowl mission log?" + help)
+      "Unknown subcommand 'show' of 'prowl mission'. Did you mean: prowl mission status, prowl mission log, prowl mission timeline?"
+        + help)
     XCTAssertEqual(hint("mission show --json"), hint("mission show"))
     XCTAssertEqual(hint("mission --json show m1"), hint("mission show"))
     XCTAssertEqual(

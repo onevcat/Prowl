@@ -84,7 +84,7 @@ final class MissionCommandHandler: CommandHandler {
       return try RawJSON(encoding: log(input, from: store))
     case .message(let input): return try RawJSON(encoding: send(input, from: sender(context), in: store))
     case .reply(let input): return try RawJSON(encoding: reply(input, from: sender(context), in: store))
-    case .start, .assign, .dismiss, .report, .close, .reopen, .resume, .card, .coordinatorCard:
+    case .timeline, .start, .assign, .dismiss, .report, .close, .reopen, .resume, .card, .coordinatorCard:
       break
     }
     guard let team else {
@@ -97,6 +97,9 @@ final class MissionCommandHandler: CommandHandler {
     _ input: MissionInput, team: MissionTeamCommands, context: CLICommandContext
   ) async throws -> RawJSON {
     switch input {
+    case .timeline(let input):
+      let (caller, _) = try team.environment.caller(context)
+      return try RawJSON(encoding: team.store.timeline(input, caller: caller))
     case .coordinatorCard: return try RawJSON(encoding: team.coordinatorCard())
     case .start(let input): return try RawJSON(encoding: await team.start(input, context: context))
     case .assign(let input): return try RawJSON(encoding: await team.assign(input, context: context))

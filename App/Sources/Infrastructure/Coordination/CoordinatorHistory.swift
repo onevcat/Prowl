@@ -10,6 +10,7 @@ extension CoordinationStore {
     var missingFailure: Bool?
     var failure: NewMissionCoordinator.Failure?
     var missionName: String?
+    var brief: String?
     var direction: String?
     var otherAgent: String?
     var reason: String?

@@ -1083,3 +1083,5 @@ Mission runs normally; a drill-down does not leave the view.
   B21 in [slices.md](slices.md).
 - Updated 2027-01-02: Keep the history of a coordinator across retries and changes of parent. See
   [052](052-coordinator-history.md).
+- Updated 2027-01-02: Read a coordinator's history with `prowl mission timeline`. Keep the first brief with
+  the registration even if the launch fails. See [052](052-coordinator-history.md).

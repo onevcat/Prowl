@@ -73,6 +73,7 @@ public enum Command: Codable, Sendable {
     case .eventsExport: "events.export"
     case .mission(.status): "mission.status"
     case .mission(.log): "mission.log"
+    case .mission(.timeline): "mission.timeline"
     case .mission(.start): "mission.start"
     case .mission(.assign): "mission.assign"
     case .mission(.dismiss): "mission.dismiss"

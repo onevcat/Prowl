@@ -109,6 +109,58 @@ giver and the actor, always in the order name, agent, pane and with complete IDs
 `parent: agent <agent ID> (Coordinator, pane <pane ID>)` and `pane:<pane ID> (Coordinator, agent <agent ID>)`. A member
 has `lead: live, agent <agent ID>, pane <pane ID>`.
 
+## `prowl mission timeline [--coordinator <id> | --agent <id>] [--after <sequence>] [--limit <count>]`
+
+The command name is `mission.timeline` and the schema is `prowl.cli.mission.timeline.v1`.
+The person can read every history. An agent in its own pane sees only the coordinators it served as.
+An unidentified caller, a pane made by an agent or an agent asking for another coordinator gets
+`MISSION_NOT_PERMITTED`. Reading a history never marks a message as read.
+
+Without a selector, `data.coordinators` lists histories in order of their first event. Each entry has
+`coordinator_id`, the first `sequence` and `time`, the kind of the `last_event` and the last recorded
+`agent`, when known. This includes failed starts and removed coordinators. With `--agent`, one matching
+history opens directly. Several matches give the same list, filtered to that agent. A manual launch can
+fail and the next launch can give the same agent a new coordinator ID.
+
+With `--coordinator`, or one match by agent ID, the data has this form:
+
+```json
+{
+  "coordinator_id": "C32B62F2-B308-4CD2-8A1D-E110F89EE9FB",
+  "events": [
+    {
+      "sequence": 7,
+      "time": "2027-01-02T10:07:48.906Z",
+      "kind": "question.asked",
+      "actor": "pane:4A50C0AE-57B1-4846-8443-0888A0B3766B",
+      "actor_agent": {
+        "agent_id": "1861CF9C-4066-4BCB-AF72-2874AC2CE593",
+        "pane_id": "4A50C0AE-57B1-4846-8443-0888A0B3766B",
+        "name": "Acceptance"
+      },
+      "question_id": "1A7D636F-C13B-4F34-B6DE-B981855F8A7B",
+      "text": "Which color for the badge?"
+    }
+  ],
+  "next": 7
+}
+```
+
+Events appear in increasing sequence order. A pane actor has `actor_agent` with the identity recorded at the
+event. A person, including a person whose words came through a pane, has no such field. The optional
+`agent` on a lifecycle event describes the subject. Unknown identity fields stay absent.
+
+- A submitted request or retry has its own `text`. A manual coordinator has `no_request`.
+- A Mission event has `mission_id` and, when known, `mission_name`. The registration has the first brief
+  in `text`. A handover has `direction` (`in` or `out`) and `other_agent_id`. A failure can have a `reason`.
+- Questions and answers have `question_id`. The answer also has `reply_id`. Read each event's `text` on
+  the history that owned it at the time, even after a change of parent.
+- An unavailable file gives `text_unavailable` instead of `text`. A record that did not retain the request,
+  failure reason or initial brief has `missing_request`, `missing_failure` or `missing_brief`, respectively.
+
+Both responses include `next` only when another entry follows. Pass it as `--after` with the same selector.
+The default is 100 entries and the allowed range is 1 to 5000. A page can end sooner to keep bodies whole.
+
 ## `prowl mission log <mission> [--after <sequence>] [--limit <count>]`
 
 Shows the events of the Mission and of its members in order. An event never contains the text of a task or a

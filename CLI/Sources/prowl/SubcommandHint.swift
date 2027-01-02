@@ -6,7 +6,7 @@ import ArgumentParser
 enum SubcommandHint {
   /// Words that agents try, with the subcommands that do it. A group uses only those that it has.
   private static let related: [String: [String]] = [
-    "show": ["status", "log", "read", "list"],
+    "show": ["status", "log", "timeline", "read", "list"],
     "get": ["status", "log", "read", "list"],
     "view": ["status", "log", "read", "list"],
     "info": ["status", "log", "read", "list"],

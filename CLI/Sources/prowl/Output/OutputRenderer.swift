@@ -204,6 +204,12 @@ enum OutputRenderer {
         print(missionResumeText(payload))
         return
       }
+      if response.command == "mission.timeline", let data = response.data,
+        let payload = try? data.decode(as: MissionTimelinePayload.self)
+      {
+        print(timelineText(payload))
+        return
+      }
       if response.command == "mission.log", let data = response.data,
          let payload = try? data.decode(as: MissionLogPayload.self)
       {
@@ -990,6 +996,40 @@ enum OutputRenderer {
       if mission.parent.gone == true, mission.state != .closed { lines.append("  " + parentNotBackText) }
     }
     lines += payload.warnings.map { "Warning: \($0.message)" }
+    return readableText(lines.joined(separator: "\n"))
+  }
+
+  static func timelineText(_ page: MissionTimelinePayload) -> String {
+    var lines: [String]
+    if let index = page.coordinators {
+      lines = index.map { item in
+        let line = "\(item.sequence)  \(item.time)  \(item.coordinatorID)  \(item.lastEvent)"
+        return line + note(item.agent, after: line)
+      }
+      if lines.isEmpty { lines.append("No coordinators.") }
+    } else {
+      lines = (page.events ?? []).map { event in
+        var fields = [String(event.sequence), event.time, event.kind]
+        fields += [
+          event.missionID, event.missionName, event.direction, event.otherAgentID,
+          event.questionID, event.replyID, event.actor, event.reason,
+        ].compactMap { $0 }
+        var line = fields.joined(separator: "  ")
+        line += note(event.actorAgent, after: line)
+        if let agent = event.agent, agent.agentID != event.actorAgent?.agentID {
+          line += note(agent, after: line)
+        }
+        if event.noRequest == true { line += "  No request was submitted." }
+        if event.missingRequest == true { line += "  The original request is unavailable." }
+        if event.missingFailure == true { line += "  The failure reason is unavailable." }
+        if event.missingBrief == true { line += "  The initial brief is unavailable." }
+        if event.textUnavailable == true { line += "  The text of this event is unavailable." }
+        if let text = event.text { line += "\n  " + text.replacingOccurrences(of: "\n", with: "\n  ") }
+        return line
+      }
+      if lines.isEmpty { lines.append("No events.") }
+    }
+    if let next = page.next { lines.append("More events: use --after \(next)") }
     return readableText(lines.joined(separator: "\n"))
   }
 
