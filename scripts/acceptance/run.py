@@ -3729,7 +3729,7 @@ class NewMissionReplay(GateReplay):
         item, = [item for owner, item in self.inspect()[1] if owner == self.agent_ids["coordinator"]
                  and item["kind"] == "submission" and item["task"]["id"] == self.ids[name]]
         body = self.command("coordinator", ["prowl", "inbox", "read", item["id"]])["body"]
-        require(f"log -p {start}..{commit}" in body, body)
+        require(f"diff {start} {commit}" in body and f"log -p {start}..{commit}" in body, body)
         (self.app.logs / "commits.txt").write_text(json.dumps(facts, indent=2) + "\n\n" + body)
 
     def ask_person(self):

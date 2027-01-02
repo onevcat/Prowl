@@ -53,6 +53,33 @@ struct MissionWorkTests {
     #expect(content.commitCount == 3 && content.mergeCount == 1)
   }
 
+  /// `git log -p` shows no patch for a merge commit, so the notice must also have the command for the full change.
+  @Test func theNoticeHasACommandThatShowsAChangeInAMergeCommit() async throws {
+    let repository = try Repo()
+    defer { repository.remove() }
+    let start = try repository.commit("Start", ["a": "start\n"])
+    try repository.run(["switch", "-qc", "work"])
+    _ = try repository.commit("Work", ["a": "work\n"])
+    try repository.run(["switch", "-q", "main"])
+    _ = try repository.commit("Other work", ["a": "other\n"])
+    try repository.run(["switch", "-q", "work"])
+    #expect(throws: (any Error).self) { try repository.run(["merge", "-q", "main"]) }
+    let end = try repository.commit("Merge main", ["a": "resolution\n"])
+    let range = try await repository.git.commitRange(from: start, to: end, at: repository.root)
+    #expect(range.content?.mergeCount == 1)
+
+    var facts = TaskFacts(head: end, changedFiles: 0)
+    facts.sinceStart = range
+    let lines = facts.committedWork(worktree: "/work")
+    func output(_ title: String) throws -> String {
+      let prefix = "\(title): git -C /work "
+      let line = try #require(lines.first { $0.hasPrefix(prefix) })
+      return try runFixtureGit(line.dropFirst(prefix.count).split(separator: " ").map(String.init), in: repository.root)
+    }
+    #expect(try output("To see the full change").contains("+resolution"))
+    #expect(try !output("To see each commit").contains("+resolution"))
+  }
+
   @Test func aStartThatLeftTheHistoryGivesNoList() async throws {
     let repository = try Repo()
     defer { repository.remove() }
@@ -136,7 +163,8 @@ struct MissionWorkTests {
         Committed since the Mission started (start..one): 1 commit, 1 file, +2 -1.
           one Work from start
           a.txt +2 -1
-        To see the changes: git -C \(folder) log -p start..one
+        To see the full change: git -C \(folder) diff start one
+        To see each commit: git -C \(folder) log -p start..one
         """), "\(notice)")
     #expect(!notice.contains("since the last result"))
 

@@ -103,7 +103,7 @@ extension TaskFacts {
   private static let fileLines = 30
 
   /// What a reviewer of the result of a brief needs, for the notice and for `prowl task read`.
-  /// `worktree` is the folder for the command that shows the changes.
+  /// `worktree` is the folder for the commands that show the changes.
   public func committedWork(worktree: String) -> [String] {
     guard head != nil else { return [] }
     var lines: [String] = []
@@ -117,7 +117,10 @@ extension TaskFacts {
       lines += Self.lines(sinceLastResult, title: "Committed since the last result")
     }
     if let range = [sinceStart, sinceLastResult].compactMap(\.self).first(where: { $0.problem != .notAncestor }) {
-      lines.append("To see the changes: git -C \(shellQuoted(worktree)) log -p \(range.start)..\(range.end)")
+      let git = "git -C \(shellQuoted(worktree))"
+      // `log -p` shows no patch for a merge commit, so it hides how a conflict was resolved.
+      lines.append("To see the full change: \(git) diff \(range.start) \(range.end)")
+      lines.append("To see each commit: \(git) log -p \(range.start)..\(range.end)")
     }
     return lines
   }

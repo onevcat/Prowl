@@ -34,7 +34,8 @@ Committed since the Mission started (1a2b3c4d5e..5f1c2d3e4f): 1 commit, 2 files,
   5f1c2d3e4f Add the parser
   App/Parser.swift +40 -5
   App/icon.png (binary)
-To see the changes: git -C /path log -p 1a2b…..5f1c…
+To see the full change: git -C /path diff 1a2b… 5f1c…
+To see each commit: git -C /path log -p 1a2b…..5f1c…
 ```
 
 A notice has up to 20 commits and 30 files of each range, and then the number that is left. The JSON has up to 100.
@@ -43,10 +44,11 @@ The totals always count everything. A subject is a text of the worker: Prowl rem
 ## When a range is not exact
 
 - **The lead merged a different branch.** The range has the commits of that branch too. Prowl counts the merge commits
-  and says what they mean.
+  and says what they mean. `git log -p` shows no patch for a merge commit, so it hides how the lead resolved a conflict.
+  The notice therefore gives `git diff` of the two ends first. The totals and the files come from the same comparison.
 - **The start is not in the history of HEAD**, for example after a rebase. The commits between them would include work
   of others, so Prowl lists none and says why (`not_ancestor`).
-- **Git fails or needs more than one second** (`unread`). The notice still has both commits and the command.
+- **Git fails or needs more than one second** (`unread`). The notice still has both commits and the commands.
 
 The lists are a second step after HEAD and the count, which keep their limit of 220 ms. A slow list never costs them.
 When the pane of the lead closes, Prowl does not wait for the lists.

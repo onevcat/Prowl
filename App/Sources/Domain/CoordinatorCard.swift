@@ -53,7 +53,8 @@ nonisolated enum CoordinatorCard {
         + "or wait in a loop. Prowl types a line into your pane when a Mission has a result or a question.",
       "6. A result is only a claim, and an accept is final. Before you accept it, read the changes "
         + "yourself. The notice of the result lists what was committed since the Mission started, and since its last "
-        + "result when it has one. Run its `git log -p` command to read them. Do not compare with main or a different "
+        + "result when it has one. Run its `git diff` command to read the full change. Its `git log -p` command "
+        + "shows the steps, but not what a merge commit changed. Do not compare with main or a different "
         + "branch: that can show commits which are not of this Mission. Uncommitted files are a separate count. When "
         + "it is not 0, use also `git -C <worktree>` with `status` and `diff`. Compare the changes with each "
         + "point of the brief. Return the result with a reason when nothing changed, when a point is missing, or "

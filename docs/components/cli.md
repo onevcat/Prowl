@@ -900,7 +900,7 @@ ID, assignment, submission and summary.
 The worker reports the result. Read the task and check the answer against
 the request. When both Git facts are known, the notice shows HEAD and the
 count of files with uncommitted changes in the whole checkout, including unrelated edits.
-The notice about a Mission brief also lists its commits and has the command that shows them. Decide
+The notice about a Mission brief also lists its commits and has the commands that show them. Decide
 after verifying the changes and any required checks. Ask the user only if
 the evidence is insufficient. If either Git value is unknown, the notice
 omits the Git line and this guidance.
