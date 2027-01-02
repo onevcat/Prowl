@@ -330,34 +330,10 @@ extension WorktreeTerminalState {
     }
   }
 
-  func splitTree(
-    for tabId: TerminalTabID,
-    inheritingFromSurfaceId: UUID? = nil,
-    initialInput: String? = nil,
-    workingDirectoryOverride: URL? = nil,
-    context: ghostty_surface_context_e = GHOSTTY_SURFACE_CONTEXT_TAB,
-    additionalEnvironment: [String: String] = [:],
-    defersSurfaceCreation: Bool = false
-  ) -> SplitTree<GhosttySurfaceView> {
-    guard tabManager.tabs.contains(where: { $0.id == tabId }) else {
-      return SplitTree()
-    }
-    if let existing = trees[tabId] {
-      return existing
-    }
-    let surface = createSurface(
-      tabId: tabId,
-      initialInput: initialInput,
-      inheritingFromSurfaceId: inheritingFromSurfaceId,
-      workingDirectoryOverride: workingDirectoryOverride,
-      context: context,
-      additionalEnvironment: additionalEnvironment,
-      defersSurfaceCreation: defersSurfaceCreation
-    )
-    let tree = SplitTree(view: surface)
-    trees[tabId] = tree
-    focusedSurfaceIdByTab[tabId] = surface.id
-    return tree
+  /// The views read this while SwiftUI builds them, so it must never create a terminal. A new terminal writes observed
+  /// data, and such a write can stop the app.
+  func splitTree(for tabId: TerminalTabID) -> SplitTree<GhosttySurfaceView> {
+    trees[tabId] ?? SplitTree()
   }
 
   /// Splits an explicit anchor surface and returns the new pane identity.

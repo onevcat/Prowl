@@ -1105,7 +1105,7 @@ final class WorktreeTerminalState {
     remote.defersSurfaceCreation = true
     remote.workingDirectoryOverride = Self.localDirectory(for: profile)
     let inserted = insertTab(remote)
-    guard let surfaceID = inserted.surfaceID else { return inserted.tabID }
+    let surfaceID = inserted.surfaceID
     startRemoteLaunch(
       remoteLaunch(surfaceID: surfaceID, workingDirectory: remoteDirectory, firstCommand: creation.initialInput),
       profile: profile, surfaceID: surfaceID, tabID: inserted.tabID,
@@ -1118,35 +1118,33 @@ final class WorktreeTerminalState {
     path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
   }
 
-  private func insertTab(_ creation: TabCreation) -> (tabID: TerminalTabID, surfaceID: UUID?) {
+  private func insertTab(_ creation: TabCreation) -> (tabID: TerminalTabID, surfaceID: UUID) {
     let tabId = tabManager.createTab(
       title: creation.title,
       icon: creation.icon,
       isTitleLocked: creation.isTitleLocked,
       select: creation.selecting
     )
-    let tree = splitTree(
-      for: tabId,
-      inheritingFromSurfaceId: creation.inheritingFromSurfaceId,
+    let surface = createSurface(
+      tabId: tabId,
       initialInput: creation.initialInput,
+      inheritingFromSurfaceId: creation.inheritingFromSurfaceId,
       workingDirectoryOverride: creation.workingDirectoryOverride,
       context: creation.context,
       additionalEnvironment: creation.additionalEnvironment,
       defersSurfaceCreation: creation.defersSurfaceCreation
     )
+    trees[tabId] = SplitTree(view: surface)
+    focusedSurfaceIdByTab[tabId] = surface.id
     _ = registerTargetHandle(for: tabId)
-    for surface in tree.leaves() {
-      _ = registerTargetHandle(for: surface.id)
-    }
+    _ = registerTargetHandle(for: surface.id)
     tabIsRunningById[tabId] = false
-    if creation.focusing, let surface = tree.root?.leftmostLeaf() {
-      focusSurface(surface, in: tabId)
-    }
     if creation.focusing {
+      focusSurface(surface, in: tabId)
       lastForegroundCreatedTabID = tabId
     }
     onTabCreated?()
-    return (tabId, tree.root?.leftmostLeaf().id)
+    return (tabId, surface.id)
   }
 
   func selectTab(_ tabId: TerminalTabID) {
