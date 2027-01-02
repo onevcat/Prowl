@@ -1,0 +1,130 @@
+import Foundation
+
+/// The event remains the only source of the time, kind, actor and record ID. An adoption can
+/// belong to two coordinators. A failed launch can outlive both the Mission and its parent row.
+nonisolated extension CoordinationDatabase {
+  func addCoordinatorHistory() throws {
+    try transaction {
+      try run("ALTER TABLE events ADD COLUMN actor_agent TEXT NOT NULL DEFAULT ''")
+      try run(
+        """
+        CREATE TABLE coordinator_events(
+          coordinator_id TEXT NOT NULL, sequence INTEGER NOT NULL, agent_id TEXT NOT NULL,
+          detail TEXT NOT NULL, PRIMARY KEY(coordinator_id, sequence)) WITHOUT ROWID
+        """)
+      try restoreRequests()
+      try restoreAgentEvents()
+      try restoreQuestions()
+      try restoreAdoptions()
+      try restoreMissionStarts()
+      try run("CREATE INDEX coordinator_agent ON coordinator_events(agent_id, sequence) WHERE agent_id != ''")
+      try run("PRAGMA user_version = 12")
+    }
+  }
+
+  /// Retry used to replace both the file and the agent. The surviving values describe only the
+  /// last attempt. A failed start may never have had an agent.
+  private func restoreRequests() throws {
+    try run(
+      """
+      WITH attempts AS (
+        SELECT record_id, max(sequence) AS latest FROM events
+        WHERE kind IN ('coordinator.registered','coordinator.retried') GROUP BY record_id)
+      INSERT INTO coordinator_events
+      SELECT m.id, e.sequence,
+        CASE WHEN e.sequence >= t.latest THEN a.agent_id ELSE '' END,
+        CASE WHEN e.sequence = t.latest AND json_valid(m.body)
+          THEN json_object('request', json_extract(m.body, '$.request'))
+          WHEN e.kind = 'coordinator.start_failed' AND e.sequence > t.latest AND json_valid(m.body)
+          THEN json_object('failure', json_extract(m.body, '$.failure'))
+          WHEN e.kind IN ('coordinator.registered','coordinator.retried') THEN '{"missingRequest":true}'
+          ELSE '{}' END
+      FROM events e JOIN attempts t ON t.record_id = e.record_id
+        JOIN missions m ON m.id = t.record_id AND m.kind = 'coordinator'
+        JOIN mission_members a ON a.mission_id = m.id
+      WHERE e.kind GLOB 'coordinator.*'
+      """)
+  }
+
+  private func restoreAgentEvents() throws {
+    try run(
+      """
+      INSERT INTO coordinator_events
+      SELECT m.id, e.sequence, a.agent_id, '{}'
+      FROM events e JOIN mission_members a ON a.agent_id = e.record_id AND a.agent_id != ''
+        JOIN missions m ON m.id = a.mission_id AND m.kind = 'coordinator'
+      WHERE e.kind IN ('agent.started','agent.gone','agent.resumed','agent.restarted')
+      """)
+  }
+
+  /// An adoption can rewrite questions.asker. Only use a direct question to the person with
+  /// matching evidence in the original inbox header.
+  private func restoreQuestions() throws {
+    try run(
+      """
+      INSERT INTO coordinator_events
+      SELECT m.id, e.sequence, a.agent_id, '{}'
+      FROM events e JOIN questions q ON q.id = e.record_id
+        JOIN inbox_items i ON i.id = q.id
+        JOIN mission_members a ON a.agent_id = q.asker AND a.agent_id != ''
+        JOIN missions m ON m.id = a.mission_id AND m.kind = 'coordinator'
+      WHERE e.kind GLOB 'question.*' AND q.receiver = 'person' AND i.agent_id = 'person'
+        AND CASE WHEN json_valid(i.header) THEN json_extract(i.header, '$.sender_agent_id') = q.asker END
+      """)
+  }
+
+  /// A failed attempt can reuse an ID. Only the latest registration of a surviving Mission
+  /// can be paired with its row. With a change of parent, use the first verified handover below.
+  private func restoreMissionStarts() throws {
+    try run(
+      """
+      WITH ownership AS (
+        SELECT record_id, max(CASE WHEN kind = 'mission.registered' THEN sequence END) AS registered,
+          min(CASE WHEN kind = 'mission.adopted' THEN sequence END) AS adopted
+        FROM events WHERE kind IN ('mission.registered', 'mission.adopted') GROUP BY record_id),
+      started AS (
+        SELECT e.record_id, min(e.sequence) AS launch FROM events e JOIN ownership o ON e.record_id = o.record_id
+        WHERE e.kind = 'mission.started' AND e.sequence > o.registered GROUP BY e.record_id),
+      starters AS (
+        SELECT o.record_id, o.registered, m.body, started.launch,
+          CASE WHEN o.adopted IS NULL THEN m.parent_mission ELSE first.coordinator_id END AS parent
+        FROM ownership o JOIN missions m ON m.id = o.record_id AND m.kind = 'team'
+          LEFT JOIN started ON started.record_id = o.record_id
+          LEFT JOIN coordinator_events first
+            ON first.sequence = o.adopted AND json_extract(first.detail, '$.direction') = 'out')
+      INSERT INTO coordinator_events
+      SELECT c.id, e.sequence, a.agent_id, json_object('missionName', json_extract(s.body, '$.name'))
+      FROM starters s JOIN events e ON e.sequence IN (s.registered, s.launch)
+        JOIN missions c ON c.id = s.parent AND c.kind = 'coordinator'
+        JOIN mission_members a ON a.mission_id = c.id
+      WHERE json_valid(s.body)
+      """)
+  }
+
+  /// Each old adoption queued a notice to the new parent then one to the former parent in
+  /// the same transaction. Those two kinds are never moved during subsequent adoptions.
+  private func restoreAdoptions() throws {
+    try run(
+      """
+      WITH changes AS (
+        SELECT e.sequence, e.record_id, n.agent_id AS successor, f.agent_id AS former
+        FROM events e
+          JOIN events en ON en.sequence = e.sequence + 1 AND en.kind = 'inbox.queued'
+          JOIN events ef ON ef.sequence = e.sequence + 2 AND ef.kind = 'inbox.queued'
+          JOIN inbox_items n ON n.id = en.record_id JOIN inbox_items f ON f.id = ef.record_id
+        WHERE e.kind = 'mission.adopted'
+          AND CASE WHEN json_valid(n.header) AND json_valid(f.header) THEN
+            json_extract(n.header, '$.kind') = 'mission_adopted' AND json_extract(n.header, '$.mission') = e.record_id
+            AND json_extract(f.header, '$.kind') = 'mission_reassigned'
+            AND json_extract(f.header, '$.mission') = e.record_id
+          END),
+      sides AS (
+        SELECT sequence, former AS agent, 'out' AS direction, successor AS other FROM changes
+        UNION ALL SELECT sequence, successor, 'in', former FROM changes)
+      INSERT INTO coordinator_events
+      SELECT c.id, s.sequence, s.agent, json_object('direction', s.direction, 'otherAgent', s.other)
+      FROM sides s JOIN mission_members a ON a.agent_id = s.agent AND a.agent_id != ''
+        JOIN missions c ON c.id = a.mission_id AND c.kind = 'coordinator'
+      """)
+  }
+}
