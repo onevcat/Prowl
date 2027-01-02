@@ -106,6 +106,9 @@ struct WorktreeDetailView: View {
     }
     .environment(historyStore)
     .environment(store.scope(state: \.needsYou, action: \.needsYou))
+    .environment(\.hasPaneOfNeedsYouItem) { [terminalManager] item in
+      item.pane(at: terminalManager.pane(at:), ofAgent: terminalManager.pane(ofAgent:)) != nil
+    }
     .environment(toolbarPopovers)
     .task { loadWorkflowHistory(context: historyContext, runs: state.workflowRuns.sessions.values.map(\.run)) }
     .onChange(of: historyContext) { _, context in historyStore.send(.context(context)) }
