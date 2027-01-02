@@ -26,6 +26,8 @@ final class MissionTeamCommands {
     var report: @MainActor (TaskInput, CallerPane, _ isForced: Bool) async throws -> DispatchCompleteCommandPayload
     /// The agent in this pane has no network. A resumed session gets no card, but it can ask for it.
     var reachesOnlyProwl: @MainActor (UUID) -> Bool = { _ in false }
+    /// Nil for a folder without Git, and when Git does not answer in time.
+    var headCommit: @MainActor (Worktree) async -> String? = { _ in nil }
     var closer: MissionCloser
     var clock: any Clock<Duration> = ContinuousClock()
   }
@@ -150,13 +152,14 @@ final class MissionTeamCommands {
     guard worktree.location.localURL != nil else {
       throw CommandFailure(CLIErrorCode.invalidArgument, "A Mission cannot use a remote folder.")
     }
+    let startCommit = await environment.headCommit(worktree)
     // The person can give the Mission of this parent to a different coordinator while the worktree is made.
     try checkProfiles(seats, parent: parent)
     let reservation = try store.registerMission(
       MissionRegistration(
         id: input.id, name: input.name ?? worktree.name, worktree: worktree, parent: parent,
         seats: seats.map { MissionSeat(name: $0.seat, profileID: $0.profile.id.uuidString) },
-        protocolText: input.protocolText, submitGates: input.gates))
+        protocolText: input.protocolText, submitGates: input.gates, startCommit: startCommit))
     guard let place = reservation.lead else { return (nil, []) }
     let mission = reservation.mission
     var request = MissionLauncher.Request(

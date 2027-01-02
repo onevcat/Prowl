@@ -117,7 +117,9 @@ nonisolated enum MissionCard {
     lines += [
       "3. When the brief is complete, submit the result: prowl mission report --kind result --summary - "
         + "(the report on stdin; add --failed when the work failed). Only this command submits a brief. "
-        + "Then end your turn. Prowl refuses the result while the Mission has open work. The error lists it.",
+        + "Then end your turn. Prowl refuses the result while the Mission has open work. The error lists it. The "
+        + "result names the commits since the Mission started. Prowl cannot list them when a rebase or a reset takes "
+        + "the commit of that start out of the history.",
       decision(by: mission.parent),
       "Ask your parent: prowl mission report --kind question --text - . Add --approval when only the person can "
         + "decide. Tell it about progress: prowl mission report --kind progress --text -",

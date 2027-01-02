@@ -8,6 +8,7 @@ nonisolated private struct MissionBody: Codable, Equatable {
   let seats: [MissionSeat]
   var submitGates: [String: String]?
   var protocolBody: String?
+  var startCommit: String?
   /// Set at each accept. A new task leaves it.
   var isSeen: Bool?
   /// The IDs of the dismissed members.
@@ -79,7 +80,7 @@ extension CoordinationStore {
         data: try JSONEncoder().encode(
           MissionBody(
             name: request.name, worktree: worktree, seats: request.seats, submitGates: request.submitGates,
-            protocolBody: protocolBody, activity: MissionActivity())),
+            protocolBody: protocolBody, startCommit: request.startCommit, activity: MissionActivity())),
         encoding: .utf8)
     else { throw Failure.invalidRecord }
     var registered: MissionRecord?
@@ -723,7 +724,7 @@ extension CoordinationStore {
         id: row[0], name: body.name, created: Date(timeIntervalSinceReferenceDate: created), state: state,
         parent: row[4].isEmpty ? .person : .agent(agentID: row[4]), parentMissionID: row[3].isEmpty ? nil : row[3],
         worktree: body.worktree, seats: body.seats, protocolBody: body.protocolBody,
-        submitGates: body.submitGates, isSeen: body.isSeen == true,
+        submitGates: body.submitGates, startCommit: body.startCommit, isSeen: body.isSeen == true,
         membersAtClose: body.membersAtClose ?? [], reportLink: body.reportLink, membersAtQuit: body.membersAtQuit ?? [])
     }
   }

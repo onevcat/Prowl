@@ -25,6 +25,7 @@ enum GitOperation: String {
   case outgoingDiffNameStatus = "outgoing_diff_name_status"
   case untrackedFilePaths = "untracked_file_paths"
   case showFile = "show_file"
+  case commitRange = "commit_range"
   case remoteInfo = "remote_info"
   case remoteList = "remote_list"
   case fetchRemote = "fetch_remote"
