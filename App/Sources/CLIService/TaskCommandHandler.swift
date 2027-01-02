@@ -408,6 +408,9 @@ final class TaskCommandHandler: CommandHandler {
     payload.mission = task.mission
     payload.question = question
     payload.brief = task.isBrief
+    payload.giverAgent = store.coordination?.identity(ofParty: task.giver, agentID: task.giverAgentID)
+    payload.holderAgent = store.coordination?.identity(
+      ofParty: TaskParty.pane(binding.surfaceID).stored, agentID: binding.agentID)
     if item.record.state == .pending {
       // A later decision or a drop may have won while the first delivery suspended.
       // In that case report the enqueue, never infer success from an absent pointer.
@@ -433,7 +436,7 @@ final class TaskCommandHandler: CommandHandler {
     if task.mission != nil, let number = payload.submission {
       if let store = store.coordination, let gate = try store.latestGate(item.record.id, submission: number) {
         payload.gate = try store.gatePayload(gate)
-        payload.gate?.acceptance = task.gateAcceptance
+        payload.gate?.acceptance = store.identified(task.gateAcceptance)
       }
     }
     payload.awaitingDecision = payload.submission != nil && task.decision == nil && payload.gate?.isOpen != true

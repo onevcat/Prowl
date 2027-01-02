@@ -136,7 +136,9 @@ struct InboxTests {
     }
     let list = await request(.list)
     #expect(list.command == "inbox")
-    #expect(try list.data?.decode(as: InboxListPayload.self).items == [item])
+    var listed = item
+    listed.senderAgent = .init(agentID: "other")
+    #expect(try list.data?.decode(as: InboxListPayload.self).items == [listed])
     let outside = await request(.read(item.id), pid: nil)
     let unknown = await request(.list, pid: 8)
     #expect(outside.error?.code == CLIErrorCode.inboxContextRequired)

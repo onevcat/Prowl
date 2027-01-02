@@ -4068,6 +4068,10 @@
         "sender_agent_id": {
           "type": "string"
         },
+        "sender_agent": {
+          "description": "The agent in sender_agent_id.",
+          "$ref": "#/$defs/agentIdentity"
+        },
         "mission": {
           "type": "string",
           "minLength": 1
@@ -5186,6 +5190,26 @@
         }
       }
     },
+    "agentIdentity": {
+      "description": "The agent in the field next to it. An absent field is not known.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "agent_id": {
+          "description": "The same after a resume in a new pane. As in agents.",
+          "type": "string"
+        },
+        "pane_id": {
+          "description": "The pane where the agent is now. Absent while it has none. In mission.log, the pane at the event.",
+          "type": "string"
+        },
+        "name": {
+          "description": "As in agents.",
+          "type": "string"
+        }
+      }
+    },
     "missionParent": {
       "oneOf": [
         {
@@ -5212,6 +5236,14 @@
               "const": "agent"
             },
             "agent_id": {
+              "type": "string"
+            },
+            "pane_id": {
+              "description": "The pane where the agent is now. Absent while it has none.",
+              "type": "string"
+            },
+            "name": {
+              "description": "As in agents. Absent when Prowl does not know it.",
               "type": "string"
             },
             "gone": {
@@ -5242,6 +5274,10 @@
           ],
           "properties": {
             "agent_id": {
+              "type": "string"
+            },
+            "name": {
+              "description": "As in agents. Absent when Prowl does not know it.",
               "type": "string"
             },
             "result": {
@@ -5429,6 +5465,10 @@
               },
               "actor": {
                 "type": "string"
+              },
+              "actor_agent": {
+                "description": "The agent in actor. Its pane_id is the pane at the event. Absent when the actor is not an agent. It has only pane_id when Prowl does not know which agent was there.",
+                "$ref": "#/$defs/agentIdentity"
               },
               "kind": {
                 "type": "string"
@@ -9742,6 +9782,10 @@
       "required": ["actor", "facts"],
       "properties": {
         "actor": { "type": "string" },
+        "actor_agent": {
+          "description": "The agent in actor. Absent when the person accepted the result.",
+          "$ref": "#/$defs/agentIdentity"
+        },
         "member": { "type": "string" },
         "reason": { "type": "string" },
         "facts": { "$ref": "#/$defs/taskReadData/properties/facts" }
@@ -9820,6 +9864,14 @@
         },
         "giver": {
           "type": "string"
+        },
+        "giver_agent": {
+          "description": "The agent in giver. Absent when the person gave the task.",
+          "$ref": "#/$defs/agentIdentity"
+        },
+        "holder_agent": {
+          "description": "The agent that holds the task. target is its pane at the assignment.",
+          "$ref": "#/$defs/agentIdentity"
         },
         "target": {
           "$ref": "#/$defs/target"

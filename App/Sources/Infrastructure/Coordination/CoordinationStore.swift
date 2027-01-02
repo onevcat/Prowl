@@ -128,6 +128,8 @@ final class CoordinationStore {
   var pausesChanged: () -> Void = {}
   var missionListChanged: () -> Void = {}
   var didResumeGiver: ([String], String) -> Void = { _, _ in }
+  /// The name of an agent as `prowl agents` shows it. Only the app knows it.
+  var agentName: (AgentRecord) -> String? = { _ in nil }
   var mergeReasons: [String: MissionMergeNotice] = [:]
   var showsMergeReason: (MissionWorktree) -> Bool = { _ in true }
   var reportSubmitted: (String) -> Void = { _ in }

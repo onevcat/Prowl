@@ -582,7 +582,7 @@ enum OutputRenderer {
   static func taskReadText(_ task: TaskReadPayload) -> String {
     let warning = task.state == .pending || task.viewer == .giver ? "" : " Do not start this task."
     var lines = [
-      "Task \(task.id) (\(task.state.rawValue)), assignment \(task.assignment), from \(task.giver)\(warning)"
+      "Task \(task.id) (\(task.state.rawValue)), assignment \(task.assignment), from \(task.giver)\(note(task.giverAgent, after: task.giver))\(warning)"
     ]
     if let held = task.stillHeld, let assignment = held.assignment {
       let command =
@@ -712,6 +712,15 @@ enum OutputRenderer {
     return readableText(text)
   }
 
+  /// The name and the IDs of the agent that the field does not have, always in this order.
+  private static func note(_ agent: AgentIdentity?, after field: String) -> String {
+    func missing(_ kind: String, _ id: String?) -> String? {
+      id.flatMap { field.contains($0) ? nil : "\(kind) \($0)" }
+    }
+    let parts = [agent?.name, missing("agent", agent?.agentID), missing("pane", agent?.paneID)].compactMap(\.self)
+    return parts.isEmpty ? "" : " (\(parts.joined(separator: ", ")))"
+  }
+
   static func inboxText(_ payload: InboxListPayload) -> String {
     if payload.items.isEmpty { return "No unread items." }
     return payload.items.map { item in
@@ -791,7 +800,7 @@ enum OutputRenderer {
       }
       lines += [
         "  worktree: \(mission.worktree.path) (started on \(mission.worktree.branch))",
-        "  parent: \(mission.parent.agentID.map { "agent " + $0 } ?? "person")",
+        "  parent: \(mission.parent.agentID.map { "agent " + $0 + note(mission.parent.identity, after: $0) } ?? "person")",
       ]
       if let pause = mission.pause, mission.summary?.reason.hasPrefix(pause.reason) != true {
         lines.append("  \(pause.reason)")
@@ -801,7 +810,8 @@ enum OutputRenderer {
       }
       lines.append("  seats: \(mission.seats.map { seat in seat.name + (seat.gate.map { " (gate: \($0))" } ?? "") }.joined(separator: ", "))")
       lines += mission.members.map { member in
-        "  \(member.name): \(member.state.rawValue)" + (member.paneID.map { ", pane " + $0 } ?? "")
+        "  \(member.name): \(member.state.rawValue)" + (member.agentID.map { ", agent " + $0 } ?? "")
+          + (member.paneID.map { ", pane " + $0 } ?? "")
       }
       lines += mission.workflowPanes.map { pane in
         "  workflow role \(pane.role): \(pane.state.rawValue)" + (pane.paneID.map { ", pane " + $0 } ?? "")
@@ -916,7 +926,8 @@ enum OutputRenderer {
   static func missionCloseText(_ payload: MissionClosePayload) -> String {
     payload.replayed
       ? "The Mission \(payload.mission) was closed before."
-      : "Closed the Mission \(payload.mission) and \(payload.panes.count) panes. Its worktree is free."
+      : "Closed the Mission \(payload.mission) and \(payload.panes.count) panes. "
+        + "Its worktree and branch are still there. No Mission uses them now."
   }
 
   static func missionReopenText(_ payload: MissionReopenPayload) -> String {
@@ -985,7 +996,7 @@ enum OutputRenderer {
   static func missionLogText(_ payload: MissionLogPayload) -> String {
     var lines = payload.events.map { event in
       "\(event.sequence)  \(event.time)  \(event.kind)" + (event.member.map { "  " + $0 } ?? "")
-        + (event.task.map { "  " + $0 } ?? "") + "  \(event.actor)"
+        + (event.task.map { "  " + $0 } ?? "") + "  \(event.actor)\(note(event.actorAgent, after: event.actor))"
     }
     if lines.isEmpty { lines = ["No events."] }
     if let next = payload.next { lines.append("More events: use --after \(next)") }

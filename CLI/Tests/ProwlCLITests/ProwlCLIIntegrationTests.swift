@@ -55,6 +55,23 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     )
   }
 
+  func testAWrongSubcommandNamesTheRightOnes() throws {
+    let result = try runProwl(args: ["mission", "show", "--json"])
+    XCTAssertEqual(result.exitCode, 64)
+    XCTAssertEqual(result.stdout, "")
+    XCTAssertEqual(
+      result.stderr,
+      """
+      Error: Unknown subcommand 'show' of 'prowl mission'. Did you mean: prowl mission status, prowl mission log?
+        See 'prowl mission --help' for more information.
+
+      """)
+    // A different error keeps the text of the parser.
+    let option = try runProwl(args: ["mission", "status", "--bogus"])
+    XCTAssertEqual(option.exitCode, 64)
+    XCTAssertTrue(option.stderr.hasPrefix("Error: Unknown option '--bogus'"), option.stderr)
+  }
+
   func testRetiredHandoffNeverContactsTheAppAndGuidesToWorkflow() throws {
     let result = try runProwl(
       args: ["handoff", "to", "claude", "--no-launch", "--json"],
@@ -1514,7 +1531,7 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     XCTAssertEqual(result.exitCode, 0)
     let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
     guard case .mission(.status("m1")) = envelope.command else { return XCTFail("Expected mission.status") }
-    XCTAssertTrue(result.stdout.contains("lead: live, pane x"), result.stdout)
+    XCTAssertTrue(result.stdout.contains("lead: live, agent a, pane x"), result.stdout)
   }
 
   func testMissionLogReportsThatMissionsAreOff() throws {

@@ -244,7 +244,7 @@ final class MissionCommandTests: XCTestCase {
     XCTAssertEqual(try JSONDecoder().decode([MissionOpenWorkItem].self, from: Data(json.utf8)), items)
     XCTAssertEqual(
       OutputRenderer.missionCloseText(.init(mission: "m1", panes: ["p1", "p2"], replayed: false)),
-      "Closed the Mission m1 and 2 panes. Its worktree is free.")
+      "Closed the Mission m1 and 2 panes. Its worktree and branch are still there. No Mission uses them now.")
     XCTAssertEqual(
       OutputRenderer.missionCloseText(.init(mission: "m1", panes: [], replayed: true)),
       "The Mission m1 was closed before.")
@@ -404,7 +404,7 @@ final class MissionCommandTests: XCTestCase {
         worktree: /w (started on main)
         parent: agent a9
         seats: lead, dev
-        lead: live, pane p1
+        lead: live, agent a1, pane p1
         dev-1: starting
         workflow role reviewer: live, pane p2, run r1, started by dev-1
         workflow role reviewer: starting, run r2
@@ -435,6 +435,71 @@ final class MissionCommandTests: XCTestCase {
       More events: use --after 9
       """)
     XCTAssertEqual(OutputRenderer.missionLogText(.init(id: "m1", events: [], next: nil)), "No events.")
+  }
+
+  func testTheTextAddsWhatTheLineDoesNotHave() {
+    var mission = mission(parent: "a9", identity: root)
+    XCTAssertTrue(
+      OutputRenderer.missionStatusText(.init(missions: [mission])).contains(
+        "\n  parent: agent a9 (Coordinator, pane p9)\n"))
+    mission = self.mission(parent: "a9", identity: .init(agentID: "a9", name: "Coordinator"), isGone: true)
+    XCTAssertTrue(
+      OutputRenderer.missionStatusText(.init(missions: [mission]))
+        .contains("\n  parent: agent a9 (Coordinator)\n"))
+    var task = TaskReadPayload(
+      id: "t1", assignment: 1, giver: "pane:p9", target: target, prompt: "Do it", state: .interrupted)
+    task.viewer = .holder
+    task.giverAgent = root
+    XCTAssertTrue(
+      OutputRenderer.taskReadText(task).hasPrefix(
+        "Task t1 (interrupted), assignment 1, from pane:p9 (Coordinator, agent a9) Do not start this task.\n"))
+    // The giver of a settled task can be in a new pane.
+    task.giverAgent = .init(agentID: "a9", paneID: "p10", name: "Coordinator")
+    XCTAssertTrue(OutputRenderer.taskReadText(task).contains("from pane:p9 (Coordinator, agent a9, pane p10) Do not"))
+    func event(_ agent: AgentIdentity?) -> String {
+      let event = MissionLogEvent(
+        sequence: 1, time: "T", actor: "pane:p9", actorAgent: agent, kind: "mission.registered", member: nil)
+      return OutputRenderer.missionLogText(.init(id: "m1", events: [event], next: nil))
+    }
+    XCTAssertEqual(event(root), "1  T  mission.registered  pane:p9 (Coordinator, agent a9)")
+    // The actor has the pane already.
+    XCTAssertEqual(event(.init(paneID: "p9")), "1  T  mission.registered  pane:p9")
+  }
+
+  func testTheSchemaKnowsTheIdentityOfAnAgent() throws {
+    let schema = try Schema(instance: XCTUnwrap(String(data: ProwlCLIContractBundle.schemaData, encoding: .utf8)))
+    func check(_ command: String, _ payload: some Encodable, _ keys: String...) throws {
+      let response = CommandResponse(
+        ok: true, command: command, schemaVersion: "prowl.cli.\(command).v1", data: try RawJSON(encoding: payload))
+      let instance = String(decoding: try JSONEncoder().encode(response), as: UTF8.self)
+      for key in keys { XCTAssertTrue(instance.contains("\"\(key)\":"), key) }
+      XCTAssertTrue(try schema.validate(instance: instance).isValid, instance)
+      let wrong = instance.replacingOccurrences(of: "\"name\":\"Coordinator\"", with: "\"name\":1")
+      XCTAssertNotEqual(wrong, instance)
+      XCTAssertFalse(try schema.validate(instance: wrong).isValid, command)
+    }
+    var decision = TaskGateReview.Decision(actor: "a9", reason: nil, facts: .init())
+    decision.actorAgent = root
+    try check(
+      "mission.status", MissionStatusPayload(missions: [mission(parent: nil, decision: decision)]), "actor_agent")
+    try check("mission.status", MissionStatusPayload(missions: [mission(parent: "a9", identity: root)]))
+    for key in ["giver_agent", "holder_agent"] {
+      var task = TaskReadPayload(
+        id: "t1", assignment: 1, giver: "pane:p9", target: target, prompt: "Do it", state: .completed)
+      if key == "giver_agent" { task.giverAgent = root } else { task.holderAgent = root }
+      try check("task.read", task, key)
+    }
+    let event = MissionLogEvent(
+      sequence: 1, time: "T", actor: "pane:p9", actorAgent: root, kind: "mission.registered", member: nil)
+    try check("mission.log", MissionLogPayload(id: "m1", events: [event], next: nil), "actor_agent")
+    var item = InboxItem(id: "i", kind: .progress, sender: "Coordinator (p9)", senderAgentID: "a9", wake: false)
+    item.senderAgent = root
+    try check("inbox", InboxListPayload(items: [item]), "sender_agent")
+    try check(
+      "mission.resume",
+      MissionResumePayload(
+        mission: "m1", coordinator: .init(agentID: "a9", name: "Coordinator", result: .resumed, paneID: "p9"),
+        missions: []))
   }
 
   func testSchemaAcceptsBothAnswersAndRefusesOthers() throws {
@@ -572,12 +637,13 @@ final class MissionCommandTests: XCTestCase {
   }
 
   private func mission(
-    parent: String?, isGone: Bool = false, state: MissionState = .running, summary: MissionSummaryState = .needsYou,
+    parent: String?, identity: AgentIdentity? = nil, isGone: Bool = false, state: MissionState = .running, summary: MissionSummaryState = .needsYou,
     pause: MissionStatusPause? = nil, decision: TaskGateReview.Decision? = nil, mergeReason: String? = nil
   ) -> MissionStatus {
     MissionStatus(
       id: "m1", name: "Work\u{1b}", state: state, created: "2026-12-28T00:00:00.000Z",
-      worktree: .init(id: "/w", path: "/w", root: "/w", branch: "main"), parent: .init(agentID: parent, isGone: isGone),
+      worktree: .init(id: "/w", path: "/w", root: "/w", branch: "main"),
+      parent: .init(agentID: parent, paneID: identity?.paneID, name: identity?.name, isGone: isGone),
       seats: [.init(name: "lead", profileID: "x"), .init(name: "dev", profileID: "y", gate: decision == nil ? nil : "prowl.review-loop")],
       members: [
         .init(name: "lead", seat: "lead", lead: true, state: .live, agentID: "a1", paneID: "p1"),
@@ -600,6 +666,8 @@ final class MissionCommandTests: XCTestCase {
       summary: .init(state: summary, reason: "The lead asks for your approval.", mergeCloseReason: mergeReason),
       needsYou: [.init(kind: .approval, id: "q1", member: "lead", task: "b1", time: "2026-12-28T00:00:00.000Z")], pause: pause)
   }
+
+  private let root = AgentIdentity(agentID: "a9", paneID: "p9", name: "Coordinator")
 
   private let target = TabTarget(
     worktree: .init(id: "/w", name: "w", path: "/w", rootPath: "/w", kind: "git"),

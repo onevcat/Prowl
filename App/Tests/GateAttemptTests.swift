@@ -644,7 +644,13 @@ extension GateAttemptTests {
     #expect(decision.actor == gate.giver)
     let read = TaskInput(action: .read, id: first)
     let payload = try await team.run(read, from: lead).get(TaskReadPayload.self)
-    #expect(payload.gate?.acceptance == decision)
+    var shown = try #require(payload.gate?.acceptance)
+    #expect(shown.actorAgent == .init(agentID: gate.giver, paneID: lead.uuidString))
+    #expect(
+      try team.store.openMissions().first.map { try MissionCommandHandler.status(of: $0, in: team.store) }?
+        .tasks.first { $0.id == first }?.acceptance == shown)
+    shown.actorAgent = nil
+    #expect(shown == decision)
     #expect(payload.gate?.description.contains("Checked B") == true)
   }
 

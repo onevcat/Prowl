@@ -365,7 +365,7 @@ final class MissionCommandHandler: CommandHandler {
           assignment: task.assignment, submission: task.number, decision: task.decision,
           gate: try task.number.flatMap { number in
             try store.latestGate(item.record.id, submission: number).map { try store.gateStatus($0) }
-          }, acceptance: task.gateAcceptance)
+          }, acceptance: store.identified(task.gateAcceptance))
       },
       progress: try store.latestProgress(of: mission.id).map {
         .init(time: CoordinationStore.eventTime($0.time), text: $0.text)
@@ -417,7 +417,9 @@ extension MissionStatusParent {
   init(_ parent: MissionParent, in store: CoordinationStore) throws {
     switch parent {
     case .person: self.init(agentID: nil)
-    case .agent(let id): self.init(agentID: id, isGone: try store.isAway(agentID: id))
+    case .agent(let id):
+      let agent = store.identity(ofAgent: id)
+      self.init(agentID: id, paneID: agent.paneID, name: agent.name, isGone: try store.isAway(agentID: id))
     }
   }
 }

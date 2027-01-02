@@ -58,7 +58,8 @@ resume. A permission prompt or an ordinary draft alone has no queue reason.
 
 The app resolves the caller from the socket peer. The holder and giver can read. Only the
 holder can answer. Only the dispatching pane can adjudicate. Read returns `id`, `assignment`, `giver`, `target`, `prompt` and
-`state`. Use the returned version. A stale version returns `TASK_STALE_ASSIGNMENT`
+`state`, and the agents in `giver_agent` and `holder_agent` (see [the identity of an agent](mission.md#the-identity-of-an-agent)).
+`target` is the pane of the holder at the assignment. Use the returned version. A stale version returns `TASK_STALE_ASSIGNMENT`
 with the current `assignment` and `record` in details, without a write.
 The summary is a nonempty single line of at most 32 KiB with no control characters.
 Done and fail add `submission` to `target`, `receipt` and `replayed`. Identical retries replay the first receipt. A different answer fails with
@@ -172,8 +173,8 @@ the reviewed version only if that first sample was clean.
 Acceptance samples the tree again. Only a `clean` verdict with all three samples clean at the
 same commit allows acceptance without a reason. For any other verdict, missing verdict or
 unverified version, retry the gate or pass a nonempty `--reason` to accept. A missing reason
-returns `TASK_INVALID_DECISION` and shows the three versions. The actor ID (`actor`), optional
-member name (`member`), reason and final sample appear in `gate.acceptance` and in
+returns `TASK_INVALID_DECISION` and shows the three versions. The actor ID (`actor`), its
+`actor_agent`, optional member name (`member`), reason and final sample appear in `gate.acceptance` and in
 `mission status` under `tasks[].acceptance`.
 
 If the gate is blocked, resolve the prompt before choosing Retry in the workflow run panel.

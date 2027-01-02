@@ -281,9 +281,10 @@ extension MissionTeamCommands {
     _ agentID: String, context: CLICommandContext
   ) async -> MissionResumeCoordinator {
     let response = await sessions.resumeAgent(AgentsResumeInput(agentID: agentID), context)
+    let name = store.identity(ofAgent: agentID).name
     guard let error = response.error else {
       let payload = try? response.data?.decode(as: AgentsResumePayload.self)
-      return .init(agentID: agentID, result: .resumed, paneID: payload?.pane.id)
+      return .init(agentID: agentID, name: name, result: .resumed, paneID: payload?.pane.id)
     }
     let details = try? error.details?.decode(as: AgentsResumeErrorDetails.self)
     let result: MissionResumePayload.Result =
@@ -292,7 +293,8 @@ extension MissionTeamCommands {
       case "dispatches-not-moved": .resumed
       default: .failed
       }
-    return .init(agentID: agentID, result: result, paneID: details?.pane?.id, problem: error.message)
+    return .init(
+      agentID: agentID, name: name, result: result, paneID: details?.pane?.id, problem: error.message)
   }
 
   // MARK: - Result
