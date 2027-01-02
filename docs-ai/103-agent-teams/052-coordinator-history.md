@@ -56,3 +56,10 @@ Use the event owner for access and the actor snapshot for display. A person can 
 coordinator in its own pane can read only its own history. Neither a pane that an agent created nor an
 unidentified caller speaks for the person. Listing coordinators applies the same restriction. Read the
 files directly, without acknowledging inbox items. An unavailable file affects only its event.
+
+Version 12 already stores the submission files of each brief in order. At read time, count the results
+on that brief before applying the cursor or filtering by coordinator. Use that submission's body for
+the result and its return file for the reason. The registration and each change of parent start a new
+period of ownership. Assign the result, decision and closure separately to the owner at each event.
+A handover ends the previous period even if the relation to the next coordinator is missing. Keep
+unattributed events out of both histories and report the gap only to the person listing coordinators.

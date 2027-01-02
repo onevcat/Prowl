@@ -112,7 +112,8 @@ has `lead: live, agent <agent ID>, pane <pane ID>`.
 ## `prowl mission timeline [--coordinator <id> | --agent <id>] [--after <sequence>] [--limit <count>]`
 
 The command name is `mission.timeline` and the schema is `prowl.cli.mission.timeline.v1`.
-The person can read every history. An agent in its own pane sees only the coordinators it served as.
+The person can read every history. An agent in its own pane sees only its own histories. After a retry,
+the former agent cannot read the request that replaced it.
 An unidentified caller, a pane made by an agent or an agent asking for another coordinator gets
 `MISSION_NOT_PERMITTED`. Reading a history never marks a message as read.
 
@@ -152,11 +153,21 @@ event. A person, including a person whose words came through a pane, has no such
 
 - A submitted request or retry has its own `text`. A manual coordinator has `no_request`.
 - A Mission event has `mission_id` and, when known, `mission_name`. The registration has the first brief
-  in `text`. A handover has `direction` (`in` or `out`) and `other_agent_id`. A failure can have a `reason`.
+  in `text`. A handover has `direction` (`in` or `out`) and `other_agent`, the identity on the opposite
+  side at that event. A failure can have a `reason`.
+- Each result on the brief has `kind: dispatch.completed`, `task_id`, the one-based `submission` number,
+  `outcome` and the summary in `text`. A return (`dispatch.returned`) includes the reason in `text`.
+  Acceptance (`dispatch.accepted`) and invalidation (`dispatch.voided`) identify the submission too.
+  The Mission's completion, closure and reopening have their own entries.
 - Questions and answers have `question_id`. The answer also has `reply_id`. Read each event's `text` on
   the history that owned it at the time, even after a change of parent.
 - An unavailable file gives `text_unavailable` instead of `text`. A record that did not retain the request,
   failure reason or initial brief has `missing_request`, `missing_failure` or `missing_brief`, respectively.
+
+A handover can separate a result from its decision. The history shows each on the side that owned
+the Mission when it happened. If the record cannot establish ownership, the first unfiltered page
+of the person's index reports the number of such events as `missing_ownership`. These events and their
+bodies stay out of the histories. The count is absent when zero.
 
 Both responses include `next` only when another entry follows. Pass it as `--after` with the same selector.
 The default is 100 entries and the allowed range is 1 to 5000. A page can end sooner to keep bodies whole.

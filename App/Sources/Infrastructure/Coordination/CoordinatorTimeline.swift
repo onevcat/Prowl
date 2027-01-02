@@ -44,17 +44,68 @@ extension CoordinationStore {
     return try coordinatorIndex(for: owner, page: input)
   }
 
+  // Version 12 already records changes of ownership and the ordered submissions of each brief.
+  // Count every submission before filtering by owner or cursor. A result and the decision about it
+  // can be on opposite sides of a handover. A missing handover row must still end the previous span.
+  private static let missionHistory = """
+    WITH steps AS (
+      SELECT sequence, kind, record_id AS mission, NULL AS task
+      FROM events WHERE kind IN ('mission.registered', 'mission.adopted', 'mission.completed',
+        'mission.closed', 'mission.reopened')
+      UNION ALL
+      SELECT e.sequence, e.kind, json_extract(d.binding, '$.task.mission'), d.id
+      FROM events e JOIN dispatches d ON d.id = e.record_id
+      WHERE e.kind IN ('dispatch.completed', 'dispatch.returned', 'dispatch.accepted', 'dispatch.voided')
+        AND CASE WHEN json_valid(d.binding) THEN json_extract(d.binding, '$.task.isBrief') = 1 END),
+    numbered AS (
+      SELECT *, max(CASE WHEN kind IN ('mission.registered','mission.adopted') THEN sequence END)
+          OVER (PARTITION BY mission ORDER BY sequence) AS boundary,
+        count(*) FILTER (WHERE kind = 'dispatch.completed') OVER (PARTITION BY task ORDER BY sequence) AS submission
+      FROM steps),
+    owners AS (
+      SELECT h.sequence, h.coordinator_id FROM coordinator_events h JOIN events e USING(sequence)
+      WHERE e.kind = 'mission.registered'
+        OR (e.kind = 'mission.adopted' AND json_extract(h.detail,'$.direction') = 'in')),
+    changes AS (
+      SELECT n.*, o.coordinator_id FROM numbered n LEFT JOIN owners o ON o.sequence = n.boundary
+      WHERE n.kind NOT IN ('mission.registered', 'mission.adopted'))
+    """
+
+  /// Only the person can learn about gaps. Do not attach their content to either side.
+  private func missingOwners() throws -> Int? {
+    let rows = try database.run(
+      """
+      \(Self.missionHistory)
+      SELECT count(*) FROM changes c JOIN missions m ON m.id = c.mission
+      LEFT JOIN missions parent ON parent.id = m.parent_mission
+      WHERE c.coordinator_id IS NULL
+        AND (parent.kind = 'coordinator' OR c.mission IN (
+          SELECT e.record_id FROM coordinator_events h JOIN events e USING(sequence)
+          WHERE e.kind IN ('mission.registered','mission.adopted')))
+        AND (c.boundary IS NULL OR c.boundary NOT IN (
+          SELECT h.sequence FROM coordinator_events h
+          JOIN mission_members a ON a.agent_id = json_extract(h.detail, '$.otherAgent') AND a.agent_id != ''
+          JOIN missions team ON team.id = a.mission_id AND team.kind = 'team'
+          WHERE json_extract(h.detail, '$.direction') = 'out'))
+      """)
+    guard let count = rows.first?.first.flatMap(Int.init) else { throw Failure.invalidRecord }
+    return count > 0 ? count : nil
+  }
+
   private func coordinatorIndex(for owner: String?, page: MissionTimelineInput) throws -> Timeline {
     let rows = try database.run(
       """
-      WITH bounds AS (
+      \(Self.missionHistory),
+      updated AS (SELECT coordinator_id, max(sequence) AS last FROM changes GROUP BY coordinator_id),
+      bounds AS (
         SELECT coordinator_id, min(sequence) AS first, max(sequence) AS last
         FROM coordinator_events
         WHERE ?1 = '' OR coordinator_id IN (
           SELECT coordinator_id FROM coordinator_events WHERE agent_id = ?1 AND agent_id != '')
         GROUP BY coordinator_id HAVING min(sequence) > CAST(?2 AS INTEGER))
       SELECT b.coordinator_id, b.first, start.time, latest.kind, h.agent_id, h.detail
-      FROM bounds b JOIN events start ON start.sequence = b.first JOIN events latest ON latest.sequence = b.last
+      FROM bounds b JOIN events start ON start.sequence = b.first LEFT JOIN updated u USING(coordinator_id)
+      JOIN events latest ON latest.sequence = max(b.last, coalesce(u.last, 0))
       JOIN coordinator_events h ON h.coordinator_id = b.coordinator_id AND h.sequence = b.last
       WHERE ?3 = '' OR h.agent_id = ?3
       ORDER BY b.first LIMIT CAST(?4 AS INTEGER)
@@ -66,22 +117,39 @@ extension CoordinationStore {
         coordinatorID: row[0], sequence: first, time: Self.eventTime(Date(timeIntervalSinceReferenceDate: time)),
         agent: detail.identity(row[4]), lastEvent: row[3])
     }
-    return Timeline(coordinators: entries, next: rows.count > page.limit ? entries.last?.sequence : nil)
+    let missing = owner == nil && page.agentID == nil && page.after == 0 ? try missingOwners() : nil
+    return Timeline(
+      coordinators: entries, next: rows.count > page.limit ? entries.last?.sequence : nil,
+      missingOwnership: missing)
   }
 
   private func history(of id: String, page: MissionTimelineInput) throws -> Timeline {
     let rows = try database.run(
       """
-      SELECT h.sequence, e.time, e.kind, e.actor, e.actor_agent, e.record_id, h.agent_id, h.detail,
+      \(Self.missionHistory),
+      history AS (
+        SELECT sequence, agent_id, detail, NULL AS mission, NULL AS task, NULL AS submission
+        FROM coordinator_events WHERE coordinator_id = ?1 AND sequence > CAST(?2 AS INTEGER)
+        UNION ALL
+        SELECT sequence, '', '{}', mission, task, submission FROM changes
+        WHERE coordinator_id = ?1 AND sequence > CAST(?2 AS INTEGER)
+        ORDER BY sequence LIMIT CAST(?3 AS INTEGER))
+      SELECT h.sequence, e.time, e.kind, e.actor, e.actor_agent, coalesce(h.mission, e.record_id), h.agent_id, h.detail,
         coalesce(q.reply_id, ''), coalesce(i.body, ''),
-        coalesce(CASE WHEN json_valid(m.body) THEN json_extract(m.body, '$.name') END, '')
-      FROM coordinator_events h JOIN events e USING(sequence)
-      LEFT JOIN missions m ON e.kind = 'mission.adopted' AND m.id = e.record_id AND m.kind = 'team'
+        coalesce(CASE WHEN json_valid(m.body) THEN json_extract(m.body, '$.name') END, ''),
+        coalesce(h.task, ''), coalesce(h.submission, ''),
+        coalesce(CASE WHEN h.submission > 0 THEN
+          json_extract(d.binding, '$.task.submissions[' || (h.submission - 1) || ']') END, ''),
+        coalesce(peer.detail, '{}')
+      FROM history h JOIN events e USING(sequence)
+      LEFT JOIN missions m ON m.id = coalesce(h.mission, e.record_id) AND m.kind = 'team'
+      LEFT JOIN dispatches d ON d.id = h.task
+      LEFT JOIN coordinator_events peer ON e.kind = 'mission.adopted' AND peer.sequence = e.sequence
+        AND peer.agent_id != '' AND peer.agent_id = json_extract(h.detail, '$.otherAgent')
       LEFT JOIN questions q ON q.id = e.record_id AND e.kind GLOB 'question.*'
       LEFT JOIN inbox_items i ON i.id =
         CASE WHEN e.kind IN ('question.answered','question.late') THEN q.reply_id ELSE q.id END
-      WHERE h.coordinator_id = ? AND h.sequence > CAST(? AS INTEGER)
-      ORDER BY h.sequence LIMIT CAST(? AS INTEGER)
+      ORDER BY h.sequence
       """, [id, String(page.after), String(page.limit + 1)])
     var events: [Timeline.Event] = []
     // A page of large messages can exceed the socket frame. Keep each body whole and always make progress.
@@ -111,11 +179,20 @@ extension CoordinationStore {
     event.missingFailure = detail.missingFailure
     event.reason = detail.eventReason
     var file = detail.request
-    if event.kind.hasPrefix("mission.") {
+    if !row[11].isEmpty {
+      event.missionID = row[5]
+      event.missionName = row[10].isEmpty ? nil : row[10]
+      event.taskID = row[11]
+      event.submission = Int(row[12])
+      file = try event.submissionFile(row[13])
+    } else if event.kind.hasPrefix("mission.") {
       event.missionID = row[5]
       event.missionName = detail.missionName ?? (row[10].isEmpty ? nil : row[10])
       event.direction = detail.direction
-      event.otherAgentID = detail.otherAgent
+      if let other = detail.otherAgent {
+        let peer = try JSONDecoder().decode(CoordinatorEventDetail.self, from: Data(row[14].utf8))
+        event.otherAgent = peer.identity(other)
+      }
       if event.kind == "mission.registered" {
         file = detail.brief
         if file == nil { event.missingBrief = true }
@@ -152,5 +229,22 @@ extension CoordinationStore.CoordinatorEventDetail {
 
   fileprivate func identity(_ id: String) -> AgentIdentity? {
     id.isEmpty ? nil : AgentIdentity(agentID: id, paneID: paneID, name: name)
+  }
+}
+
+extension MissionTimelinePayload.Event {
+  /// A return has its own body. Never use the current result or reason for an older submission.
+  fileprivate mutating func submissionFile(_ json: String) throws -> String? {
+    struct Submission: Decodable {
+      let body: String
+      let returnBody: String?
+      let outcome: String
+    }
+    guard kind == "dispatch.completed" || kind == "dispatch.returned" else { return nil }
+    guard !json.isEmpty else { return "" }
+    let value = try JSONDecoder().decode(Submission.self, from: Data(json.utf8))
+    if kind == "dispatch.returned" { return value.returnBody ?? "" }
+    outcome = value.outcome
+    return value.body
   }
 }

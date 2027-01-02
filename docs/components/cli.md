@@ -1239,7 +1239,10 @@ You can omit it if you want to type directly into the lead's pane.
 - `prowl mission timeline` lists coordinator IDs, including failed starts and removed coordinators.
   Run it in a shell you opened in Prowl. A coordinator in its own pane sees only its own history.
   Use `--coordinator <id>` to read the submitted requests, initial Mission briefs, questions, answers,
-  launches and changes of parent. `--agent <id>` opens the matching history or lists the matches if there
+  launches, changes of parent, results, decisions and closures. A result and its decision can appear
+  in different histories if the parent changed in between. When a record lacks evidence of ownership,
+  the person's index reports the gap and neither history includes the body.
+  `--agent <id>` opens the matching history or lists the matches if there
   are several. A missing file affects only its entry. The command leaves the inbox unchanged.
   Use `--limit <count>` (1–5000, default 100) and continue with `--after <sequence>` only when the
   command prints a continuation or the JSON has `next`.

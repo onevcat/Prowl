@@ -153,7 +153,7 @@ struct CoordinatorTimelineTests {
     try team.dispatches.adoptMission(id, by: "b", actor: "person")
     let incoming = try await team.run(.timeline(.init(agentID: "b")), from: second).get(MissionTimelinePayload.self)
     let change = try #require(incoming.events?.first { $0.kind == "mission.adopted" })
-    #expect(change.direction == "in" && change.otherAgentID == "a")
+    #expect(change.direction == "in" && change.otherAgent?.agentID == "a")
     #expect(change.missionName != nil && change.missionID == id)
     #expect(incoming.events?.compactMap(\.text).isEmpty == true)
     #expect(
@@ -225,5 +225,64 @@ struct CoordinatorTimelineTests {
     let page = try await team.run(.timeline(.init(agentID: "previous")), from: team.person).get(
       MissionTimelinePayload.self)
     #expect(page.events?.compactMap(\.text) == ["First", "Private"])
+  }
+
+  @Test func oldResultsFollowTheOwnerAtEachDecision() async throws {
+    let team = try MissionTeamFixture()
+    let former = try team.openAgent("a")
+    let started = try await team.start(from: former, brief: "Start")
+    let mission = started.mission.id
+    let task = try #require(started.brief)
+    let lead = try team.pane(of: "lead", in: mission)
+    _ = try await team.report("First result", from: lead)
+    team.close(former)
+    let next = try team.openAgent("b")
+    try team.dispatches.adoptMission(mission, by: "b", actor: "person")
+    try await team.decide(.return, task, assignment: 1, submission: 1, from: next)
+    _ = try await team.report("Fixed result", from: lead)
+    try await team.decide(.accept, task, assignment: 2, submission: 2, from: next)
+    _ = try await team.run(.close(id: mission), from: next).get(MissionClosePayload.self)
+
+    // Version 12 wrote the dispatch and close events without a coordinator association.
+    let store = team.store
+    let old = try store.database.run(
+      """
+      SELECT kind FROM coordinator_events JOIN events USING(sequence)
+      WHERE kind LIKE 'dispatch.%' OR kind IN ('mission.closed', 'mission.completed')
+      """)
+    #expect(old.isEmpty)
+    let before = try store.lastEvent()
+    let first = try store.timeline(.init(agentID: "a"), caller: .person)
+    let second = try store.timeline(.init(agentID: "b"), caller: .person)
+    #expect(first.events?.compactMap(\.text) == ["Start", "First result"])
+    #expect(second.events?.compactMap(\.text) == ["Add a test", "Fixed result"])
+    let events = try #require(second.events)
+    #expect(
+      events.filter { $0.kind.hasPrefix("dispatch.") }.map(\.kind) == [
+        "dispatch.returned", "dispatch.completed", "dispatch.accepted",
+      ])
+    #expect(events.compactMap(\.submission) == [1, 2, 2])
+    #expect(events.compactMap(\.outcome) == ["succeeded"])
+    #expect(events.compactMap(\.taskID) == [task, task, task])
+    let afterReturn = try #require(events.first { $0.kind == "dispatch.returned" }?.sequence)
+    let page = try store.timeline(.init(agentID: "b", after: afterReturn, limit: 1), caller: .person)
+    #expect(page.events?.first?.text == "Fixed result")
+    #expect(page.events?.first?.submission == 2)
+    #expect(events.last?.kind == "mission.closed")
+    #expect(try store.timeline(.init(), caller: .person).coordinators?.last?.lastEvent == "mission.closed")
+    #expect(try store.lastEvent() == before)
+
+    // A handover without its evidence is still a boundary. Neither side can inherit those bodies.
+    try store.database.run("DELETE FROM coordinator_events WHERE json_extract(detail, '$.direction') = 'in'")
+    #expect(try store.timeline(.init(), caller: .person).missingOwnership == 5)
+    try store.database.run(
+      "DELETE FROM coordinator_events WHERE sequence IN (SELECT sequence FROM events WHERE kind = 'mission.adopted')")
+    let earlier = try store.timeline(.init(agentID: "a"), caller: .person)
+    let later = try store.timeline(.init(agentID: "b"), caller: .person)
+    #expect(earlier.events?.compactMap(\.text) == ["Start", "First result"])
+    #expect(later.events?.compactMap(\.text) == [])
+    #expect(try store.timeline(.init(), caller: .person).missingOwnership == 5)
+    let restricted = try await team.run(.timeline(.init()), from: next).get(MissionTimelinePayload.self)
+    #expect(restricted.missingOwnership == nil)
   }
 }

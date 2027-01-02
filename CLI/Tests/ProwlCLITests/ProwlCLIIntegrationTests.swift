@@ -1551,7 +1551,7 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
     guard case .mission(.timeline(let input)) = envelope.command else { return XCTFail("Expected mission.timeline") }
     XCTAssertEqual(input, MissionTimelineInput(coordinatorID: "c123", after: 5, limit: 1))
-    XCTAssertTrue(result.stdout.contains("m123  Fix the build  pane:p123 (Writer, agent a123)\n  Run\n  the tests."))
+    XCTAssertTrue(result.stdout.contains("m123  Fix the build  by pane:p123 (Writer, agent a123)\n  Run\n  the tests."))
     XCTAssertFalse(result.stdout.contains("More events"))
   }
 

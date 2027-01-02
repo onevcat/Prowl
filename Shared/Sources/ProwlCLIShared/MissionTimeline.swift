@@ -38,9 +38,11 @@ public struct MissionTimelinePayload: Codable, Sendable, Equatable {
   public let events: [Event]?
   /// The sequence of the last entry on this page. Absent when the page is the last one.
   public let next: Int?
+  public let missingOwnership: Int?
 
-  public init(coordinators: [Coordinator], next: Int?) {
+  public init(coordinators: [Coordinator], next: Int?, missingOwnership: Int? = nil) {
     self.coordinators = coordinators
+    self.missingOwnership = missingOwnership
     self.next = next
     coordinatorID = nil
     events = nil
@@ -51,11 +53,13 @@ public struct MissionTimelinePayload: Codable, Sendable, Equatable {
     self.events = events
     self.next = next
     coordinators = nil
+    missingOwnership = nil
   }
 
   enum CodingKeys: String, CodingKey {
     case coordinatorID = "coordinator_id"
     case coordinators, events, next
+    case missingOwnership = "missing_ownership"
   }
 
   public struct Coordinator: Codable, Sendable, Equatable {
@@ -85,7 +89,10 @@ public struct MissionTimelinePayload: Codable, Sendable, Equatable {
     public var missionID: String?
     public var missionName: String?
     public var direction: String?
-    public var otherAgentID: String?
+    public var otherAgent: AgentIdentity?
+    public var taskID: String?
+    public var submission: Int?
+    public var outcome: String?
     public var questionID: String?
     public var replyID: String?
     public var text: String?
@@ -119,7 +126,9 @@ extension MissionTimelinePayload.Event {
     case actorAgent = "actor_agent"
     case missionID = "mission_id"
     case missionName = "mission_name"
-    case otherAgentID = "other_agent_id"
+    case otherAgent = "other_agent"
+    case taskID = "task_id"
+    case submission, outcome
     case questionID = "question_id"
     case replyID = "reply_id"
     case textUnavailable = "text_unavailable"
