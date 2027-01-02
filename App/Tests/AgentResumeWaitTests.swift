@@ -345,7 +345,7 @@ struct AgentResumeWaitTests {
 }
 
 /// A real child process that stands in for an agent.
-private final class StoppableProcess {
+final class StoppableProcess {
   private let process = Process()
   private let input = Pipe()
   var pid: pid_t { process.processIdentifier }

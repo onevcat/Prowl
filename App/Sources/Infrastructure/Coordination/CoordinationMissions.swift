@@ -789,6 +789,11 @@ extension CoordinationStore {
     ).compactMap { row in MissionWorkflowPane(detail: row[0]).map { ($0, UUID(uuidString: row[1])) } }
   }
 
+  /// True for the pane of a member or of a workflow role, also after the launch ended.
+  func isMissionLaunch(at surfaceID: UUID) throws -> Bool {
+    try !database.run("SELECT 1 FROM mission_panes WHERE surface_id = ?", [surfaceID.uuidString]).isEmpty
+  }
+
   func missionPane(at surfaceID: UUID) throws -> MissionPane {
     let row = try database.run(
       "SELECT mission_id, member_id, detail FROM mission_panes WHERE surface_id = ?", [surfaceID.uuidString]

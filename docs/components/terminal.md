@@ -356,7 +356,8 @@ worktree, so keyboard input goes to the highlighted card.
 - It also asks when the coordinator in the pane has a question for you with no answer, and says how many.
 - A closed pane or tab stays restorable for Ghostty's `undo-timeout` (5 s by
   default). Observers see the close immediately: `prowl agents wait` reports the
-  pane as gone, and a restored pane gets a **new** short handle. See
+  pane as gone, and a restored pane gets a **new** short handle. An agent that Prowl started
+  from a Profile keeps its agent ID, inbox and tasks when it still runs. See
   [undo close](../reference/keyboard-shortcuts.md#undo-close).
 - `--capture` and stable reads depend on the pane's shell integration; agents
   running full-screen TUIs may need `read --wait-stable` rather than `--capture`.

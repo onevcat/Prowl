@@ -1065,7 +1065,7 @@ struct AgentRecordTests {
     #expect(try fixture.owner.agents(state: .gone).map(\.id) == [agentID])
   }
 
-  private static func makeLead(in fixture: RecordFixture, pane: UUID, agentID: String) throws {
+  static func makeLead(in fixture: RecordFixture, pane: UUID, agentID: String) throws {
     let folder = fixture.root.appending(path: "work", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let place = try fixture.owner.registerMission(
@@ -1753,9 +1753,10 @@ final class RecordFixture {
   ) throws {
     try previousLaunch(root, profileID)
     owner = try CoordinationStore(baseDirectory: root)
+    // The time for an undo never ends here, also on a slow machine.
     manager = WorktreeTerminalManager(
       runtime: GhosttyRuntime(), agentDispatchStore: AgentDispatchStore(coordination: owner, coalescingClock: clock),
-      skipsSurfaceCreationForTesting: true)
+      undoCloseClock: TestClock(), skipsSurfaceCreationForTesting: true)
     state = manager.state(for: Self.worktree)
   }
 
@@ -1891,6 +1892,26 @@ final class RecordFixture {
       dispatchesSettle: { [manager] in manager.agentDispatchStore.isSettlingLoss(agentID: $0) },
       agentProcessRuns: agentProcessRuns ?? { [manager] in manager.agentRecords.agentProcessRuns(agentID: $0) },
       missionMember: { [unowned self] in try missionMember($0) }, layoutReady: layoutReady, clock: clock)
+  }
+
+  // MARK: Undo
+
+  /// A pane whose agent has a real process, as the detector sees it.
+  func launch(process pid: pid_t, session: String? = "S1") throws -> (agentID: String, pane: UUID) {
+    manager.resolvePane = { [unowned self] in target($0) }
+    let pane = try launch()
+    let agentID = try #require(manager.agentRecords.agentID(surfaceID: pane))
+    report(process: pid, in: pane, session: session)
+    return (agentID, pane)
+  }
+
+  /// The pane has no real agent, so the detector must not look.
+  func report(process pid: pid_t, in pane: UUID, session: String? = "S1") {
+    state.agentDetectionTasks[pane]?.cancel()
+    state.surfaceAgentStates[pane] = PaneAgentState(detectedAgent: .claude, launchProcess: .local(pid))
+    guard let entry = try? entry(pane, agent: .claude, session: session ?? "", session == nil ? .medium : .exact)
+    else { return }
+    state.onAgentEntryChanged?(entry)
   }
 
   // MARK: Dispatches

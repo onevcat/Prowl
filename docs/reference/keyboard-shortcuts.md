@@ -217,7 +217,9 @@ undo history is app-wide and time-ordered: `⌘Z` restores the latest close even
 happened in another tab or worktree, and Prowl selects that worktree and tab (in
 Canvas, the restored card becomes the primary selection) so the restore is visible.
 A pane launched from an Agent Profile keeps its Profile identity, managed-hook
-signals, and Codex notification forwarding across the restore. Closing the last
+signals, and Codex notification forwarding across the restore. When its agent still runs, the
+agent also has its agent ID, its inbox and its tasks again. The row of a coordinator comes back as
+before the close. A member of a Mission stays lost for its Mission. Closing the last
 tab of a worktree is undoable too: with no terminal left to take the key, the
 main window hands it to Ghostty's app-level binding dispatch, so your real
 `undo` / `redo` bindings apply (defaults `⌘Z`, `⌘⇧T`, `⌘⇧Z`; rebinding, unbinding,

@@ -739,7 +739,8 @@ prowl agents wait --dispatch "$dispatch_id" --timeout 600 --json
 The resume makes the interrupted dispatches of that agent pending again in the new pane, and a
 task gets the next assignment: the agent reads it again with `prowl task read`. Ask the person
 before you resume after `app.pane-closed`: someone closed that pane. Prowl never resumes by
-itself. A workflow step is not resumed, and an agent that you typed into a shell has no record:
+itself. When the person undoes the close and the agent still runs, no resume is necessary: its interrupted
+dispatches are pending again in the old pane in the same way. A wait that returned stays returned, so wait again. A workflow step is not resumed, and an agent that you typed into a shell has no record:
 when it exits without ending its session, its dispatch stays pending until its pane closes.
 
 Managed Codex turn-end hooks must match the independently detected pane session before

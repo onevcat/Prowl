@@ -38,6 +38,8 @@ final class WorktreeTerminalManager {
   /// Recently Closed in the sidebar (docs-ai 103.043). Nil while Missions are off.
   @ObservationIgnored var closedMissions: (@MainActor (Int) throws -> ClosedMissionPage)?
   @ObservationIgnored var reopenMission: (@MainActor (ClosedMission) async -> MissionReopenResult)?
+  /// The pane as a command sees it. Only the app knows the repositories.
+  @ObservationIgnored var resolvePane: @MainActor (UUID) -> TabResolvedTarget? = { _ in nil }
   @ObservationIgnored let commandFocus = CommandFocus()
   /// Durable records of the agents launched from a Profile (docs-ai 103 A6a).
   @ObservationIgnored let agentRecords: AgentRecordBook
@@ -120,7 +122,9 @@ final class WorktreeTerminalManager {
     agentRecords.launchGeneration = { [weak agentObservationStore] in
       agentObservationStore?.launchGeneration(surfaceID: $0)
     }
-    agentRecords.restoreInbox = { [weak heldMessages] in try heldMessages?.restoreInbox($0, at: $1, moved: $2) }
+    agentRecords.restoreInbox = { [weak heldMessages] in
+      try heldMessages?.restoreInbox($0, at: $1, moved: $2, listsOpenWork: $3)
+    }
     agentDispatchStore.coordination?.memberActivity = { [weak heldMessages] in
       heldMessages?.activity(in: $0.uuidString) ?? .init()
     }
@@ -129,6 +133,7 @@ final class WorktreeTerminalManager {
     self.codexVersionQuery = codexVersionQuery
     self.hookResourcesProvider = hookResourcesProvider
     self.forwardingRecordBaseDirectory = forwardingRecordBaseDirectory
+    agentRecords.agentReturned = { [weak self] in self?.agentReturned($0, to: $1) }
     agentRecords.hasForegroundJob = { [weak self] pane, caller in
       guard let bridge = self?.states.values.lazy.compactMap({ $0.surfaceView(for: pane)?.bridge }).first,
         let group = bridge.foregroundProcessGroupID()
@@ -1016,6 +1021,27 @@ final class WorktreeTerminalManager {
       actor: actor)
   }
 
+  /// An undo brought the pane of this agent back. A task whose loss did not settle yet stays as it is. One that is
+  /// interrupted goes back to the agent as a new assignment.
+  private func agentReturned(_ agentID: String, to surfaceID: UUID) {
+    var result = AgentDispatchResumption(isListComplete: false)
+    if let target = resolvePane(surfaceID) {
+      // No probe saw the restored pane yet. The epoch must accept the process that the first probe finds.
+      let evidenceEpoch =
+        agentObservationStore.hasManagedHook(surfaceID: surfaceID)
+        ? agentObservationStore.currentEvidenceEpoch(surfaceID: surfaceID) : nil
+      let pane = AgentDispatchBinding(
+        surfaceID: surfaceID, target: TabTarget(from: target),
+        evidenceEpoch: evidenceEpoch ?? agentObservationStore.beginDispatchEpoch(surfaceID: surfaceID),
+        agentID: agentID)
+      let undelivered = agentDispatchStore.surfaceRestored(pane)
+      result = agentDispatchStore.resumeDispatches(to: pane, isSamePane: true, actor: AgentRecordBook.undoActor)
+      result.assignments.insert(contentsOf: undelivered, at: 0)
+    }
+    if !result.isComplete { terminalLogger.warning("Could not return all tasks to the agent of a restored pane.") }
+    agentRecords.dispatchesMoved(to: surfaceID, agentID: agentID, result.assignments)
+  }
+
   /// The new session of a member takes the tasks that its last one lost. The agent gets them in one line with its
   /// unread items when Prowl detects it.
   func continueDispatches(agentID: String, target: TabResolvedTarget) -> AgentDispatchResumption {
@@ -1390,7 +1416,7 @@ final class WorktreeTerminalManager {
       agentObservationStore.publishSurfaceClosed(surfaceID: surfaceID)
       agentDispatchStore.surfaceClosed(surfaceID: surfaceID)
       heldMessages.targetClosed(surfaceID.uuidString)
-      agentRecords.surfaceClosed(surfaceID)
+      agentRecords.surfaceClosed(surfaceID, isRetained: state?.isRetainedForUndo(surfaceID) == true)
     }
     state.onLaunchedAgentEnded = { [weak self, weak state] surfaceID in
       guard let self else { return }
@@ -1530,6 +1556,7 @@ final class WorktreeTerminalManager {
           free([pane.view])
           continue
         }
+        agentRecords.surfaceRestored(pane.view.id)
         closeUndoStack.recordReopen(.pane(worktreeID: worktreeID, surfaceID: pane.view.id))
         emit(.tabRestored(worktreeID: worktreeID, tabID: pane.tabID))
         return true
@@ -1540,6 +1567,7 @@ final class WorktreeTerminalManager {
         for tab in tabs.reversed() {
           if state.restore(tab: tab, select: tabs.count == 1 || tab.wasSelected) {
             restored.append(tab.tabID)
+            for leaf in tab.tree.leaves() { agentRecords.surfaceRestored(leaf.id) }
           } else {
             free(tab.tree.leaves())
           }
@@ -1579,6 +1607,7 @@ final class WorktreeTerminalManager {
   /// possible restore is released now.
   private func free(_ surfaces: [GhosttySurfaceView]) {
     let surfaceIDs = surfaces.map(\.id)
+    agentRecords.surfacesFreed(surfaceIDs)
     for state in states.values {
       state.dropProgramStatusStores(forSurfaceIDs: surfaceIDs)
     }

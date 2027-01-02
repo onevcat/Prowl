@@ -123,7 +123,9 @@ pane has a record and that a restart ends them all; its event order leaves out `
 
 - Gone records grow without a limit. Retention is not decided.
 - An undone close brings back a pane whose record is already `gone` (`pane-closed`), like its
-  dispatch. PR 2 refuses a resume while that pane hosts an agent (`pane-live`).
+  dispatch. PR 2 refuses a resume while that pane hosts an agent (`pane-live`). Since 2027-01-02 the undo
+  makes the record live again, except for a member of a Mission: see
+  [069.003](../069-undo-close-terminal/003-agent-record-after-undo.md).
 - An agent that ends before the detector first sees it keeps its record `live` until its
   pane closes or Prowl starts again. PR 2 ends such a record when it is resumed.
 

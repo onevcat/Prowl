@@ -3591,7 +3591,12 @@ class NewMissionReplay(GateReplay):
 
     def setup(self):
         app = self.app
-        app.env |= {"PROWL_MISSIONS": "1", "PROWL_ACCEPTANCE_NEW_MISSION": "1", "PROWL_ACCEPTANCE_REMINDERS": "1"}
+        app.env |= {"PROWL_MISSIONS": "1", "PROWL_ACCEPTANCE_NEW_MISSION": "1", "PROWL_ACCEPTANCE_REMINDERS": "1",
+                    "PROWL_ACCEPTANCE_UNDO_CLOSE": "1"}
+        # The lead must submit before the time of the undo ends.
+        config = app.root / "home/.config/ghostty/config"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text("undo-timeout = 60s\n")
         (app.root / "notify").touch()
         require(not app.start(), "The test instance must start empty")
         self.repos, self.parent = {}, "coordinator"
@@ -3641,14 +3646,42 @@ class NewMissionReplay(GateReplay):
         self.state(name, "working")
         return mission["id"]
 
-    def finish(self, name, assignment, check=lambda: None):
-        """The lead submits, and the coordinator accepts after the check."""
+    def play_undo(self, text=""):
+        """The person closes a pane by its ID, or undoes the last close."""
+        result, cue = self.app.root / "undo-close-result.txt", self.app.root / "undo-close.txt"
+        result.unlink(missing_ok=True)
+        cue.with_suffix(".tmp").write_text(text)
+        cue.with_suffix(".tmp").replace(cue)
+        wait_for("The close or its undo gave no answer", result.exists)
+        require(result.read_text() == "true", result.read_text())
+
+    @contextmanager
+    def closed_coordinator(self):
+        """The undo brings the pane back with the same agent, which did not stop (docs-ai 069)."""
+        pane, agent = self.panes["coordinator"], self.agent_ids["coordinator"]
+
+        def record():
+            return self.sql("SELECT state, detail, json_extract(body, '$.last_pane') FROM agents WHERE id=?", agent)[0]
+
+        self.play_undo(pane)
+        wait_for("The record did not end with the pane", lambda: record() == ("gone", "pane-closed", pane))
+        yield
+        self.play_undo()
+        wait_for("The undo did not bring the agent back", lambda: [
+            item for item in self.app.run("agents")["agents"] if item["id"] == pane and item["agent_id"] == agent])
+        require(record() == ("live", "", pane) and self.folder_panes() == {pane}, (record(), self.folder_panes()))
+
+    def submit(self, name, assignment):
         self.ask(name, "Done", "mission", "report", "--kind", "result", "--task", self.ids[name],
                  "--assignment", assignment, "--summary", "-")
+
+    def finish(self, name, assignment, submit=None, check=lambda: None):
+        """The lead submits, and the coordinator accepts after the check."""
+        (submit or self.submit)(name, assignment)
         wait_for("The coordinator got no line about the result", lambda: [
             item for owner, item in self.inspect()[1] if owner == self.agent_ids["coordinator"]
             and item["kind"] == "submission" and item["task"]["id"] == self.ids[name]
-            and item["state"] == "delivered"])
+            and item["state"] in ("delivered", "read")])
         check()
         self.ask("coordinator", "", "task", "accept", self.ids[name], "--assignment", assignment, "--submission", "1")
 
@@ -3691,13 +3724,37 @@ class NewMissionReplay(GateReplay):
 
         first, second = self.start_team("one"), self.start_team("two")
         commit = self.commit(first)
-        self.finish("one", "1", lambda: self.check_commits("one", first, commit))
+        self.finish("one", "1", self.submit_while_closed, lambda: self.check_commits("one", first, commit))
         question = self.ask_person()
         app.stop()
         app.start()
         self.open_shell()
         require(self.row(key)[0] == "running", self.row(key))
         self.resume(key, first, second, question)
+
+    def submit_while_closed(self, name, assignment):
+        """The result waits for the coordinator, and comes one time as one line."""
+        with self.closed_coordinator():
+            self.submit(name, assignment)
+            item = [item for owner, item in self.inspect()[1] if owner == self.agent_ids["coordinator"]][-1]
+            require(item["kind"] == "submission" and item["state"] == "queued", item)
+        pointer = f"[Prowl] Run prowl inbox read {item['id']}".encode()
+        path = self.app.logs / self.panes["coordinator"] / "input"
+        # The Enter comes after the paste.
+        wait_for("The result did not reach the coordinator", lambda: pointer + b"\x1b[201~\r" in path.read_bytes())
+        self.end_coordinator_turn(is_restored=True)
+        body = self.ask("coordinator", "", "inbox", "read", item["id"])["body"]
+        require("Done" in body and path.read_bytes().count(pointer) == 1, body)
+
+    def end_coordinator_turn(self, is_restored=False):
+        """Text of the person would make the end of this turn a reminder."""
+        pane = self.panes["coordinator"]
+        self.write_script("coordinator", "end", [["state", "done"]])
+        # The hook of a restored pane has no event yet, so this one proves that it works again.
+        self.app.signal_before_input[pane] = "" if is_restored else self.app.signal_time(pane)
+        self.app.send_control(pane, "end")
+        self.last_send["coordinator"] = time.monotonic()
+        self.state("coordinator", "done")
 
     def commit(self, mission):
         """The lead commits one file and leaves one without a commit."""
@@ -3739,15 +3796,15 @@ class NewMissionReplay(GateReplay):
         result = self.ask("coordinator", "Loud or quiet?", "mission", "report", "--kind", "question", "--text", "-")
         require("mission" not in result and result["person_answers_in"] == "pane", result)
         self.one_reminder(title)
-        self.write_script("coordinator", "end", [["state", "done"]])
-        self.app.is_silent = True  # Text of the person after the question would make the end of the turn a reminder.
-        self.app.send(pane, "end")
-        self.app.is_silent = False
-        self.last_send["coordinator"] = time.monotonic()
-        self.state("coordinator", "done")
+        self.end_coordinator_turn()
         self.one_reminder(title)
         ends = [entry for entry in self.reminders()[before:] if entry.get("pane") == pane]
         require(not ends, ends)
+        # The question comes back with the pane, but not its reminder.
+        before = len(self.reminders())
+        with self.closed_coordinator():
+            pass
+        require(title not in json.dumps(self.reminders()[before:], ensure_ascii=False), self.reminders()[before:])
         return result["question"]["id"]
 
     def pass_answer(self, question):
