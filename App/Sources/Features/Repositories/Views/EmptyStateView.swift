@@ -10,7 +10,7 @@ struct EmptyStateView: View {
   var body: some View {
     let shortcutDisplay = AppShortcuts.display(
       for: AppShortcuts.CommandID.openRepository, in: resolvedKeybindings)
-    let prompt = EmptyStatePrompt(hasProjects: store.state.hasSidebarProjects, shortcutDisplay: shortcutDisplay)
+    let prompt = EmptyStatePrompt(projects: store.state.sidebarProjects, shortcutDisplay: shortcutDisplay)
     ContentUnavailableView {
       Label(prompt.title, systemImage: prompt.systemImage)
     } description: {
@@ -75,6 +75,13 @@ struct EmptyStateView: View {
   }
 }
 
+enum SidebarProjects {
+  case none
+  /// Rows of failed projects cannot be selected, only retried.
+  case allFailed
+  case selectable
+}
+
 /// What the empty detail pane says. With projects in the sidebar, asking to open one would
 /// read as if they were gone.
 struct EmptyStatePrompt: Equatable {
@@ -82,8 +89,9 @@ struct EmptyStatePrompt: Equatable {
   let message: String
   let systemImage: String
 
-  init(hasProjects: Bool, shortcutDisplay: String?) {
-    if hasProjects {
+  init(projects: SidebarProjects, shortcutDisplay: String?) {
+    switch projects {
+    case .selectable:
       title = String(localized: "No worktree or folder selected")
       systemImage = "folder"
       if let shortcutDisplay {
@@ -91,7 +99,15 @@ struct EmptyStatePrompt: Equatable {
       } else {
         message = String(localized: "Select one in the sidebar, or click Add to add another.")
       }
-    } else {
+    case .allFailed:
+      title = String(localized: "No projects could be loaded")
+      systemImage = "folder"
+      if let shortcutDisplay {
+        message = String(localized: "Retry in the sidebar, or press \(shortcutDisplay) to add another.")
+      } else {
+        message = String(localized: "Retry in the sidebar, or click Add to add another.")
+      }
+    case .none:
       title = String(localized: "Open a repository or folder")
       systemImage = "folder.badge.plus"
       if let shortcutDisplay {

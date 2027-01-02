@@ -484,9 +484,11 @@ extension RepositoriesFeature.State {
     orderedRepositoryRoots().map(\.id)
   }
 
-  /// Whether the sidebar lists a project, also one that failed to load. The folder of the coordinators is not one.
-  var hasSidebarProjects: Bool {
-    !orderedRepositoryRoots().isEmpty
+  /// What the sidebar lists. The folder of the coordinators is not a project.
+  var sidebarProjects: SidebarProjects {
+    let ids = orderedRepositoryIDs()
+    guard !ids.isEmpty else { return .none }
+    return ids.allSatisfy { loadFailuresByID[$0] != nil } ? .allFailed : .selectable
   }
 
   /// For the lists of panes and of their notifications. They have the folder of the coordinators too, at the end.

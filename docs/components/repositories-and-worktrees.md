@@ -90,9 +90,10 @@ terminals stay open. Background refreshes do not repeatedly open error dialogs.
   Dropping onto a terminal still inserts paths as text; it does not add projects.
 
 With nothing selected, the main area says what to do next: it asks you to add a
-repository or folder when the sidebar has none, and to select one in the sidebar when
-it does. Both have the **Add...** button. The folder of the Mission coordinators does
-not count as a project.
+repository or folder when the sidebar has none, to select one in the sidebar when it
+does, and to retry in the sidebar when none of its projects could be loaded. All have
+the **Add...** button. The folder of the Mission coordinators does not count as a
+project.
 
 Pick one or more directories. Prowl detects git vs plain, de-duplicates, and
 persists the list. Paths that don't exist or can't be read are reported in an
