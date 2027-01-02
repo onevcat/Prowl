@@ -300,8 +300,10 @@ session. The Missions page shows the coordinator from the submit of the form. Th
 - **A failed start keeps the row** with its cause, and has the state `interrupted`. The session decides what the person
   can do: with no session **Edit and Retry** or **Remove**, with a session **Resume**. Retry uses the same row with a
   new agent. Keep the failed pane until the new one is bound and shown, so the folder never loses its last tab
-  during a successful retry. If the person moved away, close the failed pane without showing the new one. If the
-  launch fails, close both panes and keep the interrupted row unless the person removed it.
+  during a successful retry. If the person moved away, close the failed pane without showing the new one. If a
+  later start or resume still uses the failed pane as its starting point, wait for it to finish before closing the
+  pane. An automatic tab selection must not count as a move by the person. If the launch fails, close both panes and
+  keep the interrupted row unless the person removed it.
 - **This is the only case in which a coordinator is `interrupted`.** A coordinator that ran before a quit keeps its
   state, and its agent record says that it is gone, as in [029](029-b1a-mission-core.md).
 - **The first turn is a turn of the person**, because the person sent the request. Prowl must not record it as a

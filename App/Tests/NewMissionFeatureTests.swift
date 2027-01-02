@@ -188,7 +188,7 @@ struct NewMissionFeatureTests {
     #expect(store.state.newMission == nil && store.state.newMissionDraft.isEmpty)
     #expect(requests.value.map(\.text) == ["Fix it"])
     launch.continuation.yield()
-    await store.receive(\.delegate.newMissionOpened)
+    await store.receive(\.delegate.newMissionLaunchFinished)
     @Shared(.appStorage("newMissionProfileID")) var last: String?
     #expect(last == Self.claude.id.uuidString)
   }
@@ -463,14 +463,12 @@ struct NewMissionFeatureTests {
     setProfiles([Self.claude])
     let ids = LockIsolated<[String?]>([])
     let old = UUID()
-    let closed = LockIsolated<[UUID]>([])
     let store = makeStore(coordinators: [Self.coordinator(actions: [.retry, .remove])]) {
       $0.newMissionRequest = { _ in .init(text: "Old text", profileID: "", repositories: nil) }
       $0.startCoordinator = { _, id in
         ids.withValue { $0.append(id) }
         return .saved(replacing: old) { nil }
       }
-      $0.closeReplacedPane = { id in closed.withValue { $0.append(id) } }
     }
     await store.send(.newMissionOffered([], nil, retrying: nil))
     await store.send(.newMission(.presented(.binding(.set(\.text, "Draft")))))
@@ -487,8 +485,7 @@ struct NewMissionFeatureTests {
     #expect(store.state.newMission?.text == "New text")
     await store.send(.newMission(.presented(.startTapped)))
     await store.receive(\.newMissionSaved)
-    await store.finish()
-    #expect(closed.value == [old])
+    await store.receive(.delegate(.newMissionLaunchFinished(nil, start: 1, replacing: old)))
     #expect(ids.value == ["c"] && store.state.newMissionDraft == "Draft" && store.state.retryDrafts.isEmpty)
     // The text goes away with its row.
     await store.send(.newMissionOffered([], nil, retrying: "c"))
@@ -550,11 +547,11 @@ struct NewMissionFeatureTests {
     #expect(store.state.failures["c"] == AgentResumeFailure.worktreeMissing.coordinatorMessage)
   }
 
-  @Test(arguments: [nil, AgentResumeFailure.other])
-  func aResumeOpensItsNewPaneAsAStartDoes(failure: AgentResumeFailure?) async {
+  @Test(arguments: [nil, AgentResumeFailure.other], [true, false])
+  func aResumeFinishesTheStartEvenWithoutAPane(failure: AgentResumeFailure?, hasPane: Bool) async {
     let store = makeStore(coordinators: [Self.coordinator(.gone, actions: [.resume(agentID: "agent")])]) {
       $0.resumeAgent = { _ in failure }
-      $0.agentPane = { $0 == "agent" ? Self.pane : nil }
+      $0.agentPane = { $0 == "agent" && hasPane ? Self.pane : nil }
     }
     store.exhaustivity = .on
     await store.send(.coordinatorActTapped("c", .resume(agentID: "agent"))) {
@@ -566,7 +563,8 @@ struct NewMissionFeatureTests {
       $0.recovering = []
       $0.failures["c"] = failure?.coordinatorMessage
     }
-    if failure == nil { await store.receive(\.delegate.newMissionOpened) }
+    let pane = failure == nil && hasPane ? Self.pane : nil
+    await store.receive(.delegate(.newMissionLaunchFinished(pane, start: 1)))
     await store.finish()
   }
 
@@ -591,10 +589,8 @@ struct NewMissionFeatureTests {
     }
     store.exhaustivity = .off
     await store.send(.missions(.delegate(.newMissionSaved(start: 1))))
-    await store.receive(\.newMissionPlaceRead)
     if movedAway { surface.setValue(UUID()) }
-    await store.send(.missions(.delegate(.newMissionOpened(Self.pane, start: 1))))
-    await store.receive(\.newMissionPlaceRead)
+    await store.send(.missions(.delegate(.newMissionLaunchFinished(Self.pane, start: 1))))
     await store.finish()
     #expect(focused.value == (movedAway ? [] : [Self.pane.surfaceID]))
   }
@@ -630,13 +626,67 @@ struct NewMissionFeatureTests {
     }
     store.exhaustivity = .off
     await store.send(.missions(.newMission(.presented(.startTapped))))
-    await store.receive(\.newMissionPlaceRead)
+    await store.receive(\.missions.delegate.newMissionSaved)
     #expect(actions.value.isEmpty)
     if movedAway { surface.setValue(UUID()) }
     launch.continuation.yield()
-    await store.receive(\.newMissionPlaceRead)
+    await store.receive(\.missions.delegate.newMissionLaunchFinished)
     await store.finish()
     #expect(actions.value == (movedAway ? [old] : [Self.pane.surfaceID, old]))
+  }
+
+  @Test(arguments: [true, false], [true, false])
+  func closingAnEarlierRetryDoesNotCountAsMovingAway(retryFirst: Bool, movedAway: Bool) async {
+    await overlappingStarts(retryFirst: retryFirst, movedAway: movedAway, retry: Self.pane, latest: true)
+  }
+
+  @Test(arguments: [true, false])
+  func aFailedStartStillReleasesTheEarlierPane(latestSucceeds: Bool) async {
+    await overlappingStarts(retryFirst: true, movedAway: false, retry: nil, latest: latestSucceeds)
+  }
+
+  private func overlappingStarts(retryFirst: Bool, movedAway: Bool, retry: AgentPane?, latest: Bool) async {
+    let old = UUID()
+    let other = UUID()
+    let neighbor = Self.pane.surfaceID
+    let surface = LockIsolated(old)
+    let focused = LockIsolated<[UUID]>([])
+    let closed = LockIsolated<[UUID]>([])
+    let second = AgentPane(worktreeID: "/coordinator", tabID: TerminalTabID(), surfaceID: UUID())
+    var state = RepositoriesFeature.State()
+    state.selection = .canvas
+    state.missions.newMissionStart = 2
+    let store = TestStore(initialState: state) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0[TerminalClient.self].canvasFocusedWorktreeID = { "/coordinator" }
+      $0[TerminalClient.self].selectedSurfaceID = { _ in surface.value }
+      $0[TerminalClient.self].focusSurface = { _, id in
+        surface.setValue(id)
+        focused.withValue { $0.append(id) }
+        return true
+      }
+      $0[TerminalClient.self].closeReplacedPane = { id in
+        closed.withValue { $0.append(id) }
+        // Closing the selected tab automatically selects a neighbor.
+        if surface.value == id { surface.setValue(neighbor) }
+      }
+    }
+    store.exhaustivity = .off
+    for start in 1...2 {
+      await store.send(.missions(.delegate(.newMissionSaved(start: start))))
+    }
+    if movedAway { surface.setValue(other) }
+    for start in retryFirst ? [1, 2] : [2, 1] {
+      let pane = start == 1 ? retry : (latest ? second : nil)
+      await store.send(
+        .missions(.delegate(.newMissionLaunchFinished(pane, start: start, replacing: start == 1 ? old : nil))))
+      await store.finish()
+    }
+    #expect(closed.value == [old])
+    #expect(focused.value == (movedAway || !latest ? [] : [second.surfaceID]))
+    #expect(surface.value == (movedAway ? other : (latest ? second.surfaceID : neighbor)))
+    #expect(store.state.newMissionOrigin == nil)
   }
 
   @Test func onlyTheLastOfTwoStartsOpensItsPane() async {
@@ -658,13 +708,10 @@ struct NewMissionFeatureTests {
     store.exhaustivity = .off
     let second = AgentPane(worktreeID: "/coordinator", tabID: TerminalTabID(rawValue: UUID()), surfaceID: UUID())
     await store.send(.missions(.delegate(.newMissionSaved(start: 1))))
-    await store.receive(\.newMissionPlaceRead)
     surface.setValue(UUID())
     await store.send(.missions(.delegate(.newMissionSaved(start: 2))))
-    await store.receive(\.newMissionPlaceRead)
     for (pane, start) in [(Self.pane, 1), (second, 2)] {
-      await store.send(.missions(.delegate(.newMissionOpened(pane, start: start))))
-      await store.receive(\.newMissionPlaceRead)
+      await store.send(.missions(.delegate(.newMissionLaunchFinished(pane, start: start))))
     }
     await store.finish()
     #expect(focused.value == [second.surfaceID])

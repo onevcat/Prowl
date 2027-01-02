@@ -65,11 +65,8 @@ extension SidebarMissionsFeature {
       case .saved(let replacing, let launch):
         _ = await shown
         await send(.newMissionSaved(request, retrying: retryID, start: start))
-        guard let pane = await launch() else {
-          if let replacing { await terminalClient.closeReplacedPane(replacing) }
-          return
-        }
-        await send(.delegate(.newMissionOpened(pane, start: start, replacing: replacing)))
+        let pane = await launch()
+        await send(.delegate(.newMissionLaunchFinished(pane, start: start, replacing: replacing)))
       }
     }
   }
@@ -145,8 +142,8 @@ extension SidebarMissionsFeature {
         await send(.delegate(.newMissionSaved(start: start)))
         let failure = await terminalClient.resumeAgent(agentID)
         await send(.coordinatorActFinished(id, failure: failure?.coordinatorMessage))
-        guard failure == nil, let pane = await terminalClient.agentPane(agentID) else { return }
-        await send(.delegate(.newMissionOpened(pane, start: start)))
+        let pane = failure == nil ? await terminalClient.agentPane(agentID) : nil
+        await send(.delegate(.newMissionLaunchFinished(pane, start: start)))
       }
     case .remove:
       state.removal = .removal(of: row)
