@@ -3575,7 +3575,7 @@ exec "$PROWL_STUB_ROOT/prowl-stub" --reviewer
         require(body.startswith("Question for the lead: needs user decision, coverage not verified"), body)
         accept = ["task", "accept", task, "--assignment", "1", "--submission", "1", "--attempt"]
         error = self.command("lead", ["refusal", *accept, "1"], error="TASK_INVALID_DECISION")
-        require(error["message"].count("(1 changed)") == 3, error)
+        require(error["message"].count("(1 uncommitted)") == 3, error)
         self.git("add", path.name)
         self.git("commit", "-qm", "Resolve the question")
         self.retry(task, 1)
@@ -3612,6 +3612,18 @@ class NewMissionReplay(GateReplay):
     def open_shell(self):
         self.app.person_shell = self.app.run(
             "create", "tab", "--worktree", self.worktree)["target"]["pane"]["id"]
+
+    def state(self, role, value):
+        # The close of the failed pane can move the person to the next project, and the cue file does not show the
+        # new pane as the form does. In front, a pane that the person does not look at keeps "done".
+        if role == self.parent and value == "done" and not self.app.background and not self.is_focused(role):
+            self.states[role] = value
+            return self.app.state(self.panes[role], "done", "done", "turn-ended")
+        return super().state(role, value)
+
+    def is_focused(self, role):
+        return any(item["pane"]["focused"] for item in self.app.run("list")["items"]
+                   if item["pane"]["id"] == self.panes[role])
 
     def new_mission(self, **cue):
         """The person sends the form. The answer has the ID and the state of the row."""
