@@ -103,8 +103,10 @@ struct TerminalViewStateLifetimeTests {
     #expect(state.isEnsuringInitialTab)
     let opening = host.fittingHeight
 
-    await host.render()
+    // A task makes the tab, and on a busy machine it can need more turns than `render` gives.
+    await waitUntil { !state.isEnsuringInitialTab }
     #expect(!state.tabManager.tabs.isEmpty)
+    await host.render()
     state.closeAllTabs()
     await host.render()
     #expect(state.tabManager.tabs.isEmpty)
