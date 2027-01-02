@@ -25,6 +25,8 @@ struct NeedsYouFeature {
     var answeredInRow: Set<String> = []
     /// The item that the popover must show. It stays until a popover has it.
     var shown: String?
+    /// "Open Pane" found a pane this many times. The popover closes at each one.
+    var openedPaneCount = 0
     /// The rows of the section for old results. A row does not change its section while the person uses it.
     var oldVersions: Set<String> = []
 
@@ -216,7 +218,8 @@ struct NeedsYouFeature {
           await send(.delegate(.openPane(pane)))
         }
 
-      case .delegate:
+      case .delegate(.openPane):
+        state.openedPaneCount += 1
         return .none
       }
     }

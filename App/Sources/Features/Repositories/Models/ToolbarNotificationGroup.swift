@@ -5,6 +5,9 @@ struct ToolbarNotificationRepositoryGroup: Identifiable, Equatable {
   let name: String
   let worktrees: [ToolbarNotificationWorktreeGroup]
 
+  /// A folder has the name of its only terminal, and the popover shows it once.
+  var hasOneName: Bool { worktrees.count == 1 && worktrees[0].name == name }
+
   var notificationCount: Int {
     worktrees.reduce(0) { count, worktree in
       count + worktree.notifications.count
@@ -64,10 +67,8 @@ extension RepositoriesFeature.State {
     terminalManager: WorktreeTerminalManager
   ) -> [ToolbarNotificationWorktreeGroup] {
     var result: [ToolbarNotificationWorktreeGroup] = []
-    // The folder of the coordinators has no worktrees, only its own terminal.
-    let worktrees =
-      repository.isCoordinatorFolder
-      ? [repository.terminalWorktree].compactMap(\.self) : orderedWorktrees(in: repository)
+    // A folder or a workspace has no worktrees, only its own terminal.
+    let worktrees = repository.terminalWorktree.map { [$0] } ?? orderedWorktrees(in: repository)
     for worktree in worktrees {
       guard let state = terminalManager.stateIfExists(for: worktree.id),
         !state.notifications.isEmpty
