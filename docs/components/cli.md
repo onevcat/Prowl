@@ -1239,10 +1239,11 @@ prowl worktree archive "$id" --json     # the id from `worktree create` or `list
   archives nothing when a pane of the worktree has an agent that works or waits, a command
   that has reported progress for 10 seconds or more, or recent input: the error is
   `WORKTREE_PROTECTED`, and `.error.details.panes[]` names each pane (`id`, `tab_id`) with
-  its `reasons`. This is the rule of the close confirmation, with one difference: an agent
+  its `reasons`. This is the rule of the close confirmation, with two differences: an agent
   that is done does not stop the archive, also when nobody viewed its result in Prowl
-  (`prowl read` and `prowl agents wait` do not mark a result as seen). A
-  [`prowl close`](#prowl-close) from an agent has the same difference. The archive closes
+  (`prowl read` and `prowl agents wait` do not mark a result as seen), and neither does an
+  open question of a coordinator to the person. A
+  [`prowl close`](#prowl-close) from an agent has the same differences. The archive closes
   that pane, and the result has an `unseen_result` warning that names the pane ids. Read
   the result before you archive.
 - **A plain command is not protected.** A command that does not report progress to the
@@ -1915,7 +1916,8 @@ composes) stops a close without `--force`; use that flag only after positive
 identification. What happens depends on who runs the command:
 
 - **You, in a shell** (or a caller that Prowl cannot identify): Prowl asks on the Mac, and
-  the command waits until someone answers. Other CLI requests and Remote Mirror keep working
+  the command waits until someone answers. It also asks when the coordinator in the pane has
+  a question for you with no answer. Other CLI requests and Remote Mirror keep working
   meanwhile. It returns `CLOSE_FAILED` when the prompt is cancelled, when another close
   prompt is already open, or when the target went away, or a tab's panes changed, before
   the answer. The message says which.

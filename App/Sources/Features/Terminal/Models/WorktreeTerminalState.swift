@@ -382,6 +382,7 @@ final class WorktreeTerminalState {
   var onPersonInput: ((UUID) -> Void)?
   /// Nil for a pane that has no part in an open Mission.
   var missionPaneRole: (UUID) -> MissionPaneRole? = { _ in nil }
+  var coordinatorQuestions: (UUID) -> CoordinatorQuestions? = { _ in nil }
   var commandFinishedWaiters: [UUID: AsyncStream<(exitCode: Int?, durationMs: Int)>.Continuation] = [:]
   /// Surfaces that should auto-close on the next `command_finished` event with exit code 0.
   /// Populated by `markSurfaceForAutoClose` and consumed (one-shot) in `handleCommandFinished`.

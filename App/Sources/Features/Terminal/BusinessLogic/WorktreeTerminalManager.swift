@@ -1293,6 +1293,7 @@ final class WorktreeTerminalManager {
     }
     state.onPersonInput = { [weak heldMessages] in heldMessages?.personEdited($0) }
     state.missionPaneRole = { [weak missionList] in missionList?.panes[$0] }
+    state.coordinatorQuestions = { [weak missionList] in missionList?.coordinatorQuestions(at: $0) }
     state.onNotificationReceived = { [weak self] surfaceID, title, body, isViewed in
       self?.emit(
         .notificationReceived(

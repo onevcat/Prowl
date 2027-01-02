@@ -9,7 +9,7 @@ import Testing
 struct MissionPageTests {
   nonisolated private static let needsYou = MissionFacts(items: [.question("q", from: .lead)])
   nonisolated private static let result = MissionFacts(items: [.result])
-  nonisolated private static let problem = MissionFacts(unseenRoles: ["reviewer"])
+  nonisolated private static let problem = MissionFacts(unseenRoles: [.init(name: "reviewer")])
   nonisolated private static let waiting = MissionFacts()
   nonisolated private static let running = MissionFacts(members: [.init(party: .lead, activity: .init(isWorking: true))]
   )
@@ -109,7 +109,7 @@ struct MissionPageTests {
     #expect(try rank(Self.pause(.automatic, all: true)) == .problem)
     // The pause is not the only cause.
     #expect(try rank(Self.pause(.person)) { $0.items = [.question("q", from: .lead)] } == .needsYou)
-    #expect(try rank(Self.pause(.person)) { $0.unseenRoles = ["reviewer"] } == .problem)
+    #expect(try rank(Self.pause(.person)) { $0.unseenRoles = [.init(name: "reviewer")] } == .problem)
     #expect(try rank(Self.pause(.person)) { $0.state = .completed } == .new)
   }
 
@@ -257,9 +257,9 @@ struct MissionPageTests {
 
   private func status(
     _ activity: MemberActivity, _ work: MissionCoordinatorStatus.Work, isGone: Bool = false,
-    state: MissionState = .running
+    stoppedByQuit: Bool = false, state: MissionState = .running
   ) -> MissionCoordinatorStatus {
-    .init(state: state, activity: activity, isGone: isGone, work: work)
+    .init(state: state, activity: activity, isGone: isGone, stoppedByQuit: stoppedByQuit, work: work)
   }
 
   @Test func theStatusOfACoordinator() {
@@ -288,6 +288,17 @@ struct MissionPageTests {
     #expect(status(.init(isWorking: true), .none) == .reading)
     #expect(status(.init(), .none) == .endedWithoutMission)
     #expect(status(.init(), .none, isGone: true) == .goneWithoutMission)
+  }
+
+  @Test func aCoordinatorThatStoppedWithProwlSaysSo() {
+    let (unfinished, unstarted) = (
+      status(.init(), .open, isGone: true, stoppedByQuit: true),
+      status(.init(), .none, isGone: true, stoppedByQuit: true)
+    )
+    #expect(unfinished.state == .problem && unstarted.state == .problem)
+    #expect(unfinished.text == "Prowl quit before its Missions were completed.")
+    #expect(unstarted.text == "Prowl quit before it started a Mission.")
+    #expect(status(.init(), .completed, isGone: true, stoppedByQuit: true) == .completed)
   }
 
   @Test func theEndOfACoordinatorIsNewOnlyWhileThePersonCanLookAtIt() {

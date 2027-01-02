@@ -117,6 +117,21 @@ struct TerminalCloseProtectedPanesTests {
     #expect(state.unattendedCloseCheck(of: [tab.tabID], pane: idle.id) == TerminalUnattendedCloseCheck())
   }
 
+  /// Only the person gets this question: an agent and the CLI have their own rules for a close.
+  @Test func anUnansweredQuestionStopsOnlyACloseOfThePerson() throws {
+    let state = makeState()
+    let tab = try addTab(to: state, panes: 2)
+    let asking = tab.surfaces[0].id
+    state.coordinatorQuestions = { $0 == asking ? .init(count: 1, row: .goesAway) : nil }
+
+    let content = state.closeConfirmationContent(surfaceIDs: [asking], mode: .prompt(.pane))
+    #expect(content?.informativeText.contains("1 question without an answer") == true)
+    #expect(state.closeConfirmationContent(surfaceIDs: tab.surfaces.map(\.id), mode: .prompt(.tab)) != nil)
+    #expect(state.closeConfirmationContent(surfaceIDs: [tab.surfaces[1].id], mode: .prompt(.pane)) == nil)
+    #expect(state.closeConfirmationContent(surfaceIDs: [asking], mode: .skip) == nil)
+    #expect(state.archiveCloseCheck() == TerminalUnattendedCloseCheck())
+  }
+
   private struct Tab {
     let tabID: TerminalTabID
     let surfaces: [GhosttySurfaceView]

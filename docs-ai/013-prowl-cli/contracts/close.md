@@ -29,7 +29,9 @@ the protection has no time limit: someone must confirm or cancel the text). With
 `--force`, the caller decides what a close of such a pane does:
 
 - **The person**, or a caller that Prowl cannot identify: the app shows the same
-  confirmation as for its own close, and the command waits for the answer.
+  confirmation as for its own close, and the command waits for the answer. This
+  confirmation also comes when the coordinator in the pane has an open question to the
+  person (docs-ai 103.045).
 - **An agent**: the command never waits, because there can be nobody at the Mac. It
   fails at once with `CLOSE_PROTECTED` and closes nothing. A result that nobody viewed
   does not stop it: the pane closes, and the success has an `unseen_result` warning.

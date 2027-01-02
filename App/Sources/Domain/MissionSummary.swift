@@ -34,7 +34,7 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     case question(String, from: Party, isGone: Bool = false)
     case approval(String, from: Party, isGone: Bool = false)
     case prompt([Party])
-    case rolePrompt(String)
+    case rolePrompt(MissionFacts.Role)
     case several(Reason, others: Int)
     // Problem
     case interrupted
@@ -49,9 +49,9 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     case memberGoneWithQuestion(Party, asker: Party)
     case taskInterrupted(Party)
     case runtimeError(Party)
-    case roleError(String)
+    case roleError(MissionFacts.Role)
     case unseen(Party)
-    case unseenRole(String)
+    case unseenRole(MissionFacts.Role)
     // Running
     case gatePending(String)
     case gateMemberGone(String, String)
@@ -70,7 +70,7 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     case pausedChild(Party, mission: Party, cause: MissionStatusPause.Individual)
     case result(Party)
     /// The agent of a workflow role stopped, and the member that started the workflow waits for it.
-    case role(String, startedBy: Party)
+    case role(MissionFacts.Role, startedBy: Party)
     /// `blocker` is the open work that stops the accept.
     case resultDecision(Party, MissionFacts.Result, blocker: Reason? = nil)
     /// Only as a blocker: a different member asked.
@@ -160,9 +160,17 @@ nonisolated struct MissionFacts: Equatable, Sendable {
     fileprivate var result: Result? { if case .submitted(let result) = state { result } else { nil } }
   }
 
+  /// The agent of a workflow role. Two runs of a Mission can have a role with the same name, so only the pane tells
+  /// which one it is.
+  struct Role: Equatable, Sendable {
+    let name: String
+    /// Nil while its pane is not there yet.
+    var surfaceID: UUID?
+  }
+
   /// A role of an open workflow run in which nobody works.
   struct StoppedRole: Equatable, Sendable {
-    let name: String
+    let role: Role
     let startedBy: Party
   }
 
@@ -215,10 +223,10 @@ nonisolated struct MissionFacts: Equatable, Sendable {
   var gatePending: String?
   var gateMemberGone: String?
   /// The roles of open workflow runs whose agent Prowl did not see in time.
-  var unseenRoles: [String] = []
+  var unseenRoles: [Role] = []
   /// The workflow roles whose agent shows a prompt.
-  var blockedRoles: [String] = []
-  var failedRoles: [String] = []
+  var blockedRoles: [Role] = []
+  var failedRoles: [Role] = []
   var stoppedRoles: [StoppedRole] = []
   /// Prowl quit while the Mission ran, but its lead was gone before that.
   var wasLeadGone = false
@@ -345,7 +353,7 @@ nonisolated extension MissionFacts {
   }
 
   private func stopped(_ party: Party) -> Reason {
-    stoppedRoles.first { $0.startedBy == party }.map { .role($0.name, startedBy: party) } ?? .result(party)
+    stoppedRoles.first { $0.startedBy == party }.map { .role($0.role, startedBy: party) } ?? .result(party)
   }
 
   private func isGone(_ party: Party) -> Bool { members.contains { $0.party == party && $0.state == .gone } }
@@ -522,9 +530,10 @@ nonisolated extension MissionSummary.Reason {
       problemText
     case .rolePrompt(let role):
       String(
-        localized: "The agent of the workflow role “\(role)” shows a prompt in its pane and waits for your answer.")
+        localized: "The agent of the workflow role “\(role.name)” shows a prompt in its pane and waits for your answer."
+      )
     case .roleError(let role):
-      String(localized: "The workflow role “\(role)” stopped with an error. Check its pane before you try again.")
+      String(localized: "The workflow role “\(role.name)” stopped with an error. Check its pane before you try again.")
     case .runtimeError(let member):
       String(localized: "\(member.start) stopped with an error. Check its pane before you try again.")
     case .gateAttention(let workflow): String(localized: "The gate \(workflow) needs your attention.")
@@ -580,7 +589,7 @@ nonisolated extension MissionSummary.Reason {
     case .unseen(let member):
       String(localized: "Prowl has not detected the agent of \(member.name). Check its pane.")
     case .unseenRole(let role):
-      String(localized: "Prowl has not detected the agent of the workflow role “\(role)”. Check its pane.")
+      String(localized: "Prowl has not detected the agent of the workflow role “\(role.name)”. Check its pane.")
     default: ""
     }
   }
@@ -630,7 +639,8 @@ nonisolated extension MissionSummary.Reason {
     case .role(let role, let starter):
       String(
         localized: """
-          The agent of the workflow role “\(role)” stopped, and \(starter.name) waits for its workflow. Check its pane.
+          The agent of the workflow role “\(role.name)” stopped, and \(starter.name) waits for its workflow. \
+          Check its pane.
           """)
     case .resultDecision(let party, .failed, _):
       String(localized: "The lead could not do the work. \(party.start) must return or cancel it.")

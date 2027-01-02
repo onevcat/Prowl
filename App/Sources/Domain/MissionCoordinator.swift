@@ -41,6 +41,29 @@ nonisolated struct MissionCoordinator: Equatable, Identifiable, Sendable {
   var place: MissionListPlace { .init(rank: rank, sequence: lastEvent?.sequence ?? 0, id: id) }
 }
 
+/// The questions to the person that the coordinator of a pane asked and that have no answer.
+nonisolated struct CoordinatorQuestions: Equatable, Sendable {
+  /// What a close of the pane does to the row of the coordinator.
+  enum Row: Equatable, Sendable {
+    /// A Mission of it is open, so the row and the questions stay.
+    case stays
+    case goesAway
+    /// A coordinator that the person started by hand has no row without an open Mission.
+    case notListed
+  }
+
+  let count: Int
+  let row: Row
+}
+
+nonisolated extension [CoordinatorQuestions.Row] {
+  /// One text for more than one coordinator: a row that goes away is always told.
+  var combined: CoordinatorQuestions.Row {
+    if contains(.goesAway) { return .goesAway }
+    return contains(.notListed) ? .notListed : .stays
+  }
+}
+
 nonisolated enum MissionCoordinatorAction: Equatable, Hashable, Sendable {
   /// A new agent for a start that failed. The person can change the request first.
   case retry
@@ -63,6 +86,8 @@ nonisolated enum MissionCoordinatorStatus: Equatable, Sendable {
   case unseen
   case gone
   case goneWithoutMission
+  case stoppedByQuit
+  case stoppedByQuitWithoutMission
   case runtimeError
   // Running
   case starting
@@ -80,10 +105,10 @@ nonisolated enum MissionCoordinatorStatus: Equatable, Sendable {
     case completed
   }
 
-  /// The first line that applies gives the state.
+  /// The first line that applies gives the state. `stoppedByQuit` says why the agent is gone.
   init(
     state: MissionState, failure: NewMissionCoordinator.Failure? = nil, activity: MemberActivity, isGone: Bool,
-    work: Work, question: String? = nil
+    stoppedByQuit: Bool = false, work: Work, question: String? = nil
   ) {
     let isStarting = state == .starting
     self =
@@ -93,8 +118,8 @@ nonisolated enum MissionCoordinatorStatus: Equatable, Sendable {
         .question(MissionRow.firstLine(of: question))
       } else if isGone, !isStarting {
         switch work {
-        case .none: .goneWithoutMission
-        case .open: .gone
+        case .none: stoppedByQuit ? .stoppedByQuitWithoutMission : .goneWithoutMission
+        case .open: stoppedByQuit ? .stoppedByQuit : .gone
         case .completed: .completed
         }
       } else if activity.isBlocked {
@@ -120,7 +145,8 @@ nonisolated enum MissionCoordinatorStatus: Equatable, Sendable {
   var state: MissionSummaryState {
     switch self {
     case .prompt, .question, .endedWithoutMission: .needsYou
-    case .failed, .unseen, .gone, .goneWithoutMission, .runtimeError: .problem
+    case .failed, .unseen, .gone, .goneWithoutMission, .stoppedByQuit, .stoppedByQuitWithoutMission, .runtimeError:
+      .problem
     case .starting, .reading, .working: .running
     case .waiting: .waiting
     case .completed: .completed
@@ -138,6 +164,8 @@ nonisolated enum MissionCoordinatorStatus: Equatable, Sendable {
     case .unseen: String(localized: "Prowl has not detected the agent. Check its pane.")
     case .gone: String(localized: "Its agent ended, and its Missions are not completed.")
     case .goneWithoutMission: String(localized: "Its agent ended and started no Mission.")
+    case .stoppedByQuit: String(localized: "Prowl quit before its Missions were completed.")
+    case .stoppedByQuitWithoutMission: String(localized: "Prowl quit before it started a Mission.")
     case .runtimeError: String(localized: "It stopped with an error. Check its pane before you try again.")
     case .starting: String(localized: "Starting the coordinator…")
     case .reading: String(localized: "It reads your request and the repositories.")

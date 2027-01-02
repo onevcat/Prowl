@@ -240,7 +240,9 @@ extension WorktreeTerminalState {
     mode: TerminalCloseConfirmationMode
   ) -> TerminalCloseConfirmationAlert.Content? {
     guard !surfaceIDs.isEmpty, case .prompt(let target) = mode else { return nil }
-    let candidates = closeProtectionCandidates(surfaceIDs: surfaceIDs)
+    var candidates = closeProtectionCandidates(surfaceIDs: surfaceIDs)
+    // Only the person gets these questions, so a close with no person to ask does not look at them.
+    for (index, surfaceID) in surfaceIDs.enumerated() { candidates[index].questions = coordinatorQuestions(surfaceID) }
     let decision = TerminalCloseConfirmationPolicy.decision(for: candidates)
     guard decision.requiresConfirmation else { return nil }
     return TerminalCloseConfirmationAlert.Content(

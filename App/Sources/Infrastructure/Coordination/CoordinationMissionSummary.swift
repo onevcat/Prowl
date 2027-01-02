@@ -25,20 +25,21 @@ extension CoordinationStore {
     }
     // A member that started a workflow can end its turn while the agent of a role works.
     var helped: Set<String> = []
-    var unseenRoles: [String] = []
-    var blockedRoles: [String] = []
-    var failedRoles: [String] = []
-    var idleRoles: [(name: String, startedBy: String)] = []
+    var unseenRoles: [MissionFacts.Role] = []
+    var blockedRoles: [MissionFacts.Role] = []
+    var failedRoles: [MissionFacts.Role] = []
+    var idleRoles: [(role: MissionFacts.Role, startedBy: String)] = []
     for (pane, surfaceID) in try missionWorkflowPanes(of: mission.id) {
       let activity = try roleActivity(pane, in: surfaceID)
-      if activity.launch == .unseen { unseenRoles.append(pane.role) }
-      if activity.isBlocked { blockedRoles.append(pane.role) }
-      if activity.failed { failedRoles.append(pane.role) }
+      let role = MissionFacts.Role(name: pane.role, surfaceID: surfaceID)
+      if activity.launch == .unseen { unseenRoles.append(role) }
+      if activity.isBlocked { blockedRoles.append(role) }
+      if activity.failed { failedRoles.append(role) }
       guard let member = pane.startedBy else { continue }
       if activity.isWorking || activity.hasBackgroundWork || [.opening, .ready].contains(activity.launch) {
         helped.insert(member)
       } else if activity.launch != .unseen, try isOpen(pane) {
-        idleRoles.append((pane.role, member))
+        idleRoles.append((role, member))
       }
     }
     func activity(_ member: MissionMember) -> MemberActivity {
@@ -76,7 +77,7 @@ extension CoordinationStore {
       gateMemberGone: blocked.flatMap { gate in members.first { $0.agentID == gate.member }?.name },
       unseenRoles: unseenRoles, blockedRoles: blockedRoles, failedRoles: failedRoles,
       stoppedRoles: try idleRoles.filter { !helped.contains($0.startedBy) }.map {
-        .init(name: $0.name, startedBy: try party($0.startedBy))
+        .init(role: $0.role, startedBy: try party($0.startedBy))
       },
       wasLeadGone: try mission.state == .interrupted && wasGoneBeforeQuit(members.first(where: \.isLead)),
       didLeadFail: try mission.state == .interrupted && didFailSinceQuit(members.first(where: \.isLead)),
