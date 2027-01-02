@@ -160,6 +160,8 @@ nonisolated struct MissionRegistration {
   /// The same instructions for each member, also for one that starts later.
   var protocolText: String?
   var submitGates: [String: String]?
+  /// HEAD of the worktree before the lead starts.
+  var startCommit: String?
 }
 
 nonisolated struct MissionRecord: Equatable {
@@ -175,6 +177,8 @@ nonisolated struct MissionRecord: Equatable {
   /// The name of the body with the instructions of the team.
   let protocolBody: String?
   var submitGates: [String: String]?
+  /// HEAD before the lead started. Nil when Prowl could not read it, and for an older Mission.
+  var startCommit: String?
   /// The person saw that the Mission is completed.
   var isSeen = false
   /// The IDs of the members that ran at the last close.
