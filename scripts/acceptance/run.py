@@ -2625,12 +2625,12 @@ class MissionReplay(InboxCommands):
             self.check_person()
             return self.for_person
 
-        def talk(text, reminder, count, on_reminder=()):
+        def talk(text, reminder, count, on_reminder=(), state="done"):
             self.after_local_edit("lead")
             self.write_script("lead", text, [["state", "working"], ["state", "done"]])
             script = self.app.root / f"{pane}.json"
             actions = json.loads(script.read_text())
-            actions["[Prowl] Question"] = [["state", "working"], *on_reminder, ["state", "done"]]
+            actions["[Prowl] Question"] = [["state", "working"], *on_reminder, ["state", state]]
             script.with_suffix(".tmp").write_text(json.dumps(actions))
             script.with_suffix(".tmp").replace(script)
             self.app.send(pane, text)
@@ -2639,7 +2639,7 @@ class MissionReplay(InboxCommands):
                 wait_for(f"No reminder after: {text}", lambda: len(lines()) >= count)
             time.sleep(4)  # Longer than the edit guard. One more line would come now.
             require(len(lines()) == count, (text, lines()))
-            self.state("lead", "done")
+            self.state("lead", state)
 
         def reply(question):
             return ["mission", "reply", question, "--text", "-", "--from-person"]
@@ -2655,9 +2655,9 @@ class MissionReplay(InboxCommands):
         self.for_person = None
         self.check_person()
 
-        # The turn of the line passes the answer on.
+        # The turn of the line passes the answer on. Then the lead works on its brief, which is open.
         question = ask("Which size?")
-        talk("Large", True, 4, [["input", "Large", *reply(question)]])
+        talk("Large", True, 4, [["input", "Large", *reply(question)]], state="working")
         self.for_person = None
         self.check_person()
         require(("question.answered", question, "person via pane:" + pane) in self.inspect()[0], self.inspect()[0])
@@ -2668,12 +2668,12 @@ class MissionReplay(InboxCommands):
         cue = self.app.root / "answer.json"
         cue.with_suffix(".tmp").write_text(json.dumps({"question": question, "text": "Square"}))
         cue.with_suffix(".tmp").replace(cue)
+        wait_for("The app did not answer", lambda: (question, "answered") in [(q[0], q[3]) for q in self.inspect()[2]])
         item, body = self.line("lead", "reply")
         require(item["question"]["id"] == question and body == "Square", (item, body))
         self.for_person = None
         self.check_person()
         self.refuse_own("already closed", "Round", *reply(question))
-        talk("Thanks", False, 5)
 
     def check_open_work(self, items, expected):
         names = {key: alias for alias, key in self.ids.items()}
