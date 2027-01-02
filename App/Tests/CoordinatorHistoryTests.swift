@@ -24,7 +24,7 @@ struct CoordinatorHistoryTests {
       try database.run(
         """
         INSERT INTO missions VALUES (?, '1', '1', 'coordinator', 'interrupted', '', '', '',
-          json_object('request', ?, 'profileID', 'p'))
+          json_object('request', ?, 'profileID', 'p', 'failure', json('{"quit":{}}')))
         """, [id, file])
       try store.insertMember(id: "seat", of: id, name: "coordinator", seat: "coordinator")
       for kind in ["registered", "start_failed", "retried", "start_failed"] {
@@ -50,6 +50,15 @@ struct CoordinatorHistoryTests {
       #expect(rows.first?.last == "")
       let file = try #require(rows.first { $0[0] == "3" }?.last)
       #expect(try store.readBody(file) == "Second request")
+      let failures = try store.database.run(
+        """
+        SELECT sequence, coalesce(json_type(detail, '$.missingFailure'), ''),
+          coalesce(json_type(detail, '$.failure.quit'), '') FROM coordinator_events
+        WHERE coordinator_id = ? AND sequence IN (2, 4) ORDER BY sequence
+        """, [id])
+      #expect(failures == [["2", "true", ""], ["4", "", "object"]])
+      #expect(
+        try store.database.run("SELECT 1 FROM coordinator_events WHERE json_extract(detail, '$.noRequest')").isEmpty)
       #expect(try store.lastEvent() == 4)
     }
   }
@@ -94,6 +103,11 @@ struct CoordinatorHistoryTests {
       try database.migrate()
       let rows = try database.run(sql, [id])
       if intact {
+        let manual = try database.run(
+          """
+          SELECT agent_id FROM coordinator_events WHERE json_type(detail, '$.noRequest') = 'true' ORDER BY agent_id
+          """)
+        #expect(manual == [["a"], ["b"]])
         #expect(rows.map { $0[0] } == ["a", "a", "a", "b", "a", "b"])
         #expect(rows.first?.last == "mission.registered")
         #expect(rows.last?.last == "mission.adopted")
@@ -173,6 +187,12 @@ struct CoordinatorHistoryTests {
     #expect(
       rows.map { $0[1] } == ["mission.registered", "mission.start_failed", "mission.registered", "mission.started"])
     #expect(Set(rows.map { $0[0] }).count == 2)
+    let manual = try store.database.run(
+      """
+      SELECT h.coordinator_id FROM coordinator_events h JOIN events e USING(sequence)
+      WHERE e.kind = 'coordinator.created' AND json_type(h.detail, '$.noRequest') = 'true' ORDER BY sequence
+      """)
+    #expect(manual == rows.filter { $0[1] == "mission.registered" }.map { [$0[0]] })
   }
 
   @Test func aReturnToTheFirstParentKeepsBothChanges() async throws {

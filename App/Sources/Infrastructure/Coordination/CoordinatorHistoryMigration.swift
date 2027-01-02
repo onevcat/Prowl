@@ -23,6 +23,14 @@ nonisolated extension CoordinationDatabase {
       try restoreQuestions()
       try restoreAdoptions()
       try restoreMissionStarts()
+      // A manual coordinator had no creation event in version 11. Mark its earliest known entry.
+      try run(
+        """
+        UPDATE coordinator_events SET detail = json_set(detail, '$.noRequest', json('true'))
+        WHERE (coordinator_id, sequence) IN (
+          SELECT m.id, min(h.sequence) FROM missions m JOIN coordinator_events h ON h.coordinator_id = m.id
+          WHERE m.kind = 'coordinator' AND m.body = '' GROUP BY m.id)
+        """)
       try run("CREATE INDEX coordinator_agent ON coordinator_events(agent_id, sequence) WHERE agent_id != ''")
       try run("PRAGMA user_version = 12")
     }
@@ -41,8 +49,10 @@ nonisolated extension CoordinationDatabase {
         CASE WHEN e.sequence >= t.latest THEN a.agent_id ELSE '' END,
         CASE WHEN e.sequence = t.latest AND json_valid(m.body)
           THEN json_object('request', json_extract(m.body, '$.request'))
-          WHEN e.kind = 'coordinator.start_failed' AND e.sequence > t.latest AND json_valid(m.body)
-          THEN json_object('failure', json_extract(m.body, '$.failure'))
+          WHEN e.kind = 'coordinator.start_failed' THEN CASE
+            WHEN e.sequence > t.latest AND json_valid(m.body) AND json_type(m.body, '$.failure') = 'object'
+            THEN json_object('failure', json_extract(m.body, '$.failure'))
+            ELSE '{"missingFailure":true}' END
           WHEN e.kind IN ('coordinator.registered','coordinator.retried') THEN '{"missingRequest":true}'
           ELSE '{}' END
       FROM events e JOIN attempts t ON t.record_id = e.record_id

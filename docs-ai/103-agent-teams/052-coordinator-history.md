@@ -19,8 +19,8 @@ to the same event. A parent can be a member of a team, so only a side that is a 
   can bind a different agent to the same coordinator. A question has its own ID and a separate reply ID.
   Use those to find the files, without consuming either item. The event fixes the owner even if a handover
   later changes the sender or recipient in the questions table.
-- A manual coordinator starts with its first registration or adoption. It has no submitted request. If the
-  first launch fails, the unused live row goes away as before. The association stays, so an agent can have
+- A manual coordinator starts with its first registration or adoption. Its creation event carries `noRequest`.
+  If the first launch fails, the unused live row goes away as before. The association stays, so an agent can have
   more than one coordinator ID. A subsequent registration can also reuse the failed Mission ID.
   A return to running after a restart or a new brief keeps the original launch. Its reason is
   `resume` or `new_task`, respectively.
@@ -31,8 +31,10 @@ to the same event. A parent can be a member of a team, so only a side that is a 
 ## Upgrade and rollback
 
 Version 12 adds the relation and the actor snapshot in one transaction before startup recovery. For older
-events, link only the last surviving request to its submission. A manual start has no submission. For a Mission
-that changed hands, verify the two notices that the old adoption transaction queued in order, including their
+events, link only the last surviving request to its submission. Mark an overwritten request with
+`missingRequest` and an unavailable startup failure with `missingFailure`. Version 11 recorded no creation
+event for a manual coordinator, so mark its earliest linked event with `noRequest`. For a Mission that
+changed hands, verify the two notices that the old adoption transaction queued in order, including their
 Mission IDs. Do not infer the original parent from the current parent when the evidence is missing. Do not
 infer old pane ownership from a current binding. A forwarded question can move back to its original
 sender with a reply that reached a different parent. Keep the sender from the question header and leave

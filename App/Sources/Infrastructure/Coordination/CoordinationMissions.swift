@@ -619,7 +619,7 @@ extension CoordinationStore {
         [id, String(now.timeIntervalSinceReferenceDate)])
       try insertMember(
         id: UUID().uuidString, of: id, name: Self.coordinatorName, seat: Self.coordinatorName, agentID: agentID)
-      try event("coordinator.created", id: id, actor: Self.actor, at: now)
+      try event("coordinator.created", id: id, actor: Self.actor, at: now, history: .init(noRequest: true))
       return id
     }
     guard row[1] != MissionState.closed.rawValue else { throw MissionRefusal.wrongState(.closed) }

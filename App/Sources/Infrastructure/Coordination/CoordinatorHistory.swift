@@ -6,6 +6,8 @@ extension CoordinationStore {
   struct CoordinatorEventDetail: Codable {
     var request: String?
     var missingRequest: Bool?
+    var noRequest: Bool?
+    var missingFailure: Bool?
     var failure: NewMissionCoordinator.Failure?
     var missionName: String?
     var direction: String?
