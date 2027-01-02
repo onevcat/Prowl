@@ -102,4 +102,95 @@ struct CoordinatorHistoryTests {
       }
     }
   }
+
+  @Test func retryKeepsBothRequestsAndAnAbsentFileDoesNotPreventOpening() throws {
+    defer { cleanUp() }
+    var files: [String] = []
+    do {
+      let store = try CoordinationStore(baseDirectory: root)
+      let first = try store.registerCoordinator(.init(text: "Old", profileID: "p"))
+      try store.failCoordinator(first.id, .ended)
+      _ = try store.retryCoordinator(first.id, with: .init(text: "New", profileID: "p"))
+      files = try store.database.run(
+        """
+        SELECT json_extract(detail, '$.request') FROM coordinator_events
+        WHERE coordinator_id = ? AND json_extract(detail, '$.request') IS NOT NULL ORDER BY sequence
+        """, [first.id]
+      ).map { $0[0] }
+      #expect(try files.map(store.readBody) == ["Old", "New"])
+      store.removeBody(try #require(files.first))
+    }
+    let reopened = try CoordinationStore(baseDirectory: root)
+    #expect(try reopened.newMissionCoordinators().map(\.request.text) == ["New"])
+    #expect(try reopened.database.run("SELECT count(*) FROM coordinator_events") == [["4"]])
+  }
+
+  @Test func refusingAHistoryWriteRollsBackTheRetryAndItsNewFile() throws {
+    defer { cleanUp() }
+    let store = try CoordinationStore(baseDirectory: root)
+    let row = try store.registerCoordinator(.init(text: "Original", profileID: "p"))
+    try store.failCoordinator(row.id, .quit)
+    let directory = root.appending(path: "state/coordination-bodies")
+    let files = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+    let before = try store.lastEvent()
+    try store.database.run(
+      """
+      CREATE TRIGGER refuse BEFORE INSERT ON coordinator_events
+      BEGIN SELECT raise(ABORT, 'history write failed'); END
+      """)
+    #expect(throws: (any Error).self) {
+      try store.retryCoordinator(row.id, with: .init(text: "Discard", profileID: "p"))
+    }
+    #expect(try store.lastEvent() == before)
+    #expect(try store.coordinator(id: row.id).request.text == "Original")
+    #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == files)
+  }
+
+  @Test func aManualStartCanFailAndReuseTheSameMissionID() throws {
+    defer { cleanUp() }
+    let store = try CoordinationStore(baseDirectory: root)
+    let pane = UUID()
+    try store.startAgent(
+      AgentRecord(
+        id: "a", created: Date(), changed: Date(), state: .live, profileID: "p", runtime: "claude",
+        sessionID: "session", worktree: .init(id: "/w", path: "/w", root: "/w", branch: "main"),
+        lastPane: pane.uuidString))
+    store.locateInbox(agentID: "a", at: pane)
+    let worktree = Worktree(name: "one", detail: "", location: .local(root), repositoryLocation: .local(root))
+    let request = MissionRegistration(
+      id: "m", name: "First", worktree: worktree, parent: .agent(agentID: "a"),
+      seats: [.init(name: "lead", profileID: "p")])
+    let first = try #require(try store.registerMission(request).lead)
+    store.release(first, pendingWrites: CoordinationPendingWrites())
+    #expect(try store.mission(id: "m") == nil)
+    let next = try #require(try store.registerMission(request).lead)
+    try store.bind(next, to: UUID(), agentID: "lead")
+    let rows = try store.database.run(
+      """
+      SELECT h.coordinator_id, e.kind FROM coordinator_events h JOIN events e USING(sequence)
+      WHERE h.agent_id = 'a' AND e.record_id = 'm' ORDER BY sequence
+      """)
+    #expect(
+      rows.map { $0[1] } == ["mission.registered", "mission.start_failed", "mission.registered", "mission.started"])
+    #expect(Set(rows.map { $0[0] }).count == 2)
+  }
+
+  @Test func aReturnToTheFirstParentKeepsBothChanges() async throws {
+    let team = try MissionTeamFixture()
+    let firstPane = try team.openAgent("a")
+    let id = try await team.start(from: firstPane).mission.id
+    team.close(firstPane)
+    let nextPane = try team.openAgent("b")
+    try team.dispatches.adoptMission(id, by: "b", actor: "person")
+    team.close(nextPane)
+    _ = try team.resumeOutside("a")
+    try team.dispatches.adoptMission(id, by: "a", actor: "person")
+    let rows = try team.store.database.run(
+      """
+      SELECT h.agent_id, json_extract(h.detail, '$.direction'), json_extract(h.detail, '$.otherAgent')
+      FROM coordinator_events h JOIN events e USING(sequence)
+      WHERE e.record_id = ? AND e.kind = 'mission.adopted' ORDER BY sequence, agent_id
+      """, [id])
+    #expect(rows == [["a", "out", "b"], ["b", "in", "a"], ["a", "in", "b"], ["b", "out", "a"]])
+  }
 }

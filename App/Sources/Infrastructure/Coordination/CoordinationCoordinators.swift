@@ -37,12 +37,12 @@ extension CoordinationStore {
     try pauses.checkLaunch()
     let id = UUID().uuidString
     let now = Date()
-    try saveRequest(request) { body in
+    try saveRequest(request) { body, file in
       try database.run(
         "INSERT INTO missions VALUES (?1, ?2, ?2, 'coordinator', 'starting', '', '', '', ?3)",
         [id, String(now.timeIntervalSinceReferenceDate), body])
       try insertMember(id: UUID().uuidString, of: id, name: Self.coordinatorName, seat: Self.coordinatorName)
-      try event("coordinator.registered", id: id, actor: Self.actor, at: now)
+      try event("coordinator.registered", id: id, actor: Self.actor, at: now, history: .init(request: file))
     }
     // The commit is done, so a read that fails here must not look like a start that saved nothing.
     return NewMissionCoordinator(id: id, state: .starting, agentID: nil, request: request, failure: nil)
@@ -70,14 +70,12 @@ extension CoordinationStore {
   func retryCoordinator(_ id: String, with request: NewMissionRequest) throws -> NewMissionCoordinator {
     try pauses.checkLaunch()
     try checkRetry(of: coordinator(id: id))
-    let old = try requestBody(of: id)
-    try saveRequest(request) { body in
+    try saveRequest(request) { body, file in
       try setCoordinator(id, state: .starting, body: body)
       try withdrawQuestions(ofCoordinator: id)
       try database.run("UPDATE mission_members SET agent_id = '' WHERE mission_id = ?", [id])
-      try event("coordinator.retried", id: id, actor: Self.actor)
+      try event("coordinator.retried", id: id, actor: Self.actor, history: .init(request: file))
     }
-    removeBody(old)
     return NewMissionCoordinator(id: id, state: .starting, agentID: nil, request: request, failure: nil)
   }
 
@@ -263,13 +261,6 @@ extension CoordinationStore {
     return try rows.first.map { try decode($0[0]) }
   }
 
-  private func requestBody(of id: String) throws -> String {
-    guard let row = try database.run("SELECT body FROM missions WHERE id = ?", [id]).first else {
-      throw NewMissionRefusal.notFound
-    }
-    return try decode(row[0]).request
-  }
-
   private func coordinators(where condition: String, _ values: [String]) throws -> [NewMissionCoordinator] {
     try database.run(
       """
@@ -342,7 +333,7 @@ extension CoordinationStore {
     var body = try decode(row[0])
     body.failure = failure
     try setCoordinator(id, state: .interrupted, body: try encode(body))
-    try event("coordinator.start_failed", id: id, actor: actor)
+    try event("coordinator.start_failed", id: id, actor: actor, history: .init(failure: failure))
   }
 
   private func setCoordinator(_ id: String, state: MissionState, body: String? = nil) throws {
@@ -354,13 +345,13 @@ extension CoordinationStore {
   }
 
   /// The text can be long, so it is a file, as the instructions of a team are.
-  private func saveRequest(_ request: NewMissionRequest, commit: (_ body: String) throws -> Void) throws {
+  private func saveRequest(_ request: NewMissionRequest, commit: (String, String) throws -> Void) throws {
     let name = UUID().uuidString
     let body = try encode(
       Body(
         request: name, title: request.title, profileID: request.profileID, repositories: request.repositories,
         profiles: request.profiles, failure: nil))
-    try stageBody(request.text, name: name) { try database.transaction { try commit(body) } }
+    try stageBody(request.text, name: name) { try database.transaction { try commit(body, name) } }
   }
 
   private func encode(_ body: Body) throws -> String {

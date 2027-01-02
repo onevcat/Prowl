@@ -153,6 +153,22 @@ struct MissionAdoptTests {
     #expect(refusal == nil)
   }
 
+  @Test func onlyTheAnswerMovesToTheNewCoordinatorInHistory() async throws {
+    let question = try await ask()
+    #expect(await team.run(.message(.init(question: .forward(id: question))), from: root).error == nil)
+    let passed = try #require(try team.store.needsYou().first?.id)
+    team.close(root)
+    _ = try team.openAgent("next")
+    try await adopt(by: "next")
+    _ = try team.store.replyToQuestion(id: passed, by: CoordinationStore.personID, sender: "The person", text: "Blue")
+    let rows = try team.store.database.run(
+      """
+      SELECT h.agent_id, e.kind FROM coordinator_events h JOIN events e USING(sequence)
+      WHERE e.record_id = ? ORDER BY sequence
+      """, [passed])
+    #expect(rows == [["root", "question.forwarded"], ["next", "question.answered"]])
+  }
+
   @Test func theNewParentKeepsAQuestionThatTheFormerOnePassedOn() async throws {
     let question = try await ask()
     let forward = MessageInput(question: .forward(id: question))

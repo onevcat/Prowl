@@ -107,7 +107,7 @@ extension CoordinationStore {
       try moveQuestions(handover.questions, about: handover.brief, from: former, to: agentID)
       try retireParentNotices(of: id, former: former, parent: agentID)
       try moveInbox(of: id, brief: handover.brief, from: former, to: agentID)
-      try event("mission.adopted", id: id, actor: actor, at: now)
+      try event("mission.adopted", id: id, actor: actor, at: now, history: .init(otherAgent: former))
       try insertInbox(item, for: agentID, name: name, actor: actor)
       try insertInbox(farewell, for: former, name: "", actor: actor)
     }
