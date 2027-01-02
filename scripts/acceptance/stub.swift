@@ -195,7 +195,11 @@ final class Stub {
     if commands["[Prowl] Review Loop"] != nil, text.contains("PROWL_WORKFLOW_TOKEN=") {
       trigger = "[Prowl] Review Loop"
     }
-    guard let actions = commands[trigger] else { throw StubError.unexpectedInput(text) }
+    // An agent that has nothing to pass on does nothing in this turn.
+    let isReminder = ["[Prowl] Question ", "[Prowl] Questions "].contains(where: trigger.hasPrefix)
+    if isReminder { trigger = "[Prowl] Question" }
+    guard let actions = commands[trigger] ?? (isReminder ? [["state", "working"], ["state", "done"]] : nil)
+    else { throw StubError.unexpectedInput(text) }
     composer = ""
     for action in actions {
       if action == ["exit"] { return false }

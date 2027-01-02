@@ -32,6 +32,40 @@ prowl mission reply <question-id> --text - --from-person
 **The check makes the record true. It is no permission.** The lead can always end its own question with
 `prowl message --withdraw`, and the item goes away then too. But only this command records that the person answered.
 
+## A forgotten answer
+
+The person answers in the pane, and the agent ends its turn and does not pass the answer on. The question stays in Needs
+You, and the check below refuses a later command, because the text of the person ended with its turn. So Prowl types one
+line, and the turn that this line starts can still pass the answer on:
+
+```
+[Prowl] Question <id> is still open. If the person answered it here, pipe their exact words to `prowl mission reply <id> --text - --from-person`. If unrelated, do nothing. If unclear, ask.
+```
+
+**When.** The turn ended normally, the person typed text in the pane, and a question that this agent asked the person
+before that text is still open. An approval, a decision at the return limit, and a question that the agent passed up for
+a different agent make no line. Neither does a turn that the person stopped or that ended with an error. The text of
+such a turn is over, and the end of a later turn does not use it, also when only a hook reports that turn.
+
+**How.** The line uses the queue of the pane, so it waits until the agent rests, and it never changes a draft. One line
+has all open questions. Lines for the inbox can go first. Prowl looks at the questions again before it types: when the
+app has the answer, no line comes. New input of the person or a new session ends a line that waits, also between its
+text and its Enter. After new input, the next end of a turn decides again.
+
+**How many.** One text makes at most one line, so the line never causes the next one. A question gets at most three
+lines (`AnswerReminder.limit`). One is not sufficient: the person can talk about a different thing first and answer
+later. Without a limit, each message of the person about other work would cost the agent one more turn.
+
+**The chance.** `AnswerHandOver` keeps it in memory, from the Enter of the line:
+
+- It is only for the questions in the line, and for the agent, the session and the pane that got it.
+- It ends with the turn of the line, with input of the person, with a different delivery, with a new session, with a
+  close (also when an undo brings the pane back), and when Prowl quits. New text of the person then has the rules below.
+- When Prowl cannot confirm the Enter, there is no chance.
+- **It never permits an accept or a return.** Text that the person typed while the agent worked also counts in the next
+  turn. The line starts that turn, so Prowl ends the text then. The cost: when the person answered the question and also
+  accepted the result in that text, the agent can pass on only the answer, and the person must accept again.
+
 ## What Prowl checks
 
 1. The command comes from the current pane of the lead that holds the brief, and the person gave the brief.
@@ -82,17 +116,26 @@ The end of a Mission through the lead counts as seen, as an accept in the app do
 - Only the hooks of a runtime that names its turns count here, because the others can report one turn two times. With the
   other runtimes, text stays after a turn that the display did not see, until the next end that the display sees.
 - Some input is no text for Prowl: an old prompt that an arrow key shows again, and a choice in a prompt of the agent.
+- After three lines about a question, no more come. When the person talked about other things three times and answers
+  only then, and the agent forgets that answer too, the question stays in Needs You. The count starts again when Prowl
+  starts.
+- A line can come when the person, or a tool with `prowl send`, typed about a different thing. The agent then has one
+  more turn and does nothing. No line comes when Prowl did not see the text or the end of the turn.
+- When neither the display nor a hook shows the turn of the line, the chance stays until the next end, delivery or input.
 - A lead that misunderstands the person, or does not tell the truth, passes the check. The record shows only that the
   decision came through the lead.
 - Approvals still have their answer only in the app.
 
 ## Tests
 
-`PersonDecisionTests` and `PersonAnswerTests` have the rules, and `PaneTurnAuthorTests` and `MissionReminderTests`
-have the time of the text. The scenario `person-decides` uses real panes: the lead tries to accept its own result,
-also after a short turn that only a hook reports. The person returns it, and then accepts the next one. Before that,
-the lead tries to answer its own question, and then passes on the answer of the person. At the end the person closes
-the Mission at once.
+`AnswerHandOverTests` and `AnswerReminderTests` have the line about a forgotten answer, with one test for each way to
+use old input again. `PersonDecisionTests` and `PersonAnswerTests` have the other rules, and `PaneTurnAuthorTests` and
+`MissionReminderTests` have the time of the text. The scenario `person-decides` uses real panes: the lead tries to
+accept its own result, also after a short turn that only a hook reports. The person returns it, and then accepts the
+next one. Before that, the lead tries to answer its own question, and then passes on the answer of the person. Then the
+person types four times about other things and the lead gets three lines, the lead passes an answer on in the turn of a
+line, it tries to do so after that turn, and the app has the answer first. At the end the person closes the Mission at
+once.
 
 A walk with a real small model had these messages of the person: "looks fine, let me think" (no decision), a request for
 one more line (a return), "ok, accepted" (an accept), and the same words while the lead still worked (an accept).

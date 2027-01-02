@@ -35,7 +35,8 @@ A coordinator whose agent ended before the close gets `agent-exit` back too, so 
   A second close can come before Prowl typed that line. An undo of it within 300 ms brings the line back with the same
   assignment. A later one makes the next assignment again.
 - **Questions to the person.** They come back with the row, without a second reminder.
-- **Resume.** A resume that waits for the old process ends with `live` and opens no pane.
+- **Resume.** A resume that waits for the old process ends with `live` and opens no pane. The row of the coordinator
+  does not keep its error when the agent is back.
 
 ## What an undo does not bring back
 

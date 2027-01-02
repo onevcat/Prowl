@@ -227,6 +227,18 @@ extension CoordinationStore {
     return (item.questionKind ?? .judgment, Date(timeIntervalSinceReferenceDate: time))
   }
 
+  /// The open questions that this agent asked the person itself before `text`, and that it can pass an answer on for:
+  /// no approval, no decision at the return limit, and no question of an agent below it.
+  func questionsToPerson(from agentID: String, at pane: UUID, before text: Date) throws -> [String] {
+    guard try canAskPerson(at: pane) else { return [] }
+    return try database.run(
+      "SELECT id FROM questions WHERE receiver = ? AND asker = ? AND state = 'open' AND parent_id = '' ORDER BY rowid",
+      [Self.personID, agentID]
+    ).map { $0[0] }.filter { id in
+      try questionToPerson(id: id).map { $0.kind == .judgment && $0.time < text } == true
+    }
+  }
+
   /// An agent in words for the person, at the start of a sentence.
   func title(ofAgent id: String) -> String {
     guard let member = try? missionMember(agentID: id), let mission = try? mission(id: member.missionID) else {

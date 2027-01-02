@@ -10,6 +10,8 @@ nonisolated struct MissionCoordinator: Equatable, Identifiable, Sendable {
   let profileID: String?
   let runtime: String?
   let status: MissionCoordinatorStatus
+  /// No agent of it runs. A question or completed work can give the status then.
+  var isGone = false
   /// Nil when no pane is open.
   var pane: AgentPane?
   /// The latest one of its own and of its Missions.

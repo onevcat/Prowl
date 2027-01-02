@@ -189,6 +189,18 @@ struct MissionReminderTests {
     }
   }
 
+  /// Prowl does not wait for the echo in this agent. The sender must still know about Enter at once.
+  @Test(arguments: [true, false])
+  func aLineThatGoesInDirectlyTellsItsSenderOnce(isLive: Bool) async {
+    let pane = Pane(program: "/bin/cat")
+    defer { pane.view.closeSurface() }
+    var calls: [String] = []
+    _ = await pane.state.deliverAgentInput(
+      "Go on", surfaceID: pane.view.id, policy: .refuse, origin: .automated,
+      paste: .init(didInsert: { calls.append("insert") }, didSubmit: { calls.append("submit") }), isLive: { isLive })
+    #expect(calls == (isLive ? ["insert", "submit"] : []))
+  }
+
   enum Input: CaseIterable {
     case typed, pasted, recalled, phone
   }

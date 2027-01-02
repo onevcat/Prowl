@@ -308,6 +308,11 @@ agent gets no line about the answer. The same answer again gives the same receip
 - the question is closed, for example because the person answered it in the app;
 - the present turn has no text that the person typed, or that text is older than the question.
 
+When the turn of the person ends and the question is still open, Prowl types one line that names the question and this
+command. The turn that this line starts can still use the flag for the questions in the line, and only for
+`mission reply`. A question gets at most three of these lines. See
+[042](../../103-agent-teams/042-decision-through-lead.md#a-forgotten-answer).
+
 ## `prowl mission close <id>`
 
 Closes a Mission and its panes, and releases its worktree. The caller is the agent that started the Mission, or the

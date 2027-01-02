@@ -129,10 +129,11 @@ struct CoordinatorRowTests {
     try team.startSession(in: pane)
     let agentID = try #require(team.agentID(pane))
     _ = try await startMission(from: pane)
+    #expect(row?.isGone == false)
     team.endAgent(in: pane)
-    #expect(row?.status == .gone && row?.actions == [.resume(agentID: agentID)])
+    #expect(row?.status == .gone && row?.actions == [.resume(agentID: agentID)] && row?.isGone == true)
     try setMissions(.closed)
-    #expect(row?.status == .completed && row?.actions == [.resume(agentID: agentID), .remove])
+    #expect(row?.status == .completed && row?.actions == [.resume(agentID: agentID), .remove] && row?.isGone == true)
   }
 
   /// A quit is not the fault of the agent. When the agent ends after a resume, the row says so again.

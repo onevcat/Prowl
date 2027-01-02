@@ -32,14 +32,17 @@ final class MissionCommandHandler: CommandHandler {
   private let senderLabel: MessageCommandHandler.SenderLabel
   /// The time of the text of the person that started the present turn of a pane, or that came in it.
   private let personText: @MainActor (UUID) -> Date?
+  private let canPassOnAnswer: @MainActor (String, UUID) -> Bool
 
   init(
     store: CoordinationStore?, flags: FeatureFlags, team: MissionTeamCommands? = nil,
     resolveCaller: @escaping MessageCommandHandler.ResolveCaller = { _ in nil },
     senderLabel: @escaping MessageCommandHandler.SenderLabel = { "pane:" + $0.surfaceID.uuidString },
-    personText: @escaping @MainActor (UUID) -> Date? = { _ in nil }
+    personText: @escaping @MainActor (UUID) -> Date? = { _ in nil },
+    canPassOnAnswer: @escaping @MainActor (String, UUID) -> Bool = { _, _ in false }
   ) {
     self.personText = personText
+    self.canPassOnAnswer = canPassOnAnswer
     self.store = store
     self.flags = flags
     self.team = team
@@ -177,7 +180,11 @@ final class MissionCommandHandler: CommandHandler {
       guard question.state == .answered else { throw refuse(PersonAnswerRefusal.closed) }
       return
     }
-    guard let text = personText(pane) else { throw refuse(PersonAnswerRefusal.noText) }
+    guard let text = personText(pane) else {
+      // The line about the question came after the turn of the text. Prowl compared the two times then.
+      guard canPassOnAnswer(id, pane) else { throw refuse(PersonAnswerRefusal.noText) }
+      return
+    }
     guard text > asked.time else { throw refuse(PersonAnswerRefusal.earlyText) }
   }
 

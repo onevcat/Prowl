@@ -99,7 +99,7 @@ extension WorktreeTerminalState {
       let confirmation = adapter.pasteConfirmation(for: purpose),
       confirmation == .required || composerReading(of: surface, adapter: adapter) == .empty
     else {
-      return submitDirectly(text, surfaceID: surfaceID, origin: origin, isLive: isLive)
+      return submitDirectly(text, surfaceID: surfaceID, origin: origin, paste: paste, isLive: isLive)
     }
     var delivery = AgentPromptDelivery(
       observe: { [weak self, weak surface] in
@@ -125,12 +125,16 @@ extension WorktreeTerminalState {
   }
 
   private func submitDirectly(
-    _ text: String, surfaceID: UUID, origin: TerminalInputOrigin, isLive: @MainActor () -> Bool
+    _ text: String, surfaceID: UUID, origin: TerminalInputOrigin, paste: AgentPromptDelivery.Paste,
+    isLive: @MainActor () -> Bool
   ) -> AgentLineSubmission {
     guard isLive(), !Task.isCancelled, insertCommittedText(text, in: surfaceID, origin: origin) else {
       return .notInserted
     }
-    return submitLine(in: surfaceID, origin: origin) ? .submitted : .notSubmitted
+    paste.didInsert()
+    guard submitLine(in: surfaceID, origin: origin) else { return .notSubmitted }
+    paste.didSubmit()
+    return .submitted
   }
 
   private func composerAdapter(for surfaceID: UUID) -> (any AgentComposerAdapter)? {
@@ -953,6 +957,7 @@ extension WorktreeTerminalState {
     forgetRemoteLaunch(surfaceID: surfaceID)
     surfaceRunningStartedAtById.removeValue(forKey: surfaceID)
     turnAuthors.removeValue(forKey: surfaceID)
+    answerHandOvers.removeValue(forKey: surfaceID)
     missionPrompts.removeValue(forKey: surfaceID)
     askingTurns.removeValue(forKey: surfaceID)
     autoCloseSurfaceIds.remove(surfaceID)

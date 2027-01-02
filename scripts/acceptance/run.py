@@ -2035,7 +2035,7 @@ def mission_effects(steps):
         else:
             require(op in BOUNDARY_STEPS or op == "archive"
                     or op in ("end", "message", "read", "refused", "refuse-close", "tell", "stays") and args
-                    or op == "type" and args == ["lead"] or op == "stranger" and not args, (op, args))
+                    or op == "type" and args == ["lead"] or op in ("stranger", "remind") and not args, (op, args))
         yield events
 
 
@@ -2611,6 +2611,70 @@ class MissionReplay(InboxCommands):
         require(self.ask("lead", "", "inbox", "read", item["id"])["body"] == text, item)
         require(path.read_bytes().count(b"[Prowl]") == lines, "The lead got a line about its own answer")
 
+    def remind(self):
+        """The person types in the pane of the lead, and a question stays open. Each `talk` is one turn of the person."""
+        pane = self.panes["lead"]
+        path = self.app.logs / pane / "input"
+
+        def lines():
+            return re.findall(rb"\x1b\[200~(\[Prowl\] Question [^\x1b]*)\x1b\[201~\r", path.read_bytes())
+
+        def ask(text):
+            result = self.ask("lead", text, "mission", "report", "--kind", "question", "--text", "-")
+            self.for_person = result["question"]["id"]
+            self.check_person()
+            return self.for_person
+
+        def talk(text, reminder, count, on_reminder=(), state="done"):
+            self.after_local_edit("lead")
+            self.write_script("lead", text, [["state", "working"], ["state", "done"]])
+            script = self.app.root / f"{pane}.json"
+            actions = json.loads(script.read_text())
+            actions["[Prowl] Question"] = [["state", "working"], *on_reminder, ["state", state]]
+            script.with_suffix(".tmp").write_text(json.dumps(actions))
+            script.with_suffix(".tmp").replace(script)
+            self.app.send(pane, text)
+            self.last_send["lead"] = time.monotonic()
+            if reminder:
+                wait_for(f"No reminder after: {text}", lambda: len(lines()) >= count)
+            time.sleep(4)  # Longer than the edit guard. One more line would come now.
+            require(len(lines()) == count, (text, lines()))
+            self.state("lead", state)
+
+        def reply(question):
+            return ["mission", "reply", question, "--text", "-", "--from-person"]
+
+        # The person talks about other things: three lines, and then no more.
+        question = ask("Which color?")
+        for number, text in enumerate(("Good morning", "It rains", "Nice work", "See you later"), 1):
+            talk(text, number <= 3, min(number, 3))
+        require(all(f"Question {question} is still open.".encode() in line for line in lines()), lines())
+        self.refuse_own("typed nothing in this turn", "Blue", *reply(question))
+        self.check_person()
+        self.command("lead", ["prowl", "message", "--withdraw", question])
+        self.for_person = None
+        self.check_person()
+
+        # The turn of the line passes the answer on. Then the lead works on its brief, which is open.
+        question = ask("Which size?")
+        talk("Large", True, 4, [["input", "Large", *reply(question)]], state="working")
+        self.for_person = None
+        self.check_person()
+        require(("question.answered", question, "person via pane:" + pane) in self.inspect()[0], self.inspect()[0])
+
+        # The app has the answer first, after the line and before the next text.
+        question = ask("Which shape?")
+        talk("Round", True, 5)
+        cue = self.app.root / "answer.json"
+        cue.with_suffix(".tmp").write_text(json.dumps({"question": question, "text": "Square"}))
+        cue.with_suffix(".tmp").replace(cue)
+        wait_for("The app did not answer", lambda: (question, "answered") in [(q[0], q[3]) for q in self.inspect()[2]])
+        item, body = self.line("lead", "reply")
+        require(item["question"]["id"] == question and body == "Square", (item, body))
+        self.for_person = None
+        self.check_person()
+        self.refuse_own("already closed", "Round", *reply(question))
+
     def check_open_work(self, items, expected):
         names = {key: alias for alias, key in self.ids.items()}
         found = [f"{item['kind']} {item.get('member') or names.get(item['id'])}" for item in items]
@@ -3120,6 +3184,8 @@ class MissionReplay(InboxCommands):
                 # The result withdraws the questions of the lead about the brief.
                 self.for_person = None
                 self.check_person()
+        elif op == "remind":
+            self.remind()
         elif op == "self-accept":
             self.self_accept(*args, "before you sent this result")
         elif op == "think":

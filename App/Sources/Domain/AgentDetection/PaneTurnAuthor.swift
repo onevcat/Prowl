@@ -38,6 +38,9 @@ nonisolated struct PaneTurnAuthor: Equatable, Sendable {
     if let textTime { text = Text(time: textTime, ends: protectedEnds) }
   }
 
+  /// The line about an open question starts a turn that must not decide about a result with this text.
+  mutating func endText() { text = nil }
+
   /// The display went to work.
   mutating func turnStarted() { text?.hasHook = false }
 

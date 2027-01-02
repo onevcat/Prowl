@@ -1680,6 +1680,7 @@ struct ProwlApp: App {
       }
       #if DEBUG
         ResultReminderPlayback.start(terminalManager.needsYou)
+        AnswerPlayback.start(terminalManager.needsYou)
       #endif
       terminalManager.needsYou.start()
       terminalManager.missionList.idleClose = MissionIdleClose(
@@ -1758,7 +1759,8 @@ struct ProwlApp: App {
       missionHandler: MissionCommandHandler(
         store: coordination, flags: FeatureFlags.liveValue, team: missionTeam,
         resolveCaller: resolveAgentSignalCaller, senderLabel: senderLabel,
-        personText: { [weak terminalManager] in terminalManager?.personTextTime(in: $0) }),
+        personText: { [weak terminalManager] in terminalManager?.personTextTime(in: $0) },
+        canPassOnAnswer: { [weak terminalManager] in terminalManager?.canPassOnAnswer(to: $0, in: $1) == true }),
       messageHandler: makeMessageHandler(
         senderLabel: senderLabel, terminalManager: terminalManager, resolveCaller: resolveAgentSignalCaller,
         resolveTarget: { resolveTabTarget(.pane($0)) }, conditionSnapshot: agentConditionSnapshot),

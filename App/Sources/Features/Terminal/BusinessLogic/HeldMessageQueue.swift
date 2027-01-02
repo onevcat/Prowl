@@ -50,6 +50,17 @@ final class HeldMessageQueue {
     var checkpoint = InboxCheckpoint.privateInstance()
   #endif
 
+  /// The text of the person in a pane, for the line about an open question (docs-ai 103.042).
+  struct AnswerInput {
+    /// The pane, and the start of the hook that reported the end of the turn.
+    var takeText: (UUID, Date?) -> Date? = { _, _ in nil }
+    var isQueued: (UUID, Date) -> Bool = { _, _ in false }
+    var reminded: (UUID, AnswerReminder) -> Void = { _, _ in }
+  }
+  var answers = AnswerInput()
+  /// The lines that each question got. In memory only.
+  private var answerReminders: [String: Int] = [:]
+
   /// True while a resume of the agent waits for its session.
   var isResuming: (String) -> Bool = { _ in false }
 
@@ -151,6 +162,13 @@ final class HeldMessageQueue {
         },
         didSubmit: { for id in ids { self.finishPaste(id) } })
     }
+    if let reminder = message.answers {
+      // At once with Enter: the turn that it starts can run a command before the delivery returns.
+      return .init(didSubmit: {
+        for id in reminder.questions { self.answerReminders[id, default: 0] += 1 }
+        if let pane = UUID(uuidString: message.target) { self.answers.reminded(pane, reminder) }
+      })
+    }
     #if DEBUG
       if message.recipient != nil, let checkpoint {
         return .init(didInsert: { checkpoint.reached(.pasted) })
@@ -231,7 +249,7 @@ final class HeldMessageQueue {
       func obsolete(_ entry: Message) -> Bool {
         if entry.isTask { return tasks?.isPendingTask(entry.id, assignment: entry.assignment) != true }
         guard let recipient = entry.recipient else { return false }
-        return recipient != owner || entry.recovery == nil && !unread.contains(entry.id)
+        return recipient != owner || entry.isInboxPointer && !unread.contains(entry.id)
       }
       queues[target]?.removeAll { !active.contains($0.id) && obsolete($0) }
       dueReminders[target]?.removeAll { obsolete($0) }
@@ -297,9 +315,16 @@ final class HeldMessageQueue {
         if checkpoint?.paused == true { return false }
       #endif
       return inboxOwner(message.target) == owner && queues[message.target]?.first?.id == message.id
+        && isQueued(message.answers, in: message.target)
     }
     return queues[message.target]?.first == message
       && (!message.isTask || tasks?.isPendingTask(message.id, assignment: message.assignment) == true)
+  }
+
+  /// The person can type, or the session can change, while the line waits, also between its text and its Enter.
+  private func isQueued(_ reminder: AnswerReminder?, in target: String) -> Bool {
+    guard let reminder else { return true }
+    return UUID(uuidString: target).map { answers.isQueued($0, reminder.textTime) } == true
   }
 
   func inboxOwner(_ pane: String) -> String? {
@@ -483,13 +508,15 @@ final class HeldMessageQueue {
       store?.notePaneActivity(pane, person: false, pendingWrites: pendingWrites)
     }
     if turn.hasBackgroundWork { background.insert(target) } else { background.remove(target) }
-    turnEnded(target, end, hasBackgroundWork: turn.hasBackgroundWork, except: waiting)
+    turnEnded(
+      target, end, hasBackgroundWork: turn.hasBackgroundWork, except: waiting, hookStartedAt: turn.hookStartedAt)
     flushSoon(target)
     return true
   }
 
   private func turnEnded(
-    _ target: String, _ end: AgentTurnEnd, hasBackgroundWork: Bool = false, except waiting: Set<String> = []
+    _ target: String, _ end: AgentTurnEnd, hasBackgroundWork: Bool = false, except waiting: Set<String> = [],
+    hookStartedAt: Date? = nil
   ) {
     switch end {
     case .failed: failed.insert(target)
@@ -497,6 +524,8 @@ final class HeldMessageQueue {
     case .settled: break
     }
     guard let owner = inboxOwner(target), let pane = UUID(uuidString: target), !awaitingRecovery(pane) else { return }
+    // Last, because a line in the queue starts one more turn for the obligations.
+    defer { if end == .finished { remindOfAnswers(owner, in: pane, hookStartedAt: hookStartedAt) } }
     if let store, end == .finished || end == .failed {
       pendingWrites.save(id: "coordinator-turn:" + owner, onFailure: "Could not record the turn of a coordinator.") {
         try store.coordinatorTurnEnded(agentID: owner)
@@ -518,6 +547,25 @@ final class HeldMessageQueue {
     guard !pending.contains(where: { $0.recovery != nil }) else { return }
     let counts = pending.isEmpty && !paused(target) && !delivering.contains(target)
     advanceObligations(of: owner, end, hasBackgroundWork: hasBackgroundWork, counts: counts, except: waiting)
+  }
+
+  /// The person typed here, and maybe answered. The agent alone knows if the text was about the question.
+  private func remindOfAnswers(_ owner: String, in pane: UUID, hookStartedAt: Date?) {
+    guard let store, let text = answers.takeText(pane, hookStartedAt) else { return }
+    let target = pane.uuidString
+    do {
+      let questions = try store.questionsToPerson(from: owner, at: pane, before: text)
+        .filter { answerReminders[$0, default: 0] < AnswerReminder.limit }
+      guard !questions.isEmpty else { return }
+      dueReminders[target, default: []].append(
+        Message(
+          id: UUID().uuidString, sender: "Prowl", target: target, text: "", recipient: owner,
+          answers: .init(questions: questions, textTime: text)))
+      admitReminders(target)
+      startRetrying()
+    } catch {
+      heldMessageLogger.warning("Could not check the open questions to the person.", error: error)
+    }
   }
 
   /// The agent has the line of a task. The line is not an inbox item, so nothing records a read.
@@ -589,6 +637,7 @@ final class HeldMessageQueue {
     if let recovery = message.recovery {
       return try recovery.splitForDelivery(in: store).ready.eventCount == 0
     }
+    if message.answers != nil { return false }
     if let owner = message.recipient { return try store.holdsInbox(message.id, for: owner) }
     return try message.isTask && store.holdsTask(message.id)
   }
@@ -625,6 +674,10 @@ final class HeldMessageQueue {
         guard await submitRecovery(message, recovery) else { break }
         continue
       }
+      if let reminder = message.answers {
+        guard await submitAnswerReminder(message, reminder) else { break }
+        continue
+      }
       if let recipient = message.recipient {
         guard let batch = pendingBatch(target, recipient: recipient, excluding: held) else { break }
         if batch.isEmpty { continue }
@@ -635,6 +688,37 @@ final class HeldMessageQueue {
       guard await submitSingle(message) else { break }
     }
     return submitted
+  }
+
+  /// Its own line and its own turn: only this turn can pass an old answer on. False means that the target is busy.
+  private func submitAnswerReminder(_ message: Message, _ pending: AnswerReminder) async -> Bool {
+    guard let store, let owner = message.recipient, let pane = UUID(uuidString: message.target) else { return false }
+    var reminder = pending
+    do {
+      // The person can answer in the app while the line waits.
+      let open = try store.questionsToPerson(from: owner, at: pane, before: pending.textTime)
+      reminder.questions = pending.questions.filter(open.contains)
+    } catch {
+      heldMessageLogger.warning("Could not check the open questions to the person.", error: error)
+      return false
+    }
+    guard !reminder.questions.isEmpty else {
+      removeFirst(of: message.target)
+      return true
+    }
+    let line = Message(
+      id: message.id, sender: message.sender, target: message.target, text: reminder.line, recipient: owner,
+      answers: reminder)
+    let result = await attempt(line)
+    guard queues[message.target]?.first?.id == message.id else { return true }
+    switch result {
+    case .hold: return false
+    case .drop(let cause):
+      drop(message.target, cause: cause)
+      return false
+    case .delivered, .discard: removeFirst(of: message.target)
+    }
+    return true
   }
 
   private func submitSingle(_ message: Message) async -> Bool {
@@ -791,12 +875,12 @@ final class HeldMessageQueue {
     do {
       let unread = try store.unreadInbox(for: recipient, forDelivery: true)
       let ids = Set(unread.map(\.id))
-      queues[target]?.removeAll { $0.recipient == recipient && $0.recovery == nil && !ids.contains($0.id) }
+      queues[target]?.removeAll { $0.recipient == recipient && $0.isInboxPointer && !ids.contains($0.id) }
       guard let messages = queues[target], !messages.isEmpty else {
         queues[target] = nil
         return []
       }
-      return Array(messages.prefix { $0.recipient == recipient && $0.recovery == nil && !held.contains($0.id) })
+      return Array(messages.prefix { $0.recipient == recipient && $0.isInboxPointer && !held.contains($0.id) })
     } catch {
       heldMessageLogger.warning("Could not check unread items.", error: error)
       return nil

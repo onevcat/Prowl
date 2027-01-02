@@ -111,10 +111,13 @@ extension SidebarMissionsFeature {
         await send(.coordinatorActFinished(id, failure: await terminalClient.removeCoordinator(id)))
       }
 
-    case .coordinatorActFinished(let id, let failure):
-      state.recovering.remove(id)
-      guard state.coordinators.contains(where: { $0.id == id }) else { return .none }
-      state.failures[id] = failure
+    case .coordinatorActFinished(let id, let failure, let isResume):
+      if isResume { state.recovering.remove(id) }
+      guard let row = state.coordinators.first(where: { $0.id == id }) else { return .none }
+      // An undo of the close can bring the agent back while the resume waits for it to end.
+      let message = isResume && !row.isGone ? nil : failure
+      state.failures[id] = message
+      if isResume, message != nil { state.resumeFailures.insert(id) } else { state.resumeFailures.remove(id) }
       return .none
 
     default:
@@ -127,6 +130,7 @@ extension SidebarMissionsFeature {
   ) -> Effect<Action> {
     guard let row = state.coordinators.first(where: { $0.id == id }), row.actions.contains(act) else { return .none }
     state.failures[id] = nil
+    state.resumeFailures.remove(id)
     switch act {
     case .retry:
       return .send(.delegate(.newMissionRequested(retrying: id)))
@@ -137,7 +141,7 @@ extension SidebarMissionsFeature {
       return .run { [start = state.newMissionStart] send in
         await send(.delegate(.newMissionSaved(start: start)))
         let failure = await terminalClient.resumeAgent(agentID)
-        await send(.coordinatorActFinished(id, failure: failure?.coordinatorMessage))
+        await send(.coordinatorActFinished(id, failure: failure?.coordinatorMessage, isResume: true))
         guard failure == nil, let pane = await terminalClient.agentPane(agentID) else { return }
         await send(.delegate(.newMissionOpened(pane, start: start)))
       }

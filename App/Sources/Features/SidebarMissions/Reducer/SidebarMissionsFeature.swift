@@ -47,6 +47,8 @@ struct SidebarMissionsFeature {
     var recovering: Set<MissionRow.ID> = []
     /// Why the last click did not bring the lead back.
     var failures: [MissionRow.ID: String] = [:]
+    /// The coordinators whose failure is about Resume. It is over when the agent runs again.
+    var resumeFailures: Set<MissionCoordinator.ID> = []
     /// The planned closes that the last click did not postpone, by the ID of their timer. A row can lose its notice for
     /// a moment, and then the same plan comes back.
     var keepOpenFailures: [MissionRow.ID: UUID] = [:]
@@ -167,7 +169,7 @@ struct SidebarMissionsFeature {
     case newMissionSaved(NewMissionRequest, retrying: MissionCoordinator.ID?, start: Int)
     case newMissionStarted(NewMissionLead, AgentPane?)
     case coordinatorActTapped(MissionCoordinator.ID, MissionCoordinatorAction)
-    case coordinatorActFinished(MissionCoordinator.ID, failure: String?)
+    case coordinatorActFinished(MissionCoordinator.ID, failure: String?, isResume: Bool = false)
     case removal(PresentationAction<RemovalAlert>)
     case delegate(Delegate)
   }
@@ -197,10 +199,11 @@ struct SidebarMissionsFeature {
         state.closedCoordinatorIDs.formIntersection(coordinators.map(\.id))
         state.retryDrafts = state.retryDrafts.filter { id, _ in coordinators.contains { $0.id == id } }
         // The next loss of the lead has nothing to do with this failure.
-        state.failures = state.failures.filter { id, _ in
+        state.failures = state.failures.filter { [resumes = state.resumeFailures] id, _ in
           rows.contains { $0.id == id && !$0.recoveries.isEmpty }
-            || coordinators.contains { $0.id == id && !$0.actions.isEmpty }
+            || coordinators.contains { $0.id == id && !$0.actions.isEmpty && ($0.isGone || !resumes.contains(id)) }
         }
+        state.resumeFailures.formIntersection(state.failures.keys)
         state.keepOpenFailures = state.keepOpenFailures.filter { id, timerID in
           rows.contains { $0.id == id && ($0.closeNotice?.timerID ?? timerID) == timerID }
         }
