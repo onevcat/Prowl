@@ -9,7 +9,7 @@ import Testing
 @testable import Prowl
 
 /// The rows of the bell popover in a real window.
-@Suite(.dependencies)
+@Suite(.dependencies, .serialized)
 @MainActor
 struct BellPopoverViewTests {
   @Observable
@@ -61,9 +61,14 @@ struct BellPopoverViewTests {
     }
   }
 
-  /// SwiftUI makes its accessibility elements only for a client.
-  private func setAccessibilityClient(_ isOn: Bool) {
-    NSApp.accessibilitySetValue(isOn, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
+  /// SwiftUI makes its accessibility elements only for a client. The value is for the process, so the tests of this
+  /// suite run one after the other. Returns the value before.
+  @discardableResult
+  private func setAccessibilityClient(_ isOn: Bool) -> Bool {
+    let attribute = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
+    let before = NSApp.accessibilityAttributeValue(attribute) as? Bool ?? false
+    NSApp.accessibilitySetValue(isOn, forAttribute: attribute)
+    return before
   }
 
   private func button(in window: NSWindow, where matches: (Element) -> Bool) -> Element? {
@@ -83,8 +88,8 @@ struct BellPopoverViewTests {
     let window = makeWindow(
       NeedsYouSection(store: store, items: [item], isPinned: true, onEdit: {})
         .environment(\.hasPaneOfNeedsYouItem) { _ in panes.isOpen })
-    setAccessibilityClient(true)
-    defer { setAccessibilityClient(false) }
+    let hadClient = setAccessibilityClient(true)
+    defer { setAccessibilityClient(hadClient) }
     func openPane() -> Element? { button(in: window) { $0.label == "Open Pane" } }
     #expect(await eventually { openPane()?.isEnabled == true })
     #expect(openPane()?.help?.hasPrefix("Go to the pane") == true)
@@ -92,6 +97,54 @@ struct BellPopoverViewTests {
     #expect(await eventually { openPane()?.isEnabled == false })
     #expect(openPane()?.help == "The pane is closed")
     panes.isOpen = true
+    #expect(await eventually { openPane()?.isEnabled == true })
+  }
+
+  /// A resume opens its pane first, and the agent is in that pane only when its session is known. The item stays the
+  /// same, so nothing else draws the row again.
+  @Test func openPaneComesBackWhenTheAgentIsInItsNewPane() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let coordination = try CoordinationStore(baseDirectory: root)
+    let manager = WorktreeTerminalManager(
+      runtime: GhosttyRuntime(), agentDispatchStore: AgentDispatchStore(coordination: coordination),
+      skipsSurfaceCreationForTesting: true)
+    let terminal = manager.state(
+      for: Worktree(id: "/w", name: "w", detail: "", workingDirectory: root, repositoryRootURL: root))
+    let worktree = AgentRecord.Worktree(id: "/w", path: "/w", root: "/w", branch: "main")
+    try coordination.startAgent(
+      AgentRecord(
+        id: "lead", created: .now, changed: .now, state: .live, profileID: "profile", runtime: "codex",
+        worktree: worktree, lastPane: UUID().uuidString))
+    try coordination.retireAgent(id: "lead", reason: .paneClosed)
+
+    let item = NeedsYouItem(
+      id: "q", kind: .question(.judgment), time: Date(timeIntervalSinceReferenceDate: 0), missionID: "m",
+      agentID: "lead", task: nil, text: "Text", missionName: "Work")
+    var state = NeedsYouFeature.State()
+    state.items = [item]
+    let draws = LockIsolated(0)
+    let window = makeWindow(
+      NeedsYouSection(
+        store: Store(initialState: state) { NeedsYouFeature() }, items: [item], isPinned: true, onEdit: {}
+      )
+      .environment(\.hasPaneOfNeedsYouItem) {
+        draws.withValue { $0 += 1 }
+        return manager.pane(of: $0) != nil
+      })
+    let hadClient = setAccessibilityClient(true)
+    defer { setAccessibilityClient(hadClient) }
+    func openPane() -> Element? { button(in: window) { $0.label == "Open Pane" } }
+    #expect(await eventually { openPane()?.isEnabled == false })
+
+    let before = draws.value
+    let tab = try #require(terminal.createTab())
+    let pane = try #require(terminal.focusedSurfaceId(in: tab))
+    #expect(await eventually { draws.value > before })
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(openPane()?.isEnabled == false)
+
+    try coordination.resumeAgent(id: "lead", lastPane: pane.uuidString, worktree: worktree, actor: "test")
     #expect(await eventually { openPane()?.isEnabled == true })
   }
 
@@ -110,8 +163,8 @@ struct BellPopoverViewTests {
     window.setFrameOrigin(CGPoint(x: -3_000, y: 0))
     window.orderBack(nil)
     defer { window.close() }
-    setAccessibilityClient(true)
-    defer { setAccessibilityClient(false) }
+    let hadClient = setAccessibilityClient(true)
+    defer { setAccessibilityClient(hadClient) }
     func row() -> Element? { button(in: window) { $0.help == notification.content } }
     #expect(await eventually { row() != nil })
     let frame = window.convertFromScreen(try #require(row()).frame)
