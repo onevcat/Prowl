@@ -262,7 +262,7 @@ extension CoordinationStore {
     let gate = try latestGate(id, submission: number).map { try gatePayload($0) }
     let submission = TaskChange.submissionBody(
       id: id, submission: number, returns: task.returns, answer: answer, summary: summary,
-      gate: gate)
+      gate: gate, briefWorktree: snapshot.binding?.briefWorktree)
     return TaskNotice(
       recipient: agent, item: item,
       body: NudgeText.undecided + "\n" + (gate.map { $0.description + "\n" } ?? "") + submission)

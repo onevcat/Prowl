@@ -561,11 +561,12 @@ The pane that dispatched a task can also read it. `data.viewer` identifies the
 Only a success can be accepted. If a task was interrupted, inspect any work
 left behind before resuming the holder, moving the task or cancelling it.
 
-Check the measured HEAD and
-changed file count (including untracked files), then compare the answer with
-the requested work. These facts describe the whole local worktree at submission.
+Check the measured HEAD and the count of
+files with uncommitted changes (including untracked files), then compare the answer with
+the requested work. The result of a Mission brief also lists the commits and the changed files since the
+Mission started (`facts.since_start`) and since its last result (`facts.since_last_result`). These facts describe the whole local worktree at submission.
 Missing values mean unknown, including for remote checkouts. Only an explicit
-`changed_files: 0` means Git found no changes. The receipt is
+`changed_files: 0` means that Git found no uncommitted changes. The receipt is
 available to `agents wait` immediately. Adjudication is optional outside Missions.
 
 ```bash
@@ -899,7 +900,8 @@ A `submission` notice names the worker as a message does. It includes the task
 ID, assignment, submission and summary.
 The worker reports the result. Read the task and check the answer against
 the request. When both Git facts are known, the notice shows HEAD and the
-changed file count for the whole checkout, including unrelated edits. Decide
+count of files with uncommitted changes in the whole checkout, including unrelated edits.
+The notice about a Mission brief also lists its commits and has the commands that show them. Decide
 after verifying the changes and any required checks. Ask the user only if
 the evidence is insufficient. If either Git value is unknown, the notice
 omits the Git line and this guidance.

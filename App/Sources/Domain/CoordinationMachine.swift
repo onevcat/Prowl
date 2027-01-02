@@ -169,9 +169,10 @@ nonisolated struct TaskChange {
   var kind: String
   var body: (name: String, text: String)?
 
+  /// `briefWorktree`: the folder of the Mission, when the task is its brief.
   static func submissionBody(
     id: String, submission: Int, returns: Int, answer: AgentDispatchBinding.Submission, summary: String,
-    isMission: Bool = false, gate: TaskGatePayload? = nil
+    isMission: Bool = false, gate: TaskGatePayload? = nil, briefWorktree: String? = nil
   ) -> String {
     let assignment = answer.assignment
     let outcome = answer.outcome
@@ -190,10 +191,11 @@ nonisolated struct TaskChange {
     if let head = facts.head, !head.isEmpty, let count = facts.changedFiles, count >= 0 {
       lines += [
         (gate == nil ? "Git at submission" : "Worker's original submission before gate attempt 1")
-          + ": HEAD \(head), changed files in the whole checkout: \(count).",
+          + ": HEAD \(head). Uncommitted files in the whole checkout: \(count).",
         "Decide yourself. Ask the user only if you still cannot verify the changes or required checks.",
       ]
     }
+    if let briefWorktree { lines += facts.committedWork(worktree: briefWorktree) }
     if let working = facts.working, !working.isEmpty {
       lines.append("These members worked at the submission: \(working.joined(separator: ", ")).")
     }
@@ -262,7 +264,7 @@ nonisolated struct TaskChange {
       submission = number
       text = Self.submissionBody(
         id: id, submission: number, returns: task.returns, answer: current, summary: summary,
-        isMission: task.mission != nil)
+        isMission: task.mission != nil, briefWorktree: snapshot.binding?.briefWorktree)
     case "accepted", "moved":
       guard let worker = previous.agentID else { return nil }
       recipient = worker
