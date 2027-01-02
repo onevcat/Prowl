@@ -281,7 +281,7 @@ extension MissionTeamCommands {
     _ agentID: String, context: CLICommandContext
   ) async -> MissionResumeCoordinator {
     let response = await sessions.resumeAgent(AgentsResumeInput(agentID: agentID), context)
-    let name = (try? store.identity(ofAgent: agentID))?.name
+    let name = store.identity(ofAgent: agentID).name
     guard let error = response.error else {
       let payload = try? response.data?.decode(as: AgentsResumePayload.self)
       return .init(agentID: agentID, name: name, result: .resumed, paneID: payload?.pane.id)

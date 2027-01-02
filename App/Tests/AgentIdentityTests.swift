@@ -151,4 +151,34 @@ struct AgentIdentityTests {
     // The stored item has no copy, because the pane can change.
     #expect(try team.store.readInbox(id: item.id, for: "root")?.item.senderAgent == nil)
   }
+
+  @Test func aBrokenRecordOfTheSenderDoesNotHideTheText() async throws {
+    let (root, _) = try await reportFromABrokenRecord()
+    let item = try #require(try team.store.unreadInbox(for: "root").first { $0.kind == .submission })
+    let inbox = InboxCommandHandler(store: team.store) { [worktree = team.worktrees[0].id] _ in
+      CallerPane(worktreeID: worktree, surfaceID: root)
+    }
+    let read = try await inbox.handle(
+      envelope: .init(output: .json, command: .inbox(.read(item.id))), context: .init(callerProcessID: 1)
+    ).get(InboxReadPayload.self)
+    #expect(read.body.contains("Done") && read.item.state == .read)
+    #expect(read.item.senderAgent == .init(agentID: "lead"))
+  }
+
+  @Test func aBrokenRecordOfTheHolderDoesNotFailADecisionThatTookEffect() async throws {
+    let (root, brief) = try await reportFromABrokenRecord()
+    try await team.decide(.accept, brief, assignment: 1, submission: 1, from: root)
+    let task = try await team.read(brief, from: root)
+    #expect(task.decision != nil && task.holderAgent == .init(agentID: "lead"))
+    #expect(task.giverAgent == identity("root", root))
+  }
+
+  /// The lead reported its brief. Then its record cannot be read.
+  private func reportFromABrokenRecord() async throws -> (root: UUID, brief: String) {
+    let root = try team.openAgent("root")
+    let started = try await team.start(from: root)
+    _ = try await team.report("Done", from: team.pane(of: "lead", in: started.mission.id))
+    try team.store.database.run("UPDATE agents SET body = '{}' WHERE id = 'lead'")
+    return (root, try #require(started.brief))
+  }
 }

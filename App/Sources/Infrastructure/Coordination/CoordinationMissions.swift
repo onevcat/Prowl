@@ -801,9 +801,9 @@ extension CoordinationStore {
   /// The events of the Mission and of its members.
   func missionEvents(of missionID: String, after sequence: Int, limit: Int) throws -> [MissionLogEvent] {
     var records: [UUID: [AgentRecord]] = [:]
-    func agent(_ actor: String, at time: Date) throws -> AgentIdentity? {
+    func agent(_ actor: String, at time: Date) -> AgentIdentity? {
       guard case .pane(let pane) = TaskParty(stored: actor) else { return nil }
-      let known = try records[pane] ?? agents(lastIn: pane.uuidString)
+      let known = records[pane] ?? agents(lastIn: pane.uuidString)
       records[pane] = known
       return identity(ofActorIn: pane.uuidString, at: time, among: known)
     }
@@ -821,7 +821,7 @@ extension CoordinationStore {
       guard let sequence = Int(row[0]), let seconds = Double(row[1]) else { throw Failure.invalidRecord }
       let time = Date(timeIntervalSinceReferenceDate: seconds)
       return MissionLogEvent(
-        sequence: sequence, time: Self.eventTime(time), actor: row[2], actorAgent: try agent(row[2], at: time),
+        sequence: sequence, time: Self.eventTime(time), actor: row[2], actorAgent: agent(row[2], at: time),
         kind: row[3], member: row[4].isEmpty ? nil : row[4], task: row[5].isEmpty ? nil : row[5])
     }
   }
