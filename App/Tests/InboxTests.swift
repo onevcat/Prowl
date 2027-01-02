@@ -33,7 +33,8 @@ struct InboxTests {
       try store.database.run("DROP TABLE nudges")
       try store.dropMissionTables()
       try store.database.run("PRAGMA user_version = 4")
-      try store.event("dispatch.bound", id: "old", actor: "app")
+      try store.database.run(
+        "INSERT INTO events(time, actor, kind, record_id) VALUES ('1', 'app', 'dispatch.bound', 'old')")
     }
     let store = try CoordinationStore(baseDirectory: root)
     #expect(try store.database.run("PRAGMA user_version") == [["12"]])

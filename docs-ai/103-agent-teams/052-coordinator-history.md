@@ -22,6 +22,8 @@ to the same event. A parent can be a member of a team, so only a side that is a 
 - A manual coordinator starts with its first registration or adoption. It has no submitted request. If the
   first launch fails, the unused live row goes away as before. The association stays, so an agent can have
   more than one coordinator ID. A subsequent registration can also reuse the failed Mission ID.
+  A return to running after a restart or a new brief keeps the original launch. Its reason is
+  `resume` or `new_task`, respectively.
 - The actor belongs to the event itself. A pane can change hands, so preserve the identity with the command
   and its delayed writes. Keep the original actor string. A person answering via a pane remains the actor.
   The raw event export continues to omit bodies and these additional facts.
@@ -32,8 +34,10 @@ Version 12 adds the relation and the actor snapshot in one transaction before st
 events, link only the last surviving request to its submission. A manual start has no submission. For a Mission
 that changed hands, verify the two notices that the old adoption transaction queued in order, including their
 Mission IDs. Do not infer the original parent from the current parent when the evidence is missing. Do not
-infer old pane ownership from a current binding. A missing body file need not prevent migration because the
-upgrade only handles references.
+infer old pane ownership from a current binding. A forwarded question can move back to its original
+sender with a reply that reached a different parent. Keep the sender from the question header and leave
+the reply unassigned if a later handover makes its recipient uncertain. The migration handles only references,
+so a missing file does not block it.
 
 A version 11 reader rejects a version 12 database. Before trying a newer build, quit Prowl and copy the
 complete data directory, including the body files. To return to the previous build, quit the newer build and

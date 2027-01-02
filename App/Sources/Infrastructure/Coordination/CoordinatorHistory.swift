@@ -59,11 +59,15 @@ extension CoordinationStore {
   ) throws {
     guard
       let row = try database.run(
-        "SELECT parent_agent, json_extract(body, '$.name') FROM missions WHERE id = ? AND kind = 'team'", [id]
+        """
+        SELECT parent_agent, coalesce(CASE WHEN json_valid(body) THEN json_extract(body, '$.name') END, '')
+        FROM missions WHERE id = ? AND kind = 'team'
+        """, [id]
       ).first
     else { return }
     var facts = detail ?? .init()
-    facts.missionName = row[1]
+    // A successful launch stays a success even if its name cannot be read back.
+    facts.missionName = row[1].isEmpty ? nil : row[1]
     if kind == "mission.adopted", let former = facts.otherAgent {
       var outgoing = facts
       outgoing.direction = "out"
@@ -91,7 +95,7 @@ extension CoordinationStore {
   ) throws {
     var facts = detail
     if !agent.isEmpty {
-      facts.paneID = try self.agent(id: agent)?.lastPane ?? inboxPane(for: agent)?.uuidString
+      facts.paneID = (try? self.agent(id: agent)?.lastPane) ?? inboxPane(for: agent)?.uuidString
       facts.name = profileNameOfAgent(agent)
     }
     guard let body = String(data: try JSONEncoder().encode(facts), encoding: .utf8) else {

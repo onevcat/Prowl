@@ -63,19 +63,27 @@ nonisolated extension CoordinationDatabase {
       """)
   }
 
-  /// An adoption can rewrite questions.asker. Only use a direct question to the person with
-  /// matching evidence in the original inbox header.
+  /// A forwarded question and its reply can move back to the first parent together.
+  /// Trust the original sender for the question. For a reply to a forwarded question,
+  /// the current asker is evidence only when there was no later change of parent.
   private func restoreQuestions() throws {
     try run(
       """
+      WITH changes AS (
+        SELECT record_id, max(sequence) AS latest FROM events WHERE kind = 'mission.adopted' GROUP BY record_id)
       INSERT INTO coordinator_events
       SELECT m.id, e.sequence, a.agent_id, '{}'
       FROM events e JOIN questions q ON q.id = e.record_id
         JOIN inbox_items i ON i.id = q.id
-        JOIN mission_members a ON a.agent_id = q.asker AND a.agent_id != ''
+        LEFT JOIN changes c ON c.record_id = CASE WHEN json_valid(i.header) THEN json_extract(i.header, '$.mission') END
+        JOIN mission_members a ON a.agent_id != '' AND a.agent_id = CASE WHEN json_valid(i.header) THEN
+          CASE WHEN e.kind IN ('question.asked','question.forwarded') THEN json_extract(i.header, '$.sender_agent_id')
+            WHEN q.parent_id = '' AND json_extract(i.header, '$.sender_agent_id') = q.asker THEN q.asker
+            WHEN q.parent_id != '' AND json_extract(i.header, '$.mission') IS NOT NULL
+              AND coalesce(c.latest, 0) < e.sequence THEN q.asker END
+          END
         JOIN missions m ON m.id = a.mission_id AND m.kind = 'coordinator'
       WHERE e.kind GLOB 'question.*' AND q.receiver = 'person' AND i.agent_id = 'person'
-        AND CASE WHEN json_valid(i.header) THEN json_extract(i.header, '$.sender_agent_id') = q.asker END
       """)
   }
 

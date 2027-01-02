@@ -94,6 +94,12 @@ struct MissionAdoptTests {
     #expect(try team.store.mission(id: mission)?.state == .completed)
     let more = MissionAssignInput(target: "lead", mission: mission, prompt: "Next")
     #expect(await team.run(.assign(more), from: next).error == nil)
+    let starts = try team.store.database.run(
+      """
+      SELECT h.agent_id, coalesce(json_extract(h.detail, '$.reason'), '') FROM coordinator_events h
+      JOIN events e USING(sequence) WHERE e.record_id = ? AND e.kind = 'mission.started' ORDER BY sequence
+      """, [mission])
+    #expect(starts == [["root", ""], ["next", "new_task"]])
   }
 
   @Test func theFormerParentReadsWhoOwnsTheMission() async throws {
@@ -167,6 +173,19 @@ struct MissionAdoptTests {
       WHERE e.record_id = ? ORDER BY sequence
       """, [passed])
     #expect(rows == [["root", "question.forwarded"], ["next", "question.answered"]])
+    // The forwarded question can move back with its answer while the original is still open.
+    team.close(try #require(team.store.inboxPane(for: "next")))
+    _ = try team.resumeOutside("root")
+    try await adopt(by: "root")
+    try team.store.dropCoordinatorHistory()
+    try team.store.database.run("PRAGMA user_version = 11")
+    try team.store.database.migrate()
+    let restored = try team.store.database.run(
+      """
+      SELECT h.agent_id, e.kind FROM coordinator_events h JOIN events e USING(sequence)
+      WHERE e.record_id = ? ORDER BY sequence
+      """, [passed])
+    #expect(restored == [["root", "question.forwarded"]])
   }
 
   @Test func theNewParentKeepsAQuestionThatTheFormerOnePassedOn() async throws {
