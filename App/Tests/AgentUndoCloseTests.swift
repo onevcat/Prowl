@@ -196,7 +196,8 @@ struct AgentUndoCloseTests {
     #expect(fixture.launchedPanes.isEmpty && book.agentID(surfaceID: pane) == id)
 
     // The roster did not see the agent again yet. That is no proof that it ended.
-    let next = await handler.handle(envelope: RecordFixture.resume(id))
+    let next = await fixture.resumeHandler(profile: fixture.profile()).handle(
+      envelope: RecordFixture.resume(id, timeout: 1))
     #expect(try next.error?.details?.decode(as: AgentsResumeErrorDetails.self).reason == "live")
     #expect(fixture.launchedPanes.isEmpty && book.agentID(surfaceID: pane) == id)
   }
