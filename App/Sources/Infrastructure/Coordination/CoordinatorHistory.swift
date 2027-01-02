@@ -15,6 +15,7 @@ extension CoordinationStore {
     var direction: String?
     var otherAgent: String?
     var reason: String?
+    var noBriefText: Bool?
     var paneID: String?
     var name: String?
   }

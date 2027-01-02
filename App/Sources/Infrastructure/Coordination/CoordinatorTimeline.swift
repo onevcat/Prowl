@@ -285,7 +285,7 @@ extension CoordinationStore {
       }
     }
     // Older stores linked the restart but not the binding immediately before it.
-    if row[15] == "1" { event.missingBrief = true }
+    if row[15] == "1", detail.noBriefText != true { event.missingBrief = true }
     guard event.kind == "mission.registered" || event.kind == "dispatch.bound" else { return nil }
     if detail.brief == nil { event.missingBrief = true }
     return detail.brief

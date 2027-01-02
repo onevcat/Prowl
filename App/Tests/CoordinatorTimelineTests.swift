@@ -58,6 +58,24 @@ struct CoordinatorTimelineTests {
     #expect(try !files.contains(team.store.dispatch(id: brief)?.binding?.task?.body ?? ""))
   }
 
+  @Test func workGivenInThePaneRestartsWithoutAMissingBrief() async throws {
+    let team = try MissionTeamFixture()
+    let parent = try team.openAgent("root")
+    let start = try await team.start(from: parent, brief: "Initial")
+    let lead = try team.pane(of: "lead", in: start.mission.id)
+    let first = try #require(start.brief)
+    _ = try await team.report("First result", from: lead)
+    try await team.decide(.accept, first, assignment: 1, submission: 1, from: parent)
+    _ = try await team.report("Result of work given in the pane", from: lead)
+
+    let page = try team.store.timeline(.init(agentID: "root"), caller: .person)
+    let events = try #require(page.events)
+    #expect(!events.contains { $0.kind == "dispatch.bound" })
+    #expect(events.compactMap(\.text) == ["Initial", "First result", "Result of work given in the pane"])
+    let restart = try #require(events.first { $0.kind == "mission.started" && $0.reason == "new_task" })
+    #expect(restart.missingBrief == nil && restart.text == nil)
+  }
+
   @Test func aBriefAfterCancellationHasItsOwnCopyEvenWithoutAnotherStart() async throws {
     let team = try MissionTeamFixture()
     let parent = try team.openAgent("root")

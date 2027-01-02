@@ -41,11 +41,13 @@ extension CoordinationStore {
   }
 
   /// Changes the state of the Mission in the transaction of the task that causes it.
-  func advanceMission(_ id: String, _ event: MissionMachine.Event, actor: String) throws {
+  func advanceMission(
+    _ id: String, _ event: MissionMachine.Event, actor: String, history: CoordinatorEventDetail? = nil
+  ) throws {
     guard let mission = try mission(id: id) else { throw MissionRefusal.notFound }
     guard let state = try MissionMachine(state: mission.state).apply(event) else { return }
     // A second brief brings a completed Mission back to running. It keeps the original launch.
-    try setState(state, of: id, actor: actor, history: event == .newTask ? .init(reason: "new_task") : nil)
+    try setState(state, of: id, actor: actor, history: history)
     // The person that accepts the result knows that the Mission is completed.
     if event == .accepted { try setSeen(TaskParty.isPerson(actor: actor), of: id) }
   }

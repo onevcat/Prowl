@@ -57,7 +57,8 @@ transaction that binds the task. Link it to `dispatch.bound` for the coordinator
 This event exists both after cancellation and after acceptance. Only the latter needs a transition
 back to running. A delivery failure can remove the task and its file without erasing the history.
 Exclude the initial launch, work assigned to other members and the placeholder for a conversation
-in a pane. An older `new_task` transition with no linked binding can indicate missing text, but
+in a pane. Mark a restart for work given directly in the pane with `noBriefText` so the timeline
+does not report a missing brief. An older `new_task` transition with no linked binding can indicate missing text, but
 cannot establish what the person or coordinator wrote.
 
 Use the event owner for access and the actor snapshot for display. A person can read all histories. A

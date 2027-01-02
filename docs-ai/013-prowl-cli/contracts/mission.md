@@ -163,8 +163,10 @@ comes from the event itself. Unknown identity fields stay absent.
   in `text`. A handover has `direction` (`in` or `out`) and `other_agent`, the identity on the opposite
   side at that event. A failure can have a `reason`.
 - A later brief assigned to the lead has its own `dispatch.bound` event with `mission_id`, `task_id`
-  and `text`. A transition back to running (`mission.started` with `reason: new_task`) does not repeat
-  the text. An older transition without a linked binding has `missing_brief`. Unrecorded assignments
+  and `text`. Binding records the assignment even if delivery later fails. It does not confirm delivery.
+  A transition back to running (`mission.started` with `reason: new_task`) does not repeat the text.
+  Work given directly in the pane can also restart a Mission. That restart has no written brief and
+  omits `missing_brief`. An older transition without a linked binding has `missing_brief`. Unrecorded assignments
   without such a transition cannot be recovered. Text output skips leading blank lines in a body.
   JSON preserves them.
 - Each result on the brief has `kind: dispatch.completed`, `task_id`, the one-based `submission` number,

@@ -331,7 +331,10 @@ final class CoordinationStore {
         [id, time, target, time])
       try event("dispatch.bound", id: id, actor: Self.actor, history: history)
       if let mission = binding.task?.mission {
-        try advanceMission(mission, .newTask, actor: Self.actor)
+        // A report about work given directly in the pane can also restart a completed Mission.
+        try advanceMission(
+          mission, .newTask, actor: Self.actor,
+          history: .init(reason: "new_task", noBriefText: isFollowUpBrief ? nil : true))
         try recordProgress(in: mission)
       }
     }
