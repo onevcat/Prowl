@@ -193,4 +193,59 @@ struct CoordinatorHistoryTests {
       """, [id])
     #expect(rows == [["a", "out", "b"], ["b", "in", "a"], ["a", "in", "b"], ["b", "out", "a"]])
   }
+
+  @Test func commandEventsKeepTheActingPaneEvenWhenTheAgentResumes() async throws {
+    let team = try MissionTeamFixture()
+    let original = try team.openAgent("original")
+    let id = try await team.start(from: original).mission.id
+    team.close(original)
+    let replacement = try team.resumeOutside("original")
+    #expect(original != replacement)
+    let lifecycle = try team.store.database.run(
+      """
+      SELECT e.kind FROM coordinator_events h JOIN events e USING(sequence)
+      WHERE h.agent_id = 'original' AND e.kind GLOB 'agent.*' ORDER BY e.sequence
+      """)
+    #expect(lifecycle.map { $0[0] } == ["agent.started", "agent.gone", "agent.resumed"])
+    let stored = try team.store.database.run(
+      """
+      SELECT actor, actor_agent FROM events WHERE kind = 'mission.registered' AND record_id = ?
+      """, [id])
+    #expect(stored.first?.first == "pane:" + original.uuidString)
+    let json = try #require(stored.first?.last)
+    #expect(!json.isEmpty)
+    guard !json.isEmpty else { return }
+    let identity = try JSONDecoder().decode([String: String].self, from: Data(json.utf8))
+    #expect(identity["pane_id"] == original.uuidString)
+    #expect(identity["agent_id"] == "original")
+  }
+
+  @Test func aDeferredWriteKeepsItsActorAcrossPaneChanges() throws {
+    defer { cleanUp() }
+    let store = try CoordinationStore(baseDirectory: root)
+    let pane = UUID()
+    let actor = "pane:" + pane.uuidString
+    store.locateInbox(agentID: "first", at: pane)
+    store.profileNameOfAgent = { $0 == "first" ? "Author" : "Replacement" }
+    let queue = CoordinationPendingWrites()
+    var blocked = true
+    try CoordinationStore.$actor.withValue(actor) {
+      try CoordinationStore.$eventActor.withValue(store.eventIdentity(actor)) {
+        queue.save(id: "test", onFailure: "Write failed", retry: .afterAnyFailure) {
+          if blocked { throw CoordinationStore.Failure.database }
+          try store.event("task.read", id: "item", actor: CoordinationStore.actor)
+        }
+        try store.event("question.answered", id: "q", actor: TaskParty.person(through: pane))
+      }
+    }
+    store.locateInbox(agentID: "first", at: UUID())
+    store.locateInbox(agentID: "second", at: pane)
+    blocked = false
+    queue.retry()
+    let rows = try store.database.run("SELECT actor_agent FROM events ORDER BY sequence")
+    #expect(rows.first == [""])
+    let json = try #require(rows.last?.first)
+    let fields = try JSONDecoder().decode([String: String].self, from: Data(json.utf8))
+    #expect(fields == ["agent_id": "first", "pane_id": pane.uuidString, "name": "Author"])
+  }
 }

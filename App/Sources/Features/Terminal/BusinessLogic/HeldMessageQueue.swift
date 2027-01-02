@@ -161,9 +161,12 @@ final class HeldMessageQueue {
   func abandon(dispatchID: String, reason: String) async throws -> AgentDispatchMutationResult {
     guard let tasks else { throw AgentDispatchStoreError.notFound }
     let actor = CoordinationStore.actor
+    let identity = CoordinationStore.eventActor
     return try await afterSubmission(dispatchID) {
       try CoordinationStore.$actor.withValue(actor) {
-        try tasks.abandon(dispatchID: dispatchID, reason: reason)
+        try CoordinationStore.$eventActor.withValue(identity) {
+          try tasks.abandon(dispatchID: dispatchID, reason: reason)
+        }
       }
     }
   }

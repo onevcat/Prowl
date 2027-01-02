@@ -12,6 +12,12 @@ nonisolated extension CoordinationDatabase {
           coordinator_id TEXT NOT NULL, sequence INTEGER NOT NULL, agent_id TEXT NOT NULL,
           detail TEXT NOT NULL, PRIMARY KEY(coordinator_id, sequence)) WITHOUT ROWID
         """)
+      // Bind an existing agent without scanning every unrelated event at each launch.
+      try run(
+        """
+        CREATE INDEX event_lifecycle ON events(record_id, sequence)
+        WHERE kind IN ('agent.started','agent.gone','agent.resumed','agent.restarted')
+        """)
       try restoreRequests()
       try restoreAgentEvents()
       try restoreQuestions()

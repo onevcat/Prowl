@@ -294,6 +294,7 @@ final class AgentDispatchStore {
   private struct DeferredSettlement {
     let record: AgentDispatchRecord
     let actor: String
+    let identity: CoordinationEventActor?
     var retry: Task<Void, Never>?
 
     var goneReason: DispatchGoneReason? {
@@ -1341,7 +1342,8 @@ final class AgentDispatchStore {
       return
     }
     cancelCandidate(dispatchID: record.id)
-    deferred[record.id] = DeferredSettlement(record: record, actor: actor)
+    deferred[record.id] = DeferredSettlement(
+      record: record, actor: actor, identity: coordination?.eventIdentity(actor))
     retrySettlement(record.id, remaining: 2)
   }
 
@@ -1350,7 +1352,9 @@ final class AgentDispatchStore {
       return
     }
     do {
-      try persist { try $0.settle(settlement.record, actor: settlement.actor) }
+      try CoordinationStore.$eventActor.withValue(settlement.identity) {
+        try persist { try $0.settle(settlement.record, actor: settlement.actor) }
+      }
     } catch {
       // Keep the uncommitted result private. A delivered workflow step no longer owns its pane.
       if settlement.releasesPane { issuanceOrder.removeAll { $0 == id } }

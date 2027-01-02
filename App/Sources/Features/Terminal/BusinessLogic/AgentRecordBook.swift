@@ -72,6 +72,7 @@ final class AgentRecordBook {
     let worktree: Record.Worktree
     /// The caller of `agents resume`. The record becomes live after the call left the router.
     let actor: String
+    let identity: CoordinationEventActor?
     var progress = ResumeProgress.waiting(surfaceID: nil)
     /// The local processes of the pane while it does not host the agent of the record.
     var processes: [LocalProcessGeneration] = []
@@ -427,7 +428,8 @@ final class AgentRecordBook {
   /// Holds a gone record for one resume. False when another resume holds it.
   func beginResume(_ record: Record, agent: DetectedAgent, worktree: Record.Worktree, actor: String) -> Bool {
     guard store != nil, resuming[record.id] == nil else { return false }
-    resuming[record.id] = Resume(record: record, agent: agent, worktree: worktree, actor: actor)
+    resuming[record.id] = Resume(
+      record: record, agent: agent, worktree: worktree, actor: actor, identity: CoordinationStore.eventActor)
     return true
   }
 
@@ -468,8 +470,10 @@ final class AgentRecordBook {
     else { return }
     let (agentID, resume) = (match.key, match.value)
     do {
-      try store.resumeAgent(
-        id: agentID, lastPane: surfaceID.uuidString, worktree: resume.worktree, actor: resume.actor, at: now())
+      try CoordinationStore.$eventActor.withValue(resume.identity) {
+        try store.resumeAgent(
+          id: agentID, lastPane: surfaceID.uuidString, worktree: resume.worktree, actor: resume.actor, at: now())
+      }
     } catch {
       agentRecordLogger.warning("Could not store the resume of an agent.", error: error)
       resuming[agentID]?.progress = .failed(surfaceID: surfaceID, .storeFailed)

@@ -1,0 +1,40 @@
+# 052 — The history of a coordinator
+
+A coordinator can ask a question before it starts any Mission. A failed launch can leave no Mission at all.
+A change of parent can also move an open question. Looking up the current parent therefore cannot tell who
+started a Mission or who asked a question.
+
+Keep the event sequence as the order. Save the relation to the coordinator at the time of the event, in
+the transaction that records it. Retain the submitted request for each attempt. Leave ordinary terminal text
+alone. Only an answer given in the app or explicitly passed on by the agent is a recorded answer.
+
+## Ownership and authorship
+
+A row in `coordinator_events` pairs a coordinator ID with an event sequence. The agent ID on that row
+identifies the coordinator's agent at that time. Its detail keeps facts that can change or disappear, such as
+the request file, Mission name and failure. The ordered key also allows both sides of an adoption to point
+to the same event. A parent can be a member of a team, so only a side that is a coordinator gets a row.
+
+- A form submission and each retry own their request files. Failed attempts remain in the history. A retry
+  can bind a different agent to the same coordinator. A question has its own ID and a separate reply ID.
+  Use those to find the files, without consuming either item. The event fixes the owner even if a handover
+  later changes the sender or recipient in the questions table.
+- A manual coordinator starts with its first registration or adoption. It has no submitted request. If the
+  first launch fails, the unused live row goes away as before. The association stays, so an agent can have
+  more than one coordinator ID. A subsequent registration can also reuse the failed Mission ID.
+- The actor belongs to the event itself. A pane can change hands, so preserve the identity with the command
+  and its delayed writes. Keep the original actor string. A person answering via a pane remains the actor.
+  The raw event export continues to omit bodies and these additional facts.
+
+## Upgrade and rollback
+
+Version 12 adds the relation and the actor snapshot in one transaction before startup recovery. For older
+events, link only the last surviving request to its submission. A manual start has no submission. For a Mission
+that changed hands, verify the two notices that the old adoption transaction queued in order, including their
+Mission IDs. Do not infer the original parent from the current parent when the evidence is missing. Do not
+infer old pane ownership from a current binding. A missing body file need not prevent migration because the
+upgrade only handles references.
+
+A version 11 reader rejects a version 12 database. Before trying a newer build, quit Prowl and copy the
+complete data directory, including the body files. To return to the previous build, quit the newer build and
+open the previous copy with the previous build. Changes made after the copy stay in the newer directory.
