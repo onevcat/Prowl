@@ -53,6 +53,26 @@ struct CoordinatorQuestionTests {
     try store.database.run("UPDATE missions SET state = ? WHERE kind = 'team'", [state.rawValue])
   }
 
+  @Test func aQuestionBeforeTheFirstMissionKeepsBothWaysOfAnswering() async throws {
+    let (id, pane) = try await startCoordinator()
+    let first = try await askPerson(from: pane)
+    #expect(await answer(first) == nil)
+    let second = try await askPerson(from: pane)
+    team.personText[pane] = .now
+    let response = await team.run(.reply(.init(id: second, text: "Red", fromPerson: true)), from: pane)
+    #expect(response.error == nil)
+    let rows = try store.database.run(
+      """
+      SELECT e.kind, e.actor, i.body FROM coordinator_events h JOIN events e USING(sequence)
+        JOIN questions q ON q.id = e.record_id
+        JOIN inbox_items i ON i.id = CASE WHEN e.kind = 'question.asked' THEN q.id ELSE q.reply_id END
+      WHERE h.coordinator_id = ? ORDER BY sequence
+      """, [id])
+    #expect(rows.map { $0[0] } == ["question.asked", "question.answered", "question.asked", "question.answered"])
+    #expect(try rows.map { try store.readBody($0[2]) } == ["Blue or red?", "Blue", "Blue or red?", "Red"])
+    #expect(rows.filter { $0[0] == "question.answered" }.map { $0[1] } == ["person", TaskParty.person(through: pane)])
+  }
+
   @Test func aQuestionCallsThePersonWhileAMissionRuns() async throws {
     let (id, pane) = try await startCoordinator()
     let mission = try await startMission(from: pane)

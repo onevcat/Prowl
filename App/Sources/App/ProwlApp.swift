@@ -1732,8 +1732,13 @@ struct ProwlApp: App {
       }
       return await missionTeam.recover(missionID, recovery)
     }
+    coordination?.profileNameOfAgent = { [weak coordination] id in
+      guard let profile = try? coordination?.agent(id: id)?.profileID else { return nil }
+      return profileNames()[profile]
+    }
     let router = CLICommandRouter(
       resolveDispatchCaller: resolveAgentSignalCaller,
+      eventIdentity: { [weak coordination] in coordination?.eventIdentity($0) },
       missionGuard: missionGuard,
       layoutReady: { appStore.state.isLaunchLayoutReady },
       clock: clock,

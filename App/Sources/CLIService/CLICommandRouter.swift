@@ -10,6 +10,7 @@ final class CLICommandRouter {
   private static let layoutPollInterval = Duration.milliseconds(100)
 
   private let resolveDispatchCaller: AgentSignalCommandHandler.ResolveCaller
+  private let eventIdentity: (String) -> CoordinationEventActor?
   private let missionGuard: MissionCommandGuard?
   private let layoutReady: @MainActor () -> Bool
   private let clock: any Clock<Duration>
@@ -49,6 +50,7 @@ final class CLICommandRouter {
 
   init(
     resolveDispatchCaller: @escaping AgentSignalCommandHandler.ResolveCaller = { _ in nil },
+    eventIdentity: @escaping (String) -> CoordinationEventActor? = { _ in nil },
     missionGuard: MissionCommandGuard? = nil,
     layoutReady: @escaping @MainActor () -> Bool = { true },
     clock: any Clock<Duration> = ContinuousClock(),
@@ -83,6 +85,7 @@ final class CLICommandRouter {
     canvasHandler: any CommandHandler = StubCommandHandler(command: "canvas")
   ) {
     self.resolveDispatchCaller = resolveDispatchCaller
+    self.eventIdentity = eventIdentity
     self.missionGuard = missionGuard
     self.layoutReady = layoutReady
     self.clock = clock
@@ -216,8 +219,11 @@ final class CLICommandRouter {
     switch envelope.command {
     case .create, .tab, .pane, .agentsDispatch, .agentsDispatchAbandon, .agentsResume, .workflow, .message, .inbox,
       .task, .mission:
-      return await CoordinationStore.$actor.withValue(actor(for: context)) {
-        await handler.handle(envelope: envelope, context: context)
+      let actor = actor(for: context)
+      return await CoordinationStore.$actor.withValue(actor) {
+        await CoordinationStore.$eventActor.withValue(eventIdentity(actor)) {
+          await handler.handle(envelope: envelope, context: context)
+        }
       }
     default:
       return await handler.handle(envelope: envelope, context: context)
