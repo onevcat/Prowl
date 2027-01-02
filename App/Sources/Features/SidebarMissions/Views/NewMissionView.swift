@@ -420,6 +420,7 @@ private struct Revealed<Content: View>: View {
       if hasContent { content }
     }
     .clipped()
+    .overlay { LateClickShield(isShown: isShown) }
     .allowsHitTesting(isShown)
     .onChange(of: isShown) {
       if isShown { hasContent = true }
@@ -433,6 +434,41 @@ private struct Revealed<Content: View>: View {
       }
     }
   }
+}
+
+/// The sheet stays centered, so its content moves up when it opens, and the second click of a double-click on the
+/// button lands on a control that was not there before. This view takes the later clicks of a multi-click that did
+/// not start on the content. The system ends a multi-click when the pointer moves away, so a click on another control
+/// works at once.
+private struct LateClickShield: NSViewRepresentable {
+  let isShown: Bool
+
+  func makeNSView(context: Context) -> LateClickShieldView { LateClickShieldView() }
+
+  func updateNSView(_ nsView: LateClickShieldView, context: Context) {
+    if !isShown { nsView.reset() }
+  }
+}
+
+final class LateClickShieldView: NSView {
+  private var hasFirstClick = false
+
+  func reset() { hasFirstClick = false }
+
+  /// AppKit can ask more than once for the same click.
+  func stops(clickCount: Int) -> Bool {
+    if clickCount <= 1 { hasFirstClick = true }
+    return !hasFirstClick
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard let event = NSApp.currentEvent, event.type == .leftMouseDown, let hit = super.hitTest(point) else {
+      return nil
+    }
+    return stops(clickCount: event.clickCount) ? hit : nil
+  }
+
+  override func mouseDown(with event: NSEvent) {}
 }
 
 private struct RevealedHeight: Layout {

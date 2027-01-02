@@ -113,7 +113,8 @@ struct WorktreeTerminalTabsView: View {
         )
       }
     } else {
-      EmptyTerminalPaneView(message: String(localized: "No terminals open"))
+      EmptyTerminalPaneView(
+        message: String(localized: "No terminals open"), isOpeningTab: state.isEnsuringInitialTab)
     }
   }
 
