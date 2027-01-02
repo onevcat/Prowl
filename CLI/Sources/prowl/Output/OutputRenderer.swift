@@ -1047,9 +1047,16 @@ enum OutputRenderer {
     if event.noRequest == true { line += indent("No request was submitted.") }
     if event.missingRequest == true { line += indent("The original request is unavailable.") }
     if event.missingFailure == true { line += indent("The failure reason is unavailable.") }
-    if event.missingBrief == true { line += indent("The initial brief is unavailable.") }
+    if event.missingBrief == true {
+      line += indent(event.kind == "mission.registered" ? "The initial brief is unavailable." : "The brief is unavailable.")
+    }
     if event.textUnavailable == true { line += indent("The text of this event is unavailable.") }
-    if let text = event.text { line += indent(text) }
+    if let text = event.text {
+      let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+      if let first = lines.firstIndex(where: { !$0.allSatisfy(\.isWhitespace) }) {
+        line += indent(lines[first...].joined(separator: "\n"))
+      }
+    }
     return line
   }
 

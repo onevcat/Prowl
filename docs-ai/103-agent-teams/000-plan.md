@@ -1084,4 +1084,6 @@ Mission runs normally; a drill-down does not leave the view.
 - Updated 2027-01-02: Keep the history of a coordinator across retries and changes of parent. See
   [052](052-coordinator-history.md).
 - Updated 2027-01-02: Read a coordinator's history with `prowl mission timeline`. Keep the first brief with
-  the registration even if the launch fails. See [052](052-coordinator-history.md).
+  the registration even if the launch fails. Record later briefs on the task binding, including when
+  the Mission stays running after cancellation. Show who cancelled the brief and which task ended.
+  See [052](052-coordinator-history.md).

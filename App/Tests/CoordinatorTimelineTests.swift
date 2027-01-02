@@ -20,7 +20,7 @@ struct CoordinatorTimelineTests {
     _ = try await team.report("Done", from: lead)
     try await team.decide(.accept, brief, assignment: 1, submission: 1, from: parent)
     let more = MissionAssignInput(target: "lead", mission: request.id, prompt: "Third")
-    _ = try await team.run(.assign(more), from: parent).get(MissionAssignPayload.self)
+    let assigned = try await team.run(.assign(more), from: parent).get(MissionAssignPayload.self)
     let files = try team.store.database.run(
       """
       SELECT coalesce(json_extract(h.detail, '$.brief'), '') FROM coordinator_events h JOIN events e USING(sequence)
@@ -31,14 +31,80 @@ struct CoordinatorTimelineTests {
     let index = try await team.run(.timeline(.init(agentID: "root")), from: parent).get(MissionTimelinePayload.self)
     let entries = try #require(index.coordinators)
     #expect(entries.count == 2)
-    var starts: [String] = []
+    #expect(entries[0].coordinatorID != entries[1].coordinatorID)
+    var histories: [[String]] = []
     for entry in entries {
       let page = try await team.run(.timeline(.init(coordinatorID: entry.coordinatorID)), from: parent)
         .get(MissionTimelinePayload.self)
-      starts += (page.events ?? []).filter { $0.kind == "mission.registered" }.compactMap(\.text)
+      histories.append((page.events ?? []).compactMap(\.text))
     }
-    #expect(starts == ["First", "Second"])
+    #expect(histories == [["First"], ["Second", "Done", "Third"]])
+    let owner = entries[1].coordinatorID
+    let events = try #require(try team.store.timeline(.init(coordinatorID: owner), caller: .person).events)
+    let bindings = events.filter { $0.kind == "dispatch.bound" }
+    #expect(bindings.count == 1)
+    #expect(bindings.first?.taskID == assigned.task)
+    #expect(bindings.first?.missionID == request.id)
+    let restart = try #require(events.first { $0.reason == "new_task" })
+    #expect(restart.text == nil && restart.missingBrief == nil)
+
+    // Before follow-up briefs were recorded, only the transition back to running was linked.
+    try team.store.database.run(
+      "DELETE FROM coordinator_events WHERE sequence = ?",
+      [String(try #require(bindings.first?.sequence))])
+    let legacy = try team.store.timeline(.init(coordinatorID: owner), caller: .person)
+    #expect(legacy.events?.first { $0.reason == "new_task" }?.missingBrief == true)
+    #expect(legacy.events?.compactMap(\.text) == ["Second", "Done"])
     #expect(try !files.contains(team.store.dispatch(id: brief)?.binding?.task?.body ?? ""))
+  }
+
+  @Test func aBriefAfterCancellationHasItsOwnCopyEvenWithoutAnotherStart() async throws {
+    let team = try MissionTeamFixture()
+    let parent = try team.openAgent("root")
+    let first = try await team.start(from: parent, brief: "Original")
+    let cancel = TaskInput(action: .cancel, id: try #require(first.brief), assignment: 1)
+    #expect(await team.run(cancel, from: parent).error == nil)
+    let mission = first.mission.id
+    let prompt = "Next\nKeep this line."
+    let input = MissionAssignInput(target: "lead", mission: mission, prompt: prompt)
+    let store = team.store
+    let directory = team.root.appending(path: "state/coordination-bodies")
+    let before = try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
+    let sequence = try store.lastEvent()
+    try store.database.run(
+      """
+      CREATE TRIGGER reject_brief BEFORE INSERT ON coordinator_events
+      WHEN json_extract(NEW.detail, '$.brief') IS NOT NULL
+      BEGIN SELECT raise(ABORT, 'binding refused'); END
+      """)
+    #expect(await team.run(.assign(input), from: parent).error != nil)
+    #expect(try store.lastEvent() == sequence)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted() == before)
+    try store.database.run("DROP TRIGGER reject_brief")
+
+    let result = try await team.run(.assign(input), from: parent).get(MissionAssignPayload.self)
+    let id = try #require(result.task)
+    let live = try #require(try store.dispatch(id: id)?.binding?.task?.body)
+    store.removeBody(live)
+    let page = try store.timeline(.init(agentID: "root", after: sequence), caller: .person)
+    let event = try #require(page.events?.first)
+    #expect(event.kind == "dispatch.bound" && event.missionID == mission && event.taskID == id)
+    #expect(event.text == prompt)
+    #expect(page.events?.count == 1)
+    let file = try #require(
+      try store.database.run(
+        "SELECT json_extract(detail, '$.brief') FROM coordinator_events WHERE sequence = ?",
+        [String(event.sequence)]
+      ).first?.first)
+    #expect(file != live)
+    store.removeBody(file)
+    let missing = try store.timeline(.init(agentID: "root"), caller: .person)
+    let cancelled = try #require(missing.events?.first { $0.kind == "dispatch.cancelled" })
+    #expect(cancelled.taskID == first.brief && cancelled.missionID == mission)
+    #expect(cancelled.actorAgent?.agentID == "root" && cancelled.actorAgent?.paneID == parent.uuidString)
+    #expect(cancelled.sequence < event.sequence && cancelled.submission == nil)
+    #expect(missing.events?.last?.textUnavailable == true)
+    #expect(missing.events?.compactMap(\.text) == ["Original"])
   }
 
   @Test func aRefusedRegistrationDiscardsBothStagedFiles() async throws {
@@ -240,7 +306,7 @@ struct CoordinatorTimelineTests {
     let page = try await team.run(.timeline(.init(coordinatorID: row.id)), from: team.person)
       .get(MissionTimelinePayload.self)
     let cursor = try #require(page.next)
-    #expect(page.events?.first?.text?.utf8.count == text.utf8.count)
+    #expect(page.events?.compactMap(\.text) == [text])
     #expect(cursor == page.events?.last?.sequence)
     let rest = try await team.run(.timeline(.init(coordinatorID: row.id, after: cursor)), from: team.person)
       .get(MissionTimelinePayload.self)
@@ -264,6 +330,37 @@ struct CoordinatorTimelineTests {
     let page = try await team.run(.timeline(.init(agentID: "previous")), from: team.person).get(
       MissionTimelinePayload.self)
     #expect(page.events?.compactMap(\.text) == ["First", "Private"])
+  }
+
+  @Test func cancellationBelongsToTheOwnerAtTheDecisionEvenAfterAResult() async throws {
+    let team = try MissionTeamFixture()
+    let former = try team.openAgent("a")
+    let started = try await team.start(from: former, brief: "Start")
+    let mission = started.mission.id
+    let task = try #require(started.brief)
+    let lead = try team.pane(of: "lead", in: mission)
+    _ = try await team.report("Private result", from: lead)
+    team.close(former)
+    let next = try team.openAgent("b")
+    try team.dispatches.adoptMission(mission, by: "b", actor: "person")
+    let cancel = TaskInput(action: .cancel, id: task, assignment: 1, submission: 1)
+    #expect(await team.run(cancel, from: next).error == nil)
+    let store = team.store
+    let first = try store.timeline(.init(agentID: "a"), caller: .person)
+    #expect(first.events?.contains { $0.kind == "dispatch.cancelled" } == false)
+    let second = try store.timeline(.init(agentID: "b"), caller: .person)
+    let event = try #require(second.events?.last)
+    #expect(event.kind == "dispatch.cancelled" && event.taskID == task && event.missionID == mission)
+    #expect(event.actorAgent?.agentID == "b")
+    #expect(event.submission == nil && event.text == nil)
+    #expect(try store.timeline(.init(), caller: .person).coordinators?.last?.lastEvent == "dispatch.cancelled")
+
+    try store.database.run("DELETE FROM coordinator_events WHERE json_extract(detail, '$.direction') = 'in'")
+    #expect(try store.timeline(.init(), caller: .person).missingOwnership == 1)
+    for agent in ["a", "b"] {
+      let page = try store.timeline(.init(agentID: agent), caller: .person)
+      #expect(page.events?.contains { $0.kind == "dispatch.cancelled" } == false)
+    }
   }
 
   @Test func oldResultsFollowTheOwnerAtEachDecision() async throws {

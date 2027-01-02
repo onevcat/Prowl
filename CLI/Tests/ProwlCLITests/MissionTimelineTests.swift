@@ -20,6 +20,23 @@ final class MissionTimelineTests: XCTestCase {
     }
   }
 
+  func testNegativeCursorAndLeadingBlankLines() {
+    XCTAssertThrowsError(try ProwlCommand.parseAsRoot(["mission", "timeline", "--after", "-1"])) {
+      XCTAssertTrue(ProwlCommand.message(for: $0).contains("--after must be a nonnegative integer"))
+    }
+    var event = MissionTimelinePayload.Event(sequence: 7, time: "now", kind: "dispatch.bound", actor: "person")
+    event.taskID = "t"
+    event.missionID = "m"
+    event.text = "\n  \n  First\n\nSecond"
+    let page = MissionTimelinePayload(coordinatorID: "c", events: [event], next: nil)
+    XCTAssertEqual(OutputRenderer.timelineText(page), "7  now  dispatch.bound  m  task t  by person\n    First\n  \n  Second")
+    XCTAssertEqual(page.events?.first?.text, event.text)
+    event = .init(sequence: 8, time: "now", kind: "mission.started", actor: "person")
+    event.missingBrief = true
+    let old = MissionTimelinePayload(coordinatorID: "c", events: [event], next: nil)
+    XCTAssertTrue(OutputRenderer.timelineText(old).hasSuffix("The brief is unavailable."))
+  }
+
   func testTimelineHasTwoDistinctShapes() throws {
     let schema = try Schema(instance: XCTUnwrap(String(data: ProwlCLIContractBundle.schemaData, encoding: .utf8)))
     func accepts(_ data: String) throws -> Bool {

@@ -11,6 +11,7 @@ extension CoordinationStore {
     var failure: NewMissionCoordinator.Failure?
     var missionName: String?
     var brief: String?
+    var missionID: String?
     var direction: String?
     var otherAgent: String?
     var reason: String?
@@ -24,6 +25,10 @@ extension CoordinationStore {
     _ kind: String, id: String, sequence: String, detail: CoordinatorEventDetail?
   ) throws {
     switch kind {
+    case "dispatch.bound":
+      if let mission = detail?.missionID {
+        try recordChild(kind, id: mission, sequence: sequence, detail: detail)
+      }
     case "mission.registered", "mission.started", "mission.start_failed", "mission.adopted":
       try recordChild(kind, id: id, sequence: sequence, detail: detail)
     case "agent.started", "agent.gone", "agent.resumed", "agent.restarted":

@@ -100,6 +100,10 @@ struct MissionAdoptTests {
       JOIN events e USING(sequence) WHERE e.record_id = ? AND e.kind = 'mission.started' ORDER BY sequence
       """, [mission])
     #expect(starts == [["root", ""], ["next", "new_task"]])
+    let former = try team.store.timeline(.init(agentID: "root"), caller: .person)
+    let current = try team.store.timeline(.init(agentID: "next"), caller: .person)
+    #expect(former.events?.contains { $0.text == "Next" } == false)
+    #expect(current.events?.filter { $0.kind == "dispatch.bound" }.compactMap(\.text) == ["Next"])
   }
 
   @Test func theFormerParentReadsWhoOwnsTheMission() async throws {
