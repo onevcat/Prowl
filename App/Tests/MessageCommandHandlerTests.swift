@@ -218,6 +218,42 @@ struct MessageCommandHandlerTests {
     #expect(try database.run("SELECT actor FROM events WHERE kind = 'dispatch.abandoned'") == [[actor]])
   }
 
+  @Test func cancellingDuringPasteKeepsTheOriginalGiver() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try CoordinationStore(baseDirectory: root)
+    let fixture = Fixture(store: store)
+    let giver = UUID()
+    let actor = "pane:" + giver.uuidString
+    store.locateInbox(agentID: "giver", at: giver)
+    store.profileNameOfAgent = { $0 == "giver" ? "First" : "Replacement" }
+    let id = try CoordinationStore.$actor.withValue(actor) { try fixture.enqueuePointer() }
+    let message = try #require(fixture.queue.messages(for: fixture.target.paneID).first)
+    let paste = fixture.queue.paste(for: message)
+    let caller = CallerPane(worktreeID: "w1", surfaceID: giver)
+    let handler = TaskCommandHandler(store: fixture.tasks, resolveCaller: { _ in caller }, queue: fixture.queue)
+    let router = CLICommandRouter(
+      resolveDispatchCaller: { _ in caller }, eventIdentity: { store.eventIdentity($0) }, taskHandler: handler)
+    paste.didInsert()
+    // Submission runs on the delivery task after the cancel command suspends.
+    let submission = Task {
+      #expect(fixture.tasks.snapshot(dispatchID: id)?.record.state == .pending)
+      store.locateInbox(agentID: "replacement", at: giver)
+      paste.didSubmit()
+    }
+    let response = await router.route(
+      .init(output: .json, command: .task(.init(action: .cancel, id: id, assignment: 1))),
+      context: .init(callerProcessID: 42))
+    await submission.value
+    #expect(response.ok)
+    let rows = try store.database.run(
+      "SELECT actor, actor_agent FROM events WHERE kind = 'dispatch.cancelled' AND record_id = ?", [id])
+    let row = try #require(rows.first)
+    #expect(row[0] == actor)
+    let identity = try JSONDecoder().decode([String: String].self, from: Data(row[1].utf8))
+    #expect(identity == ["agent_id": "giver", "pane_id": giver.uuidString, "name": "First"])
+  }
+
   private func exercisePaste(outcome: String, root: URL) async throws {
     let store = try CoordinationStore(baseDirectory: root)
     let fixture = Fixture(store: store)
