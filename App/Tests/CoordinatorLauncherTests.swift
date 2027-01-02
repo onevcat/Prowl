@@ -200,6 +200,24 @@ struct CoordinatorLauncherTests {
     #expect(team.openPanes.count == 1 && !team.openPanes.contains(pane))
   }
 
+  @Test func removingDuringRetryLeavesNeitherPaneNorRow() async throws {
+    let team = try MissionTeamFixture()
+    let launcher = try #require(team.coordinators)
+    let id = try await start(team).id
+    let old = try #require(team.openPanes.first)
+    team.endAgent(in: old)
+    team.holdsPreparations = true
+    let retry = Task { try await launcher.retry(id) }
+    for _ in 0..<1_000 where !team.isPreparing { await Task.yield() }
+    try #require(team.isPreparing)
+    #expect(team.openPanes == [old])
+    try launcher.remove(id)
+    team.finishPreparation(succeeds: true)
+    _ = try await retry.value
+    #expect(team.openPanes.isEmpty)
+    #expect(try team.store.newMissionCoordinators().isEmpty)
+  }
+
   @Test func aRestartOfTheAppKeepsTheRowOfAStartAndOfARunningCoordinator() async throws {
     let team = try MissionTeamFixture()
     let starting = try await start(team).id

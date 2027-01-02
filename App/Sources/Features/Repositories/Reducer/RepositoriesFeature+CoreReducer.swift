@@ -4,10 +4,37 @@ import IdentifiedCollections
 import SwiftUI
 
 extension RepositoriesFeature {
-  private func place(_ selection: SidebarSelection?, _ worktreeID: Worktree.ID?) async -> PersonPlace {
-    let shown = selection == .canvas ? await terminalClient.canvasFocusedWorktreeID() : worktreeID
-    guard let shown else { return .init(selection: selection, surfaceID: nil) }
-    return .init(selection: selection, surfaceID: await terminalClient.selectedSurfaceID(shown))
+  private func place(_ state: State) -> PersonPlace {
+    let shown =
+      state.selection == .canvas ? terminalClient.canvasFocusedWorktreeID() : state.selectedTerminalWorktree?.id
+    return PersonPlace(selection: state.selection, surfaceID: shown.flatMap { terminalClient.selectedSurfaceID($0) })
+  }
+
+  private func closeReplacedPane(_ id: UUID?) -> Effect<Action> {
+    guard let id else { return .none }
+    return .run { _ in await terminalClient.closeReplacedPane(id) }
+  }
+
+  private func finishLaunch(_ pane: AgentPane?, start: Int, replacing: UUID?, state: inout State) -> Effect<Action> {
+    guard let origin = state.newMissionOrigin else { return closeReplacedPane(replacing) }
+    guard origin.start == start else {
+      // Closing the selected tab would automatically select its neighbor. The newer start would
+      // mistake that for a choice by the person, even if this retry failed to open a pane.
+      if origin.start > start, let replacing, origin.place.surfaceID == replacing, origin.place == place(state) {
+        state.newMissionOrigin?.deferredClose = replacing
+        return .none
+      }
+      return closeReplacedPane(replacing)
+    }
+
+    state.newMissionOrigin = nil
+    let reveal: Effect<Action>
+    if let pane, start == state.missions.newMissionStart, origin.place == place(state) {
+      reveal = showPane(pane, state: &state)
+    } else {
+      reveal = .none
+    }
+    return .concatenate(reveal, closeReplacedPane(replacing), closeReplacedPane(origin.deferredClose))
   }
 
   private func showPane(_ pane: AgentPane, state: inout State) -> Effect<Action> {
@@ -67,25 +94,16 @@ extension RepositoriesFeature {
         .missions(.newMissionOffered(state.newMissionRepositories, state.newMissionWorktree, retrying: retryID)))
 
     case .missions(.delegate(.newMissionSaved(let start))):
-      return .run { [selection = state.selection, worktreeID = state.selectedTerminalWorktree?.id] send in
-        await send(.newMissionPlaceRead(.init(start: start, place: await place(selection, worktreeID)), pane: nil))
-      }
+      guard start == state.missions.newMissionStart else { return .none }
+      let deferred = state.newMissionOrigin?.deferredClose
+      let current = place(state)
+      state.newMissionOrigin = NewMissionOrigin(start: start, place: current)
+      guard deferred == current.surfaceID else { return closeReplacedPane(deferred) }
+      state.newMissionOrigin?.deferredClose = deferred
+      return .none
 
-    case .missions(.delegate(.newMissionOpened(let pane, let start))):
-      return .run { [selection = state.selection, worktreeID = state.selectedTerminalWorktree?.id] send in
-        await send(.newMissionPlaceRead(.init(start: start, place: await place(selection, worktreeID)), pane: pane))
-      }
-
-    case .newMissionPlaceRead(let origin, let pane):
-      // The person started one more while the agent started.
-      guard origin.start == state.missions.newMissionStart else { return .none }
-      guard let pane else {
-        state.newMissionOrigin = origin
-        return .none
-      }
-      // The person selected something different.
-      guard state.newMissionOrigin == origin else { return .none }
-      return showPane(pane, state: &state)
+    case .missions(.delegate(.newMissionLaunchFinished(let pane, let start, let replacing))):
+      return finishLaunch(pane, start: start, replacing: replacing, state: &state)
 
     case .activeAgents(.markAsReadTapped(let id)):
       guard let entry = state.activeAgents.entries[id: id] else { return .none }

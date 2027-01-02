@@ -53,6 +53,28 @@ struct CoordinatorQuestionTests {
     try store.database.run("UPDATE missions SET state = ? WHERE kind = 'team'", [state.rawValue])
   }
 
+  @Test func closingTheFailedPaneLeavesTheNewAgentAndItsQuestionAlone() async throws {
+    let launcher = try #require(team.coordinators)
+    let request = NewMissionRequest(text: "Fix it", profileID: team.profile.id.uuidString)
+    let first = try await launcher.start(request)
+    let old = try #require(team.openPanes.first)
+    team.endAgent(in: old)
+    let saved = try launcher.save(request, retrying: first.id)
+    let next = await launcher.launch(saved.row, inBackground: true)
+    let pane = try #require(team.openPanes.first { $0 != old })
+    #expect(saved.replacing == old && team.openPanes.contains(old))
+    #expect(next.agentID != first.agentID)
+    try team.startSession(in: pane)
+    let question = try await askPerson(from: pane)
+
+    team.close(old)
+    let row = try store.coordinator(id: first.id)
+    #expect(row.agentID == next.agentID && row.state == .running)
+    #expect(team.openPanes == [pane])
+    #expect(try store.needsYou().map(\.id) == [question])
+    #expect(await answer(question) == nil)
+  }
+
   @Test func aQuestionBeforeTheFirstMissionKeepsBothWaysOfAnswering() async throws {
     let (id, pane) = try await startCoordinator()
     let first = try await askPerson(from: pane)

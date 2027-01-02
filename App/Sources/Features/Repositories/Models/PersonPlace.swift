@@ -11,6 +11,8 @@ struct NewMissionOrigin: Equatable {
   /// `SidebarMissionsFeature.State.newMissionStart`
   let start: Int
   let place: PersonPlace
+  /// An earlier retry must not close the selected tab while this start still checks where the person stayed.
+  var deferredClose: UUID?
 }
 
 extension RepositoriesFeature.State {

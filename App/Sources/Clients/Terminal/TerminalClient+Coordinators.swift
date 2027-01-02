@@ -6,7 +6,7 @@ enum NewMissionStart {
   /// Nothing is saved, so the form must keep the request.
   case refused(String, needsProfile: Bool = false)
   /// The row is saved. The pane is nil when the start failed, and the row has the reason then.
-  case saved(launch: @MainActor @Sendable () async -> AgentPane?)
+  case saved(replacing: UUID? = nil, launch: @MainActor @Sendable () async -> AgentPane?)
 }
 
 /// The answer to the start of one Mission in the form.
@@ -21,12 +21,13 @@ extension TerminalClient {
   func coordinators(_ manager: WorktreeTerminalManager) -> Self {
     var client = self
     client.newMissionRequest = { [weak manager] id in try? manager?.coordinators?.request(of: id) }
+    client.closeReplacedPane = { [weak manager] in manager?.closeReplacedPane($0) }
     client.startCoordinator = { [weak manager] request, id in
       guard let coordinators = manager?.coordinators else { return .refused(NeedsYouFailure.other.message) }
       do {
-        let coordinator = try coordinators.save(request, retrying: id)
-        return .saved { [weak manager] in
-          let started = await coordinators.launch(coordinator, inBackground: true)
+        let saved = try coordinators.save(request, retrying: id)
+        return .saved(replacing: saved.replacing) { [weak manager] in
+          let started = await coordinators.launch(saved.row, inBackground: true)
           return started.agentID.flatMap { manager?.pane(ofAgent: $0) }
         }
       } catch {
