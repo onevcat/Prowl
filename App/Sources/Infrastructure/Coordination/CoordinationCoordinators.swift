@@ -129,6 +129,23 @@ extension CoordinationStore {
     }
   }
 
+  /// An undo brought the pane back, but its agent ended: `agentID`, or before the close the coordinator that ran last
+  /// in the pane. The record is the same as when the pane never closed. No agent ended now, so this is no event.
+  func reopenPane(_ surfaceID: UUID, agentID: String?) throws {
+    try database.transaction {
+      try database.run(
+        """
+        UPDATE agents SET detail = ?1 WHERE state = 'gone' AND detail = ?2 AND json_extract(body, '$.last_pane') = ?3
+          AND (id = ?4 OR ?4 = '' AND id IN (SELECT a.agent_id FROM mission_members a
+            JOIN missions m ON m.id = a.mission_id WHERE m.kind = 'coordinator'))
+        """,
+        [
+          AgentRecord.GoneReason.agentExit.rawValue, AgentRecord.GoneReason.paneClosed.rawValue, surfaceID.uuidString,
+          agentID ?? "",
+        ])
+    }
+  }
+
   /// The open questions of the coordinator that ran last in this pane. Its agent can be gone while the pane stays.
   func coordinatorQuestions(at surfaceID: UUID) throws -> CoordinatorQuestions? {
     let rows = try database.run(

@@ -164,3 +164,4 @@ after a close they did see. Revisit relaxing #766 after dogfooding.
 ## Amendments
 
 - Updated 2026-09-17: ⌘Z reaches the close stack when no terminal has focus, so the last tab of a worktree is undoable — see [002-empty-worktree-undo.md](002-empty-worktree-undo.md)
+- Updated 2027-01-02: an undo gives the agent of the pane its record, its inbox and its tasks back — see [003-agent-record-after-undo.md](003-agent-record-after-undo.md)

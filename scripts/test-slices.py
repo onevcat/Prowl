@@ -69,7 +69,7 @@ GROUPS = (
     {
         "AgentProfilesFeatureTests", "AppFeatureAgentProfileTests", "AppFeatureDefaultEditorTests",
         "AppFeaturePlainFolderTerminalTests", "BatchedPullRequestRefreshReducerTests", "GithubRateLimitTests",
-        "AgentRecordTests", "AgentRecoveryTests", "AgentResumeWaitTests", "CoordinationLockTests",
+        "AgentRecordTests", "AgentRecoveryTests", "AgentResumeWaitTests", "AgentUndoCloseTests", "CoordinationLockTests",
         "StoppedAgentsNoticeTests",  # Share RecordFixture.
         "CoordinationMachineTests", "MissionDismissTests", "MissionReportTests", "NudgeTests", "QuestionTests",
         "TaskAdjudicationTests",

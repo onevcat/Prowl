@@ -54,7 +54,10 @@ final class HeldMessageQueue {
   var isResuming: (String) -> Bool = { _ in false }
 
   /// Take one snapshot before publishing the location. A locked read retries without ever pasting twice.
-  func restoreInbox(_ agentID: String, at pane: UUID, moved: [InboxItem.TaskVersion]) throws {
+  /// `listsOpenWork` is false for an agent that kept its conversation: it knows what it owes.
+  func restoreInbox(
+    _ agentID: String, at pane: UUID, moved: [InboxItem.TaskVersion], listsOpenWork: Bool = true
+  ) throws {
     guard let store else { return }
     let target = pane.uuidString
     let unread = try store.unreadInbox(for: agentID, forDelivery: true)
@@ -76,8 +79,9 @@ final class HeldMessageQueue {
       pointer.isRedelivery = true
       pointers.append(pointer)
     }
-    let owed = try store.obligations(of: agentID, hasBackgroundWork: background.contains(target))
-    let interrupted = try store.interruptedTasks(givenBy: agentID, isResuming: isResuming)
+    let owed =
+      listsOpenWork ? try store.obligations(of: agentID, hasBackgroundWork: background.contains(target)) : []
+    let interrupted = listsOpenWork ? try store.interruptedTasks(givenBy: agentID, isResuming: isResuming) : []
     // The same pane can already hold an unread pointer from the previous conversation.
     // Keep inline messages in order. Only replace the pointers represented in this recovery.
     let replacing = Set(unread.filter(\.wake).map(\.id))

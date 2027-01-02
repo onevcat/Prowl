@@ -97,6 +97,11 @@ Errors, in the order that Prowl checks them:
   except Claude Code, Codex, and the `prowl-stub` of Debug builds, which takes `--resume <id>`), or the
   agent is a member of a Mission. `details.reason` is then `mission-member`, and the message names the member and the
   [`mission assign`](mission.md) command that resumes it.
+- An undo of the close brings the agent back in its old pane when its process did not stop. The record is `live`
+  again with the same ID, and `agent.resumed` has the actor `app.undo-close`. A resume that still waits for the old
+  process then ends with `live` and opens no pane. When the process ended before the undo, the reason of the gone
+  record changes from `pane-closed` to `agent-exit`, without an event. The record of a member of a Mission, of a
+  remote agent, and of an agent that Prowl did not detect before the close stays as it is.
 - `AGENT_RESUME_REFUSED`, with `details.reason`: `session-unknown` (Prowl never knew the
   session with `exact` confidence), `live` (the process still runs or the roster still
   shows a live agent), `pane-live` (the last pane of a gone record hosts an agent again),

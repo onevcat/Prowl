@@ -1372,6 +1372,13 @@ struct ProwlApp: App {
         return surface.readActiveContentsForCLI()
       }
     )
+    terminalManager.resolvePane = { pane in
+      guard case .success(let target) = resolveTabTarget(.pane(pane.uuidString)) else { return nil }
+      return target
+    }
+    #if DEBUG
+      UndoClosePlayback.start(terminalManager)
+    #endif
     let factReader = TaskFactReader()
     terminalManager.agentDispatchStore.liveAgentID = { [weak terminalManager] id in
       terminalManager?.agentRecords.agentID(surfaceID: id)

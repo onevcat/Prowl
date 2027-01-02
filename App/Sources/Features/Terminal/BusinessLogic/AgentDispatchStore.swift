@@ -1131,6 +1131,22 @@ final class AgentDispatchStore {
     }
   }
 
+  /// An undo brought the pane back before the loss of its tasks settled. The agent did not stop, so each task keeps
+  /// its assignment and only follows the new evidence of the pane. A workflow already knows about the loss.
+  func surfaceRestored(_ pane: AgentDispatchBinding) {
+    for id in issuanceOrder where deferred[id] == nil {
+      guard let snapshot = entries[id]?.snapshot, snapshot.record.state == .pending, let binding = snapshot.binding,
+        binding.purpose == .dispatch, binding.surfaceID == pane.surfaceID, binding.agentID == pane.agentID
+      else { continue }
+      cancelCandidate(dispatchID: id)
+      entries[id]?.snapshot = AgentDispatchSnapshot(
+        record: snapshot.record,
+        binding: AgentDispatchBinding(
+          surfaceID: pane.surfaceID, target: pane.target, evidenceEpoch: pane.evidenceEpoch, task: binding.task,
+          purpose: binding.purpose, agentID: binding.agentID))
+    }
+  }
+
   /// The launch of the agent `agentID` ended and its pane stays (A6a). Only the dispatches that this agent got
   /// settle, after the same completion window as a close; a later agent in the pane keeps its own.
   func agentEnded(agentID: String) {
@@ -1264,9 +1280,12 @@ final class AgentDispatchStore {
   }
 
   /// `agents resume` started the agent `pane.agentID` again in `pane` (A6a). Each plain dispatch that is still
-  /// interrupted and still names that agent becomes pending there, oldest first.
+  /// interrupted and still names that agent becomes pending there, oldest first. After an undo (`isSamePane`) it is
+  /// the pane that lost them.
   @discardableResult
-  func resumeDispatches(to pane: AgentDispatchBinding, actor: String) -> AgentDispatchResumption {
+  func resumeDispatches(
+    to pane: AgentDispatchBinding, isSamePane: Bool = false, actor: String
+  ) -> AgentDispatchResumption {
     var result = AgentDispatchResumption()
     guard let agentID = pane.agentID else { return result }
     var ids: [String] = []
@@ -1278,11 +1297,12 @@ final class AgentDispatchStore {
     }
     for id in issuanceOrder where !ids.contains(id) {
       guard let snapshot = entries[id]?.snapshot, snapshot.binding?.agentID == agentID else { continue }
+      let canLose = isSamePane || snapshot.binding?.surfaceID != pane.surfaceID
       if snapshot.record.state == .interrupted {
         ids.append(id)
-      } else if snapshot.binding?.surfaceID != pane.surfaceID, deferred[id]?.record.state == .interrupted {
+      } else if canLose, deferred[id]?.record.state == .interrupted {
         // The store did not take the interruption. Try once more: only a stored one can move.
-        if deferred[id]?.retry == nil { retrySettlement(id, remaining: 0) }
+        if isSamePane || deferred[id]?.retry == nil { retrySettlement(id, remaining: 0) }
         if deferred[id] == nil { ids.append(id) } else { result.failed.append(id) }
       }
     }

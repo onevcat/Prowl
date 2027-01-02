@@ -70,6 +70,7 @@ final class AgentResumeCommandHandler: CommandHandler {
   private static let schemaVersion = "prowl.cli.agents.resume.v1"
   private static let rosterRefusalMessage =
     "Prowl still detects an agent in the last pane. If the process just exited, retry in a moment."
+  private static let undoneCloseMessage = "The agent still runs: an undo brought its closed pane back."
   private static let pollMilliseconds = 200
   /// More attempts to move the dispatches that a store failure kept `interrupted`.
   private static let dispatchRetries = 2
@@ -198,7 +199,8 @@ final class AgentResumeCommandHandler: CommandHandler {
     let caller = context.callerGeneration
     if let refusal = processRefusal(record, caller: caller) { return refusal }
     if record.state == .live {
-      if let lastPane, paneHostsAgent(lastPane) == true {
+      // An undo makes the record live before the roster sees its agent again.
+      if lastPane.flatMap(paneHostsAgent) == true || records.processOfRecord(record) != nil {
         return refused(.live, Self.rosterRefusalMessage)
       }
       // The agent ended before the detector first saw it. As with an observed exit,
@@ -497,6 +499,7 @@ final class AgentResumeCommandHandler: CommandHandler {
       }
       waitedMilliseconds += Self.pollMilliseconds
     }
+    if records.isLive(record.id) { return .stopped(refused(.live, Self.undoneCloseMessage)) }
     return .ended(waitedMilliseconds: waitedMilliseconds)
   }
 

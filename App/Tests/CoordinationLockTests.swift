@@ -327,6 +327,35 @@ struct CoordinationLockTests {
       try fixture.dispatchEvents(task).map { $0[0] } == ["dispatch.bound", "dispatch.interrupted", "dispatch.resumed"])
   }
 
+  /// The close and its undo both wait for the lock. A second close before the end of the lock wins.
+  @Test(arguments: [false, true])
+  func anUndoWaitsBehindTheWriteOfItsClose(closesAgain: Bool) async throws {
+    let clock = TestClock()
+    let fixture = try RecordFixture(clock: clock)
+    let (agent, pane) = try fixture.launch(process: getpid())
+    let task = try fixture.dispatch("review", to: pane)
+    fixture.dispatches.pendingWrites.didQueue = {}
+    let reader = try Reader(fixture.root)
+    #expect(fixture.state.closeSurface(id: pane, confirmation: .skip))
+    await RecordFixture.settle(clock)
+    #expect(fixture.manager.undoClose())
+    #expect(fixture.manager.agentRecords.agentID(surfaceID: pane) == nil)
+    if closesAgain { #expect(fixture.state.closeSurface(id: pane, confirmation: .skip)) }
+    reader.release()
+    await fixture.manager.heldMessages.flushAll()
+
+    #expect(try fixture.owner.agent(id: agent)?.state == (closesAgain ? .gone : .live))
+    #expect(fixture.manager.agentRecords.agentID(surfaceID: pane) == (closesAgain ? nil : agent))
+    if closesAgain {
+      // The last undo still finds the agent.
+      await RecordFixture.settle(clock)
+      #expect(fixture.manager.undoClose())
+      #expect(fixture.manager.agentRecords.agentID(surfaceID: pane) == agent)
+    }
+    let returned = try #require(try fixture.owner.dispatch(id: task))
+    #expect(returned.record.state == .pending && returned.binding?.task?.assignment == 2)
+  }
+
   @Test func lockedCancellationHidesTheTaskAndWithdrawsOnce() async throws {
     let fixture = try RecordFixture()
     let owner = fixture.owner

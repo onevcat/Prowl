@@ -8,11 +8,14 @@ private let agentRecordLogger = ProwlLogger("AgentRecords")
 /// instance has no store, and records nothing.
 ///
 /// A record is live from the launch until its pane closes or its agent ends. Then it is gone:
-/// a later agent in the same pane is not the agent of the record. Only `prowl agents resume`
-/// makes a gone record live again, in the new pane, when that pane hosts the agent of the record.
+/// a later agent in the same pane is not the agent of the record. Two things make a gone record live
+/// again: `prowl agents resume`, in the new pane, when that pane hosts the agent of the record, and the
+/// undo of a close, in the same pane, when the process of the agent did not stop.
 @MainActor
 final class AgentRecordBook {
   typealias Record = AgentRecord
+
+  static let undoActor = "app.undo-close"
 
   /// Why a resumed launch did not become the agent of its record.
   enum ResumeFailure: String, Equatable {
@@ -50,6 +53,8 @@ final class AgentRecordBook {
     // A resumed launch waits for dispatch settlement and a matching roster entry, in either order.
     var awaitingDelivery = false
     var awaitingDispatches = false
+    /// An undo brought the pane back. The agent kept its conversation, so it gets only what it did not read.
+    var isReturned = false
     var moved: [InboxItem.TaskVersion] = []
 
     init(
@@ -77,6 +82,14 @@ final class AgentRecordBook {
     var processes: [LocalProcessGeneration] = []
   }
 
+  /// The agent of a closed pane that an undo can still bring back.
+  private struct Closed {
+    let agentID: String
+    let agent: DetectedAgent
+    let hookOwnsSession: Bool
+    let processes: [LocalProcessGeneration]
+  }
+
   private let store: CoordinationStore?
   private let pendingWrites: CoordinationPendingWrites
   private let now: @MainActor () -> Date
@@ -86,7 +99,10 @@ final class AgentRecordBook {
   var launchGeneration: (UUID) -> LocalProcessGeneration? = { _ in nil }
   var hasForegroundJob: (UUID, LocalProcessGeneration?) -> Bool = { _, _ in false }
   var rosterAgent: (UUID) -> DetectedAgent? = { _ in nil }
-  var restoreInbox: (String, UUID, [InboxItem.TaskVersion]) throws -> Void = { _, _, _ in }
+  /// The last value is false when the agent kept its conversation and needs no list of its open work.
+  var restoreInbox: (String, UUID, [InboxItem.TaskVersion], Bool) throws -> Void = { _, _, _, _ in }
+  /// The agent (by ID) runs again in the pane that an undo brought back. Its tasks can follow.
+  var agentReturned: (String, UUID) -> Void = { _, _ in }
   /// The pane of a resume hosts the agent of the record (by ID), or cannot host it any more.
   var resumeSettled: (String) -> Void = { _ in }
   /// A resume began or ended.
@@ -104,6 +120,9 @@ final class AgentRecordBook {
   }
   /// The last local processes of each gone record, in memory only: a restart outlives none of them.
   private var lastProcesses: [String: [LocalProcessGeneration]] = [:]
+  private var closed: [UUID: Closed] = [:]
+  /// The panes that an undo brought back while a lock holds the write.
+  private var returning: Set<UUID> = []
 
   init(
     store: CoordinationStore?,
@@ -296,11 +315,70 @@ final class AgentRecordBook {
     saveSession(sessionID, for: record)
   }
 
-  func surfaceClosed(_ surfaceID: UUID) {
+  /// `isRetained` is true while an undo can bring the pane back.
+  func surfaceClosed(_ surfaceID: UUID, isRetained: Bool = false) {
+    returning.remove(surfaceID)
+    if isRetained, let record = live[surfaceID] {
+      closed[surfaceID] = Closed(
+        agentID: record.id, agent: record.agent, hookOwnsSession: record.hookOwnsSession, processes: record.processes)
+    }
     failResume(surfaceID: surfaceID, .paneClosed)
     retire(surfaceID, reason: .paneClosed)
     store?.endMissionLaunch(at: surfaceID, reason: .paneClosed, pendingWrites: pendingWrites)
     store?.closeCoordinatorPane(surfaceID, pendingWrites: pendingWrites)
+  }
+
+  /// No undo can bring these panes back any more.
+  func surfacesFreed(_ surfaceIDs: [UUID]) {
+    for surfaceID in surfaceIDs {
+      closed[surfaceID] = nil
+      returning.remove(surfaceID)
+    }
+  }
+
+  /// An undo brought the pane back. Its agent did not stop with the close, so the record is live again when the same
+  /// process still runs. When it ended meanwhile, only the reason of the record changes: nobody lost the agent twice.
+  /// A member or a workflow role of a Mission stays gone: its Mission already knows about the loss.
+  func surfaceRestored(_ surfaceID: UUID) {
+    guard let store else { return }
+    returning.insert(surfaceID)
+    // It can wait behind the write of the close.
+    pendingWrites.save(
+      id: "returned:" + surfaceID.uuidString, onFailure: "Could not bring back the agent of a restored pane."
+    ) { [weak self] in
+      guard let self, returning.contains(surfaceID) else { return }
+      if try !store.isMissionLaunch(at: surfaceID) { try bringBack(closed[surfaceID], at: surfaceID, in: store) }
+      returning.remove(surfaceID)
+      closed[surfaceID] = nil
+    }
+  }
+
+  private func bringBack(_ closed: Closed?, at surfaceID: UUID, in store: CoordinationStore) throws {
+    guard let closed else { return try store.reopenPane(surfaceID, agentID: nil) }
+    // A remote agent, or one that no probe saw: Prowl cannot know whether it still runs.
+    guard !closed.processes.isEmpty else { return }
+    let id = closed.agentID
+    guard let record = try store.agent(id: id), record.state == .gone, record.lastPane == surfaceID.uuidString,
+      live[surfaceID] == nil, resuming[id].map({ $0.progress == .waiting(surfaceID: nil) }) ?? true,
+      // The close ended the start of this coordinator. Its row can only start a new agent.
+      try store.coordinator(agentID: id)?.state != .interrupted
+    else { return }
+    let running = closed.processes.filter(\.isRunning)
+    guard !running.isEmpty, !running.contains(where: \.isStopped) else {
+      return try store.reopenPane(surfaceID, agentID: id)
+    }
+    try store.resumeAgent(
+      id: id, lastPane: record.lastPane, worktree: record.worktree, actor: Self.undoActor, at: now())
+    let launch = Live(
+      id: id, agent: closed.agent, started: true, sessionID: record.sessionID, hookOwnsSession: closed.hookOwnsSession)
+    launch.processes = running
+    launch.awaitingDelivery = true
+    launch.awaitingDispatches = true
+    launch.isReturned = true
+    live[surfaceID] = launch
+    store.locateInbox(agentID: id, at: surfaceID)
+    runsAgain(id)
+    agentReturned(id, surfaceID)
   }
 
   /// The launched agent ended and the pane stays.
@@ -373,6 +451,10 @@ final class AgentRecordBook {
     if try store.agent(id: reference) != nil { return [reference] }
     guard reference.count >= AgentsResumeInput.minimumPrefixLength else { return [] }
     return try store.agentIDs(withPrefix: reference)
+  }
+
+  func isLive(_ id: String) -> Bool {
+    live.values.contains { $0.id == id && $0.started }
   }
 
   func isResuming(_ id: String) -> Bool {
@@ -515,8 +597,9 @@ final class AgentRecordBook {
       guard let self, live[pane] === record, record.awaitingDelivery, record.pendingSession == nil,
         rosterAgent(pane) == record.agent
       else { return }
-      try restoreInbox(record.id, pane, record.moved)
+      try restoreInbox(record.id, pane, record.moved, !record.isReturned)
       record.awaitingDelivery = false
+      record.isReturned = false
       record.moved = []
       store?.gatesChanged()
     }
@@ -527,7 +610,9 @@ final class AgentRecordBook {
     let taskCount = record.moved.filter {
       tasks?.isPendingTask($0.id, assignment: $0.assignment) == true
     }.count
+    let isReturned = record.isReturned
     record.awaitingDelivery = false
+    record.isReturned = false
     record.moved = []
     store.gatesChanged()
     pendingWrites.save(id: "drop:" + UUID().uuidString, onFailure: "Could not record a dropped redelivery.") {
@@ -535,6 +620,7 @@ final class AgentRecordBook {
       let hasInbox = try store.unreadInbox(for: record.id, forDelivery: true).contains(where: \.wake)
       let count = taskCount + (hasInbox ? 1 : 0)
       if count == 0 {
+        guard !isReturned else { return }
         let owed = try store.obligations(of: record.id, hasBackgroundWork: false)
         let interrupted = try store.interruptedTasks(givenBy: record.id).filter { $0.startingMember == nil }
         guard !interrupted.isEmpty || owed.contains(where: { $0.kind != .held && !$0.isExcused }) else { return }
@@ -578,6 +664,7 @@ final class AgentRecordBook {
         if let self, pane != nil {
           record.moved = tasks?.didRenew(renewals) ?? []
           record.awaitingDelivery = true
+          record.isReturned = false
         }
       }
       guard record.pendingSession?.key == pending.key else { return }

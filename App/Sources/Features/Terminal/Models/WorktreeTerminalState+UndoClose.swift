@@ -9,7 +9,8 @@ import ProwlCLIShared
 /// owner restores or frees them. Restore re-runs the adoption steps of tab
 /// creation, so a restored pane is a new pane to the CLI (fresh handle) and
 /// to agent detection, while its process, scrollback, split position, and
-/// Profile launch identity are the original ones.
+/// Profile launch identity are the original ones. `AgentRecordBook` gives the
+/// agent its record back when the process did not stop.
 extension WorktreeTerminalState {
   /// Captures what `closeTab` is about to destroy. `nil` when undo is off or
   /// the tab has no tree to keep.
