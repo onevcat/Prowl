@@ -157,6 +157,7 @@ nonisolated struct MissionRegistration {
   let worktree: Worktree
   let parent: MissionParent
   let seats: [MissionSeat]
+  var initialBrief: String?
   /// The same instructions for each member, also for one that starts later.
   var protocolText: String?
   var submitGates: [String: String]?

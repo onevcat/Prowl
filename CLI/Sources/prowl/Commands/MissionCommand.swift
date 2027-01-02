@@ -7,7 +7,7 @@ struct MissionCommand: ParsableCommand {
     commandName: "mission", abstract: "Start and run Missions (experimental, off by default).",
     subcommands: [
       Start.self, Assign.self, Dismiss.self, Report.self, Reply.self, Close.self, Reopen.self, Resume.self, Status.self,
-      Log.self,
+      Log.self, Timeline.self,
       Card.self,
     ])
 
@@ -41,6 +41,33 @@ struct MissionCommand: ParsableCommand {
 
     func run() throws {
       try MissionCommand.execute(.log(input), options: options)
+    }
+  }
+
+  struct Timeline: ParsableCommand {
+    static let configuration = CommandConfiguration(
+      abstract: "List coordinators or read a coordinator's history.",
+      discussion: """
+        Without a selector, list coordinators, including failed starts and removed coordinators.
+        Use one selector at a time. If an agent has several coordinator IDs, choose one from the list.
+        Only the person and the coordinator itself can read its history. Reading leaves inbox items unread.
+        """)
+    @Option(help: "Show the history of this coordinator ID.") var coordinator: String?
+    @Option(help: "Find the coordinator by agent ID.") var agent: String?
+    @Option(help: "Start after this sequence number.") var after = 0
+    @Option(help: "Show at most this many entries (1-5000).") var limit = 100
+    @OptionGroup var options: GlobalOptions
+
+    var input: MissionTimelineInput {
+      .init(coordinatorID: coordinator, agentID: agent, after: after, limit: limit)
+    }
+
+    func validate() throws {
+      if let message = input.validationErrorMessage { throw ValidationError(message) }
+    }
+
+    func run() throws {
+      try MissionCommand.execute(.timeline(input), options: options)
     }
   }
 

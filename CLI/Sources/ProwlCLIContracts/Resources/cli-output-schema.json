@@ -47,6 +47,9 @@
       "$ref": "#/$defs/missionStatusResponse"
     },
     {
+      "$ref": "#/$defs/missionTimelineResponse"
+    },
+    {
       "$ref": "#/$defs/missionLogResponse"
     },
     {
@@ -5433,6 +5436,176 @@
         }
       ]
     },
+    "timelineCoordinator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "coordinator_id",
+        "sequence",
+        "time",
+        "last_event",
+        "request_preview"
+      ],
+      "properties": {
+        "coordinator_id": {
+          "type": "string"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "time": {
+          "type": "string"
+        },
+        "last_event": {
+          "type": "string"
+        },
+        "request_preview": {
+          "type": "string"
+        },
+        "agent": {
+          "$ref": "#/$defs/agentIdentity"
+        }
+      }
+    },
+    "timelineEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sequence",
+        "time",
+        "kind",
+        "actor"
+      ],
+      "properties": {
+        "sequence": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "time": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "actor": {
+          "type": "string"
+        },
+        "actor_agent": {
+          "$ref": "#/$defs/agentIdentity"
+        },
+        "agent": {
+          "$ref": "#/$defs/agentIdentity"
+        },
+        "mission_id": {
+          "type": "string"
+        },
+        "mission_name": {
+          "type": "string"
+        },
+        "direction": {
+          "enum": [
+            "in",
+            "out"
+          ]
+        },
+        "other_agent": {
+          "$ref": "#/$defs/agentIdentity"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "submission": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "outcome": {
+          "enum": [
+            "succeeded",
+            "failed"
+          ]
+        },
+        "question_id": {
+          "type": "string"
+        },
+        "reply_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "text_unavailable": {
+          "const": true
+        },
+        "missing_request": {
+          "const": true
+        },
+        "missing_failure": {
+          "const": true
+        },
+        "missing_brief": {
+          "const": true
+        },
+        "no_request": {
+          "const": true
+        }
+      }
+    },
+    "missionTimelineData": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "coordinators"
+          ],
+          "properties": {
+            "coordinators": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/timelineCoordinator"
+              }
+            },
+            "missing_ownership": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "next": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Pass this sequence to --after. Present only when more entries remain."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "coordinator_id",
+            "events"
+          ],
+          "properties": {
+            "coordinator_id": {
+              "type": "string"
+            },
+            "events": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/timelineEvent"
+              }
+            },
+            "next": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Pass this sequence to --after. Present only when more entries remain."
+            }
+          }
+        }
+      ]
+    },
     "missionLogData": {
       "type": "object",
       "additionalProperties": false,
@@ -5960,6 +6133,59 @@
             },
             "schema_version": {
               "const": "prowl.cli.mission.resume.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
+    "missionTimelineResponse": {
+      "description": "Experimental response for prowl mission timeline.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "mission.timeline"
+            },
+            "schema_version": {
+              "const": "prowl.cli.mission.timeline.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/missionTimelineData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "mission.timeline"
+            },
+            "schema_version": {
+              "const": "prowl.cli.mission.timeline.v1"
             },
             "error": {
               "$ref": "#/$defs/error"

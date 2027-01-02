@@ -229,7 +229,7 @@ struct MissionCommandGuard {
 
   private func checks(for input: MissionInput) -> [(MissionSpeakerAction, Subject?)] {
     switch input {
-    case .status, .log, .card, .coordinatorCard: []
+    case .status, .log, .timeline, .card, .coordinatorCard: []
     // `MissionTeamCommands` checks which agent is the parent or the lead.
     case .start, .assign, .dismiss, .close, .reopen, .resume: [(.task, nil)]
     case .message(let input) where input.kind == .question: [(.ask, .caller)]

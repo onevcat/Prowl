@@ -204,6 +204,12 @@ enum OutputRenderer {
         print(missionResumeText(payload))
         return
       }
+      if response.command == "mission.timeline", let data = response.data,
+        let payload = try? data.decode(as: MissionTimelinePayload.self)
+      {
+        print(timelineText(payload))
+        return
+      }
       if response.command == "mission.log", let data = response.data,
          let payload = try? data.decode(as: MissionLogPayload.self)
       {
@@ -991,6 +997,60 @@ enum OutputRenderer {
     }
     lines += payload.warnings.map { "Warning: \($0.message)" }
     return readableText(lines.joined(separator: "\n"))
+  }
+
+  static func timelineText(_ page: MissionTimelinePayload) -> String {
+    var lines: [String]
+    if let index = page.coordinators {
+      lines = index.map { item in
+        let line = "\(item.sequence)  \(item.time)  \(item.coordinatorID)  \(item.lastEvent)"
+        return line + note(item.agent, after: line) + "\n  " + item.requestPreview
+      }
+      if lines.isEmpty { lines.append("No coordinators.") }
+      if let count = page.missingOwnership {
+        lines.append("Events with an unknown coordinator: \(count). Their content is omitted.")
+      }
+    } else {
+      lines = (page.events ?? []).map(timelineLine)
+      if lines.isEmpty { lines.append("No events.") }
+    }
+    if let next = page.next { lines.append("More events: use --after \(next)") }
+    return readableText(lines.joined(separator: "\n"))
+  }
+
+  private static func timelineLine(_ event: MissionTimelinePayload.Event) -> String {
+    let actor = "by " + event.actor
+    func subject(_ agent: AgentIdentity) -> String {
+      let label = agent.agentID.map { "agent " + $0 } ?? "agent"
+      return label + note(agent, after: label + " " + actor)
+    }
+    var fields = [String(event.sequence), event.time, event.kind]
+    fields += [event.missionID, event.missionName, event.questionID, event.replyID].compactMap { $0 }
+    if let agent = event.agent { fields.append(subject(agent)) }
+    if let agent = event.otherAgent {
+      let change = event.direction == "out" ? "handed to " : "taken over from "
+      fields.append(change + subject(agent))
+    }
+    if let task = event.taskID { fields.append("task " + task) }
+    if let number = event.submission { fields.append("submission \(number)") }
+    fields.append(actor)
+    var line = fields.joined(separator: "  ")
+    if event.actorAgent?.agentID == nil || event.actorAgent?.agentID != (event.agent ?? event.otherAgent)?.agentID {
+      line += note(event.actorAgent, after: line)
+    }
+    func indent(_ text: String) -> String { "\n  " + text.replacingOccurrences(of: "\n", with: "\n  ") }
+    if let outcome = event.outcome { line += "  " + outcome }
+    if let reason = event.reason {
+      let message = event.kind == "coordinator.start_failed" && !["quit", "ended"].contains(reason)
+      line += message ? indent(reason) : "  " + reason
+    }
+    if event.noRequest == true { line += indent("No request was submitted.") }
+    if event.missingRequest == true { line += indent("The original request is unavailable.") }
+    if event.missingFailure == true { line += indent("The failure reason is unavailable.") }
+    if event.missingBrief == true { line += indent("The initial brief is unavailable.") }
+    if event.textUnavailable == true { line += indent("The text of this event is unavailable.") }
+    if let text = event.text { line += indent(text) }
+    return line
   }
 
   static func missionLogText(_ payload: MissionLogPayload) -> String {

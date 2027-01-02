@@ -109,6 +109,76 @@ giver and the actor, always in the order name, agent, pane and with complete IDs
 `parent: agent <agent ID> (Coordinator, pane <pane ID>)` and `pane:<pane ID> (Coordinator, agent <agent ID>)`. A member
 has `lead: live, agent <agent ID>, pane <pane ID>`.
 
+## `prowl mission timeline [--coordinator <id> | --agent <id>] [--after <sequence>] [--limit <count>]`
+
+The command name is `mission.timeline` and the schema is `prowl.cli.mission.timeline.v1`.
+The person can read every history. An agent in its own pane sees only its own histories. After a retry,
+the former agent cannot read the request that replaced it.
+An unidentified caller, a pane made by an agent or an agent asking for another coordinator gets
+`MISSION_NOT_PERMITTED`. Reading a history never marks a message as read.
+
+Without a selector, `data.coordinators` lists histories in order of their first event. Each entry has
+`coordinator_id`, the first `sequence` and `time`, the kind of the `last_event` and the last recorded
+`agent`, when known. This includes failed starts and removed coordinators. With `--agent`, one matching
+history opens directly. Several matches give the same list, filtered to that agent. A manual launch can
+fail and the next launch can give the same agent a new coordinator ID.
+
+Each entry includes `request_preview`, the first nonempty line of the latest request, shortened
+to 60 characters followed by an ellipsis when longer. A manual coordinator shows “No request was
+submitted.” An absent reference shows “The original request is unavailable.” An unreadable file
+shows “The text of this event is unavailable.” No earlier request substitutes for a missing one.
+
+With `--coordinator`, or one match by agent ID, the data has this form:
+
+```json
+{
+  "coordinator_id": "C32B62F2-B308-4CD2-8A1D-E110F89EE9FB",
+  "events": [
+    {
+      "sequence": 7,
+      "time": "2027-01-02T10:07:48.906Z",
+      "kind": "question.asked",
+      "actor": "pane:4A50C0AE-57B1-4846-8443-0888A0B3766B",
+      "actor_agent": {
+        "agent_id": "1861CF9C-4066-4BCB-AF72-2874AC2CE593",
+        "pane_id": "4A50C0AE-57B1-4846-8443-0888A0B3766B",
+        "name": "Acceptance"
+      },
+      "question_id": "1A7D636F-C13B-4F34-B6DE-B981855F8A7B",
+      "text": "Which color for the badge?"
+    }
+  ],
+  "next": 7
+}
+```
+
+Events appear in increasing sequence order. A pane actor has `actor_agent` with the identity recorded at the
+event. A person, including a person whose words came through a pane, has no such field. The optional
+`agent` on a lifecycle event describes the subject. In both the index and the history, if the event lacks
+a name, `agent.name` uses the last name recorded for that agent ID before the event. The pane still
+comes from the event itself. Unknown identity fields stay absent.
+
+- A submitted request or retry has its own `text`. A manual coordinator has `no_request`.
+- A Mission event has `mission_id` and, when known, `mission_name`. The registration has the first brief
+  in `text`. A handover has `direction` (`in` or `out`) and `other_agent`, the identity on the opposite
+  side at that event. A failure can have a `reason`.
+- Each result on the brief has `kind: dispatch.completed`, `task_id`, the one-based `submission` number,
+  `outcome` and the summary in `text`. A return (`dispatch.returned`) includes the reason in `text`.
+  Acceptance (`dispatch.accepted`) and invalidation (`dispatch.voided`) identify the submission too.
+  The Mission's completion, closure and reopening have their own entries.
+- Questions and answers have `question_id`. The answer also has `reply_id`. Read each event's `text` on
+  the history that owned it at the time, even after a change of parent.
+- An unavailable file gives `text_unavailable` instead of `text`. A record that did not retain the request,
+  failure reason or initial brief has `missing_request`, `missing_failure` or `missing_brief`, respectively.
+
+A handover can separate a result from its decision. The history shows each on the side that owned
+the Mission when it happened. If the record cannot establish ownership, the first unfiltered page
+of the person's index reports the number of such events as `missing_ownership`. These events and their
+bodies stay out of the histories. The count is absent when zero.
+
+Both responses include `next` only when another entry follows. Pass it as `--after` with the same selector.
+The default is 100 entries and the allowed range is 1 to 5000. A page can end sooner to keep bodies whole.
+
 ## `prowl mission log <mission> [--after <sequence>] [--limit <count>]`
 
 Shows the events of the Mission and of its members in order. An event never contains the text of a task or a

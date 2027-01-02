@@ -62,7 +62,7 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     XCTAssertEqual(
       result.stderr,
       """
-      Error: Unknown subcommand 'show' of 'prowl mission'. Did you mean: prowl mission status, prowl mission log?
+      Error: Unknown subcommand 'show' of 'prowl mission'. Did you mean: prowl mission status, prowl mission log, prowl mission timeline?
         See 'prowl mission --help' for more information.
 
       """)
@@ -1532,6 +1532,27 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
     guard case .mission(.status("m1")) = envelope.command else { return XCTFail("Expected mission.status") }
     XCTAssertTrue(result.stdout.contains("lead: live, agent a, pane x"), result.stdout)
+  }
+
+  func testMissionTimelineRoundTripsOverSocket() throws {
+    var event = MissionTimelinePayload.Event(
+      sequence: 12, time: "2027-01-02T10:08:08.390Z", kind: "mission.registered", actor: "pane:p123")
+    event.actorAgent = .init(agentID: "a123", paneID: "p123", name: "Writer")
+    event.missionID = "m123"
+    event.missionName = "Fix the build"
+    event.text = "Run\nthe tests."
+    let response = try CommandResponse(
+      ok: true, command: "mission.timeline", schemaVersion: "prowl.cli.mission.timeline.v1",
+      data: RawJSON(encoding: MissionTimelinePayload(coordinatorID: "c123", events: [event], next: nil)))
+    let (requestData, result) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "mission-timeline"), response: response,
+      args: ["mission", "timeline", "--coordinator", "c123", "--after", "5", "--limit", "1", "--no-color"])
+    XCTAssertEqual(result.exitCode, 0)
+    let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
+    guard case .mission(.timeline(let input)) = envelope.command else { return XCTFail("Expected mission.timeline") }
+    XCTAssertEqual(input, MissionTimelineInput(coordinatorID: "c123", after: 5, limit: 1))
+    XCTAssertTrue(result.stdout.contains("m123  Fix the build  by pane:p123 (Writer, agent a123)\n  Run\n  the tests."))
+    XCTAssertFalse(result.stdout.contains("More events"))
   }
 
   func testMissionLogReportsThatMissionsAreOff() throws {

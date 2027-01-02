@@ -17,7 +17,9 @@ nonisolated struct NewMissionRequest: Equatable, Sendable {
   }
 
   /// The name of the coordinator in the list.
-  var title: String? {
+  var title: String? { Self.firstLine(of: text) }
+
+  static func firstLine(of text: String) -> String? {
     text.split(whereSeparator: \.isNewline).lazy.map { $0.trimmingCharacters(in: .whitespaces) }
       .first { !$0.isEmpty }
   }

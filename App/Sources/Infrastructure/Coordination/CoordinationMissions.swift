@@ -83,6 +83,8 @@ extension CoordinationStore {
             protocolBody: protocolBody, startCommit: request.startCommit, activity: MissionActivity())),
         encoding: .utf8)
     else { throw Failure.invalidRecord }
+    // A failed launch can leave no task. Keep the original words independently of the task's lifetime.
+    var brief: String?
     var registered: MissionRecord?
     func save() throws {
       let parentMission: String
@@ -108,15 +110,29 @@ extension CoordinationStore {
       }
       try insertMember(id: lead.memberID ?? "", of: request.id, name: MissionSeat.lead, seat: MissionSeat.lead)
       try insertLaunch(lead)
-      try event("mission.registered", id: request.id, actor: Self.actor, at: now)
+      try event(
+        "mission.registered", id: request.id, actor: Self.actor, at: now,
+        history: .init(brief: brief))
       // A read after the commit could fail. The caller then has no launch to release.
       registered = try mission(id: request.id)
       guard registered != nil else { throw Failure.invalidRecord }
     }
+    func register() throws {
+      if let text = request.initialBrief, case .agent(let agent) = request.parent,
+        try missionMember(agentID: agent) == nil
+      {
+        try writeBody(text) { file in
+          brief = file
+          try save()
+        }
+      } else {
+        try database.transaction(save)
+      }
+    }
     if let protocolBody, let text = request.protocolText {
-      try stageBody(text, name: protocolBody) { try database.transaction(save) }
+      try stageBody(text, name: protocolBody, commit: register)
     } else {
-      try database.transaction(save)
+      try register()
     }
     guard let registered else { throw Failure.invalidRecord }
     return MissionReservation(mission: registered, lead: lead)

@@ -4,6 +4,7 @@ public enum MissionInput: Codable, Sendable, Equatable {
   /// Each Mission that is not closed, or the one with this ID in any state.
   case status(id: String?)
   case log(MissionLogInput)
+  case timeline(MissionTimelineInput)
   case start(MissionStartInput)
   case assign(MissionAssignInput)
   case dismiss(MissionDismissInput)
