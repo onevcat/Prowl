@@ -106,26 +106,31 @@ extension TaskFacts {
   /// `worktree` is the folder for the commands that show the changes.
   public func committedWork(worktree: String) -> [String] {
     guard head != nil else { return [] }
+    let ranges = [(sinceStart, "since the Mission started"), (sinceLastResult, "since the last result")]
+      .compactMap { range, name in range.map { (range: $0, name: name) } }
     var lines: [String] = []
-    if let sinceStart {
-      lines += Self.lines(sinceStart, title: "Committed since the Mission started")
-    } else {
+    if sinceStart == nil {
       lines.append(
         "Prowl has no start commit for this Mission, so it cannot tell which commits are of this Mission.")
     }
-    if let sinceLastResult {
-      lines += Self.lines(sinceLastResult, title: "Committed since the last result")
-    }
-    if let range = [sinceStart, sinceLastResult].compactMap(\.self).first(where: { $0.problem != .notAncestor }) {
-      let git = "git -C \(shellQuoted(worktree))"
+    lines += ranges.flatMap { Self.lines($0.range, name: $0.name) }
+
+    let git = "git -C \(shellQuoted(worktree))"
+    let readable = ranges.filter { $0.range.problem != .notAncestor && $0.range.start != $0.range.end }
+    lines += readable.map { "To see the full change \($0.name): \(git) diff \($0.range.start) \($0.range.end)" }
+    if let (range, name) = readable.first {
       // `log -p` shows no patch for a merge commit, so it hides how a conflict was resolved.
-      lines.append("To see the full change: \(git) diff \(range.start) \(range.end)")
-      lines.append("To see each commit: \(git) log -p \(range.start)..\(range.end)")
+      lines.append("To see each commit \(name): \(git) log -p \(range.start)..\(range.end)")
+    }
+    if let lost = ranges.first(where: { $0.range.problem == .notAncestor })?.range {
+      lines.append("To find the commits of this Mission yourself: \(git) log --stat -n 20 \(lost.end)")
     }
     return lines
   }
 
-  private static func lines(_ range: TaskCommitRange, title: String) -> [String] {
+  private static func lines(_ range: TaskCommitRange, name: String) -> [String] {
+    if range.start == range.end { return ["Nothing was committed \(name)."] }
+    let title = "Committed \(name)"
     guard let content = range.content else {
       return [
         range.problem == .notAncestor
