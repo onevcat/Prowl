@@ -426,6 +426,8 @@ final class AgentDispatchStore {
   struct MissionTask: Equatable {
     let missionID: String
     var isBrief = false
+    /// Only an explicit assignment to the lead. Launch and pane-only work also create tasks.
+    var isFollowUpBrief = false
     let giver: TaskParty
     /// Nil when the giver is the person, who has no inbox.
     let giverAgentID: String?
@@ -512,7 +514,9 @@ final class AgentDispatchStore {
       retrySettlement(id, remaining: 0)
     }
     try persist {
-      try $0.bind(id: dispatchID, created: entry.snapshot.record.createdAt, binding: binding, prompt: entry.prompt)
+      try $0.bind(
+        id: dispatchID, created: entry.snapshot.record.createdAt, binding: binding, prompt: entry.prompt,
+        isFollowUpBrief: entry.missionTask?.isFollowUpBrief == true)
     }
     if coordination != nil { entry.prompt = nil }
     entry.snapshot = AgentDispatchSnapshot(record: entry.snapshot.record, binding: binding)

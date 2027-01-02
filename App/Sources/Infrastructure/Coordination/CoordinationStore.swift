@@ -314,11 +314,14 @@ final class CoordinationStore {
     try !database.run("SELECT 1 FROM events WHERE record_id = ? LIMIT 1", [id]).isEmpty
   }
 
-  func bind(id: String, created: Date, binding: AgentDispatchBinding, prompt: String? = nil) throws {
+  func bind(
+    id: String, created: Date, binding: AgentDispatchBinding, prompt: String? = nil, isFollowUpBrief: Bool = false
+  ) throws {
     guard let target = String(data: try JSONEncoder().encode(binding), encoding: .utf8) else {
       throw Failure.invalidRecord
     }
     let time = String(created.timeIntervalSinceReferenceDate)
+    var history: CoordinatorEventDetail?
     func insert() throws {
       try database.run(
         """
@@ -326,15 +329,30 @@ final class CoordinationStore {
         VALUES (?, ?, ?, 'pending', ?, '', '')
         """,
         [id, time, target, time])
-      try event("dispatch.bound", id: id, actor: Self.actor)
+      try event("dispatch.bound", id: id, actor: Self.actor, history: history)
       if let mission = binding.task?.mission {
-        try advanceMission(mission, .newTask, actor: Self.actor)
+        // A report about work given directly in the pane can also restart a completed Mission.
+        try advanceMission(
+          mission, .newTask, actor: Self.actor,
+          history: .init(reason: "new_task", noBriefText: isFollowUpBrief ? nil : true))
         try recordProgress(in: mission)
       }
     }
     if let task = binding.task {
       guard let prompt else { throw Failure.invalidRecord }
-      try writeBody(prompt, name: task.body) { _ in try insert() }
+      // A cancelled delivery can remove the task file. Stage the two files around one transaction.
+      func save() throws {
+        try writeBody(prompt, name: task.body) { _ in try insert() }
+      }
+      if isFollowUpBrief, let mission = task.mission, let parent = task.giverAgentID,
+        try missionMember(agentID: parent) == nil
+      {
+        let file = UUID().uuidString
+        history = .init(brief: file, missionID: mission)
+        try stageBody(prompt, name: file, commit: save)
+      } else {
+        try save()
+      }
     } else {
       try database.transaction(insert)
     }

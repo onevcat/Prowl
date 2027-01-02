@@ -54,7 +54,7 @@ struct MissionCommand: ParsableCommand {
         """)
     @Option(help: "Show the history of this coordinator ID.") var coordinator: String?
     @Option(help: "Find the coordinator by agent ID.") var agent: String?
-    @Option(help: "Start after this sequence number.") var after = 0
+    @Option(parsing: .unconditional, help: "Start after this sequence number.") var after = 0
     @Option(help: "Show at most this many entries (1-5000).") var limit = 100
     @OptionGroup var options: GlobalOptions
 
@@ -63,6 +63,7 @@ struct MissionCommand: ParsableCommand {
     }
 
     func validate() throws {
+      guard after >= 0 else { throw ValidationError("--after must be a nonnegative integer.") }
       if let message = input.validationErrorMessage { throw ValidationError(message) }
     }
 

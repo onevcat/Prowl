@@ -52,6 +52,15 @@ work. Keep an independent copy of the first brief with the registration of a Mis
 Stage its file before committing the event and remove it on rollback. A registration without a recoverable
 copy carries `missingBrief` on read. Neither a later task nor another launch with the same ID supplies it.
 
+When the parent assigns a later brief to the lead, save a separate copy of its prompt in the
+transaction that binds the task. Link it to `dispatch.bound` for the coordinator at that point.
+This event exists both after cancellation and after acceptance. Only the latter needs a transition
+back to running. A delivery failure can remove the task and its file without erasing the history.
+Exclude the initial launch, work assigned to other members and the placeholder for a conversation
+in a pane. Mark a restart for work given directly in the pane with `noBriefText` so the timeline
+does not report a missing brief. An older `new_task` transition with no linked binding can indicate missing text, but
+cannot establish what the person or coordinator wrote.
+
 Use the event owner for access and the actor snapshot for display. A person can read all histories. A
 coordinator in its own pane can read only its own history. Neither a pane that an agent created nor an
 unidentified caller speaks for the person. Listing coordinators applies the same restriction. Read the
@@ -61,5 +70,7 @@ Version 12 already stores the submission files of each brief in order. At read t
 on that brief before applying the cursor or filtering by coordinator. Use that submission's body for
 the result and its return file for the reason. The registration and each change of parent start a new
 period of ownership. Assign the result, decision and closure separately to the owner at each event.
+A cancellation belongs to the owner at the time of cancellation. Show the task ID and the actor
+without attaching a prior submission, even when the lead has already reported a result.
 A handover ends the previous period even if the relation to the next coordinator is missing. Keep
 unattributed events out of both histories and report the gap only to the person listing coordinators.

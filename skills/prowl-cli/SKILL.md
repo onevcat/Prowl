@@ -247,7 +247,7 @@ the workflow. Check for side effects of the previous run before retrying.
   `--from-person`. When they ask for changes, first pipe their words to `task return` with
   `--from-person`, then work and send a new result. When their answer is not clear, ask. Do not guess.
 - As a coordinator, run `prowl mission timeline` to find your coordinator ID. Use
-  `prowl mission timeline --coordinator <id> --json` to recover your requests, initial briefs and recorded
+  `prowl mission timeline --coordinator <id> --json` to recover your requests, initial and follow-up briefs and recorded
   answers. Continue with `--after <next>` only while `.data.next` is present. Reading leaves your inbox unchanged.
 - When the person answers your question in your pane, first pipe their exact words, all of them, to
   `prowl mission reply <question-id> --text - --from-person`. An approval is only in the app: ask the person

@@ -262,7 +262,11 @@ final class MissionTeamCommands {
     guard let lead = try store.missionMembers(of: mission.id).first(where: \.isLead) else {
       throw MissionRefusal.notFound
     }
-    let brief = { [unowned self] in try self.brief(of: mission, source: isPerson ? nil : mission.parentMissionID) }
+    let brief = { [unowned self] in
+      var task = try self.brief(of: mission, source: isPerson ? nil : mission.parentMissionID)
+      task.isFollowUpBrief = true
+      return task
+    }
     if let session = input.session {
       // The answer must come before a pane closes or opens.
       if input.prompt != nil { _ = try brief() }

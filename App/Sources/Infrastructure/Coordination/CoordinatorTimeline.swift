@@ -55,7 +55,8 @@ extension CoordinationStore {
       UNION ALL
       SELECT e.sequence, e.kind, json_extract(d.binding, '$.task.mission'), d.id
       FROM events e JOIN dispatches d ON d.id = e.record_id
-      WHERE e.kind IN ('dispatch.completed', 'dispatch.returned', 'dispatch.accepted', 'dispatch.voided')
+      WHERE e.kind IN ('dispatch.completed', 'dispatch.returned', 'dispatch.accepted',
+        'dispatch.voided', 'dispatch.cancelled')
         AND CASE WHEN json_valid(d.binding) THEN json_extract(d.binding, '$.task.isBrief') = 1 END),
     numbered AS (
       SELECT *, max(CASE WHEN kind IN ('mission.registered','mission.adopted') THEN sequence END)
@@ -179,7 +180,8 @@ extension CoordinationStore {
         SELECT sequence, agent_id, detail, NULL AS mission, NULL AS task, NULL AS submission
         FROM coordinator_events WHERE coordinator_id = ?1 AND sequence > CAST(?2 AS INTEGER)
         UNION ALL
-        SELECT sequence, '', '{}', mission, task, submission FROM changes
+        SELECT sequence, '', '{}', mission, task,
+          CASE WHEN kind != 'dispatch.cancelled' THEN submission END FROM changes
         WHERE coordinator_id = ?1 AND sequence > CAST(?2 AS INTEGER)
         ORDER BY sequence LIMIT CAST(?3 AS INTEGER))
       SELECT h.sequence, e.time, e.kind, e.actor, e.actor_agent, coalesce(h.mission, e.record_id), h.agent_id, h.detail,
@@ -188,7 +190,12 @@ extension CoordinationStore {
         coalesce(h.task, ''), coalesce(h.submission, ''),
         coalesce(CASE WHEN h.submission > 0 THEN
           json_extract(d.binding, '$.task.submissions[' || (h.submission - 1) || ']') END, ''),
-        coalesce(peer.detail, '{}')
+        coalesce(peer.detail, '{}'),
+        CASE WHEN e.kind = 'mission.started' AND json_extract(h.detail, '$.reason') = 'new_task'
+          THEN NOT EXISTS (
+            SELECT 1 FROM coordinator_events bound WHERE bound.coordinator_id = ?1
+              AND bound.sequence = h.sequence - 1 AND json_extract(bound.detail, '$.missionID') = e.record_id)
+          ELSE 0 END
       FROM history h JOIN events e USING(sequence)
       LEFT JOIN missions m ON m.id = coalesce(h.mission, e.record_id) AND m.kind = 'team'
       LEFT JOIN dispatches d ON d.id = h.task
@@ -240,18 +247,8 @@ extension CoordinationStore {
       event.taskID = row[11]
       event.submission = Int(row[12])
       file = try event.submissionFile(row[13])
-    } else if event.kind.hasPrefix("mission.") {
-      event.missionID = row[5]
-      event.missionName = detail.missionName ?? (row[10].isEmpty ? nil : row[10])
-      event.direction = detail.direction
-      if let other = detail.otherAgent {
-        let peer = try JSONDecoder().decode(CoordinatorEventDetail.self, from: Data(row[14].utf8))
-        event.otherAgent = peer.identity(other)
-      }
-      if event.kind == "mission.registered" {
-        file = detail.brief
-        if file == nil { event.missingBrief = true }
-      }
+    } else if event.kind == "dispatch.bound" || event.kind.hasPrefix("mission.") {
+      file = try missionDetails(for: &event, row: row, detail: detail)
     } else if event.kind.hasPrefix("question.") {
       event.questionID = row[5]
       switch event.kind {
@@ -269,6 +266,29 @@ extension CoordinationStore {
       if event.text == nil { event.textUnavailable = true }
     }
     return event
+  }
+
+  private func missionDetails(
+    for event: inout Timeline.Event, row: [String], detail: CoordinatorEventDetail
+  ) throws -> String? {
+    if event.kind == "dispatch.bound" {
+      event.missionID = detail.missionID
+      event.taskID = row[5]
+      event.missionName = detail.missionName
+    } else {
+      event.missionID = row[5]
+      event.missionName = detail.missionName ?? (row[10].isEmpty ? nil : row[10])
+      event.direction = detail.direction
+      if let other = detail.otherAgent {
+        let peer = try JSONDecoder().decode(CoordinatorEventDetail.self, from: Data(row[14].utf8))
+        event.otherAgent = peer.identity(other)
+      }
+    }
+    // Older stores linked the restart but not the binding immediately before it.
+    if row[15] == "1", detail.noBriefText != true { event.missingBrief = true }
+    guard event.kind == "mission.registered" || event.kind == "dispatch.bound" else { return nil }
+    if detail.brief == nil { event.missingBrief = true }
+    return detail.brief
   }
 }
 

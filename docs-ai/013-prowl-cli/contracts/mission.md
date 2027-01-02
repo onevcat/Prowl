@@ -162,14 +162,22 @@ comes from the event itself. Unknown identity fields stay absent.
 - A Mission event has `mission_id` and, when known, `mission_name`. The registration has the first brief
   in `text`. A handover has `direction` (`in` or `out`) and `other_agent`, the identity on the opposite
   side at that event. A failure can have a `reason`.
+- A later brief assigned to the lead has its own `dispatch.bound` event with `mission_id`, `task_id`
+  and `text`. Binding records the assignment even if delivery later fails. It does not confirm delivery.
+  A transition back to running (`mission.started` with `reason: new_task`) does not repeat the text.
+  Work given directly in the pane can also restart a Mission. That restart has no written brief and
+  omits `missing_brief`. An older transition without a linked binding has `missing_brief`. Unrecorded assignments
+  without such a transition cannot be recovered. Text output skips leading blank lines in a body.
+  JSON preserves them.
 - Each result on the brief has `kind: dispatch.completed`, `task_id`, the one-based `submission` number,
   `outcome` and the summary in `text`. A return (`dispatch.returned`) includes the reason in `text`.
   Acceptance (`dispatch.accepted`) and invalidation (`dispatch.voided`) identify the submission too.
-  The Mission's completion, closure and reopening have their own entries.
+  A cancellation (`dispatch.cancelled`) identifies the task and the actor who cancelled it. It applies
+  to the whole brief and has no submission number. Completion, closure and reopening have their own entries.
 - Questions and answers have `question_id`. The answer also has `reply_id`. Read each event's `text` on
   the history that owned it at the time, even after a change of parent.
 - An unavailable file gives `text_unavailable` instead of `text`. A record that did not retain the request,
-  failure reason or initial brief has `missing_request`, `missing_failure` or `missing_brief`, respectively.
+  failure reason or brief has `missing_request`, `missing_failure` or `missing_brief`, respectively.
 
 A handover can separate a result from its decision. The history shows each on the side that owned
 the Mission when it happened. If the record cannot establish ownership, the first unfiltered page
