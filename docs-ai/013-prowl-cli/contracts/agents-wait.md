@@ -87,8 +87,27 @@ Older responses may omit both. In that case check for a submission without
 a decision and verify the caller's role separately.
 
 A submitted read includes `submission`, `summary`, `outcome` and `facts`. Absent
-`head` or `changed_files` in facts means unknown. The changed file count includes
-untracked files. In a Mission, `facts.working` names the other members that worked at that moment, and
+`head` or `changed_files` in facts means unknown. `changed_files` counts the files with
+uncommitted changes, also untracked ones. It does not say how many files the work changed. The
+result of a Mission brief has the committed work in `facts.since_start` and `facts.since_last_result`:
+
+```json
+{
+  "start": "…", "end": "…", "commit_count": 1, "merge_count": 0, "file_count": 2, "added": 40, "removed": 5,
+  "commits": [{ "id": "…", "subject": "Add the parser" }],
+  "files": [{ "path": "App/Parser.swift", "added": 40, "removed": 5 }, { "path": "App/icon.png" }]
+}
+```
+
+- `since_start` starts at `worktree.start_commit` of the [Mission](mission.md). It is absent when the Mission has none.
+- `since_last_result` starts at the HEAD of the last result of the Mission, also of an earlier brief. It is absent for
+  the first result.
+- The totals count everything. `commits` (the oldest first) and `files` stop at 100. A binary file has no `added`
+  and no `removed`.
+- With `problem` there are no totals and no lists. `not_ancestor`: `start` is not in the history of `end`, for example
+  after a rebase. `unread`: Git failed or did not answer in one second.
+
+In a Mission, `facts.working` names the other members that worked at that moment, and
 `facts.open_work` lists the [open work](mission.md) of a forced report. Decisions return the read shape plus `replayed`. A settled task
 has `decision` equal to `accepted`, `cancelled` or `merged`. Only a [Mission brief](mission.md)
 can end with `merged`. The merge settled the reported revision without human acceptance.

@@ -54,7 +54,7 @@ public struct TaskGateReview: Codable, Sendable, Equatable {
   public static func version(_ sample: TaskFacts?) -> String {
     let head = sample?.head ?? "unknown commit"
     guard let count = sample?.changedFiles else { return head + " (unknown changes)" }
-    return count == 0 ? head : "\(head) (\(count) changed)"
+    return count == 0 ? head : "\(head) (\(count) uncommitted)"
   }
 
   public func headline(at current: TaskFacts?) -> String {

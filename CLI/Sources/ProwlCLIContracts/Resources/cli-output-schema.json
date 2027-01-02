@@ -4451,6 +4451,10 @@
             },
             "branch": {
               "type": "string"
+            },
+            "start_commit": {
+              "description": "HEAD before the lead started. Absent when Prowl could not read it, and for a Mission from before Prowl recorded it.",
+              "type": "string"
             }
           }
         },
@@ -4833,6 +4837,113 @@
             "$ref": "#/$defs/missionWarning"
           }
         }
+      }
+    },
+    "taskCommitRange": {
+      "description": "The committed work from start to end. With problem there are no lists and no totals.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "start",
+        "end"
+      ],
+      "properties": {
+        "start": {
+          "type": "string"
+        },
+        "end": {
+          "type": "string"
+        },
+        "problem": {
+          "description": "not_ancestor: start is not in the history of end, for example after a rebase. unread: Git failed or did not answer in time.",
+          "enum": [
+            "not_ancestor",
+            "unread"
+          ]
+        },
+        "commit_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "merge_count": {
+          "description": "A merge can bring commits and changes of a different branch into the range.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "file_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "added": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "removed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "commits": {
+          "description": "The oldest one is first. At most 100.",
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "subject"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "subject": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "files": {
+          "description": "At most 100. added and removed are absent for a binary file.",
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "added": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "removed": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      },
+      "if": {
+        "required": [
+          "problem"
+        ]
+      },
+      "else": {
+        "required": [
+          "commit_count",
+          "merge_count",
+          "file_count",
+          "added",
+          "removed",
+          "commits",
+          "files"
+        ]
       }
     },
     "missionOpenWork": {
@@ -9798,7 +9909,7 @@
           ]
         },
         "facts": {
-          "description": "Best-effort Git sample at submission. An omitted field is unknown. Only an explicit changed_files of 0 means no changes were detected.",
+          "description": "Best-effort Git sample at submission. An omitted field is unknown. changed_files counts the files with uncommitted changes, also untracked ones. Only an explicit 0 means that there were none. since_start and since_last_result are only in the result of a Mission brief.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -9818,6 +9929,12 @@
             },
             "open_work": {
               "$ref": "#/$defs/missionOpenWork"
+            },
+            "since_start": {
+              "$ref": "#/$defs/taskCommitRange"
+            },
+            "since_last_result": {
+              "$ref": "#/$defs/taskCommitRange"
             }
           }
         },

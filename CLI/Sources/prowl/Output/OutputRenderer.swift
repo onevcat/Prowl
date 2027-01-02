@@ -604,8 +604,11 @@ enum OutputRenderer {
     }
     if let n = task.submission {
       lines.append(
-        "HEAD: \(task.facts?.head ?? "unknown"), changed files: \(task.facts?.changedFiles.map(String.init) ?? "unknown")"
-      )
+        "HEAD: \(task.facts?.head ?? "unknown"), uncommitted files: "
+          + (task.facts?.changedFiles.map(String.init) ?? "unknown"))
+      if task.brief == true, let facts = task.facts {
+        lines += facts.committedWork(worktree: task.target.worktree.path)
+      }
       if let working = task.facts?.working, !working.isEmpty {
         lines.append("Members that worked at the submission: \(working.joined(separator: ", "))")
       }

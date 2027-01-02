@@ -65,6 +65,13 @@ nonisolated private struct AgentRecordBody: Codable {
   }
 }
 
+/// The store is not observable, and a resumed agent gets its new pane some time after that pane opens.
+@MainActor
+@Observable
+private final class AgentPaneChanges {
+  var count = 0
+}
+
 /// The data folder, not the socket, identifies the owner. Only the owner performs recovery.
 @MainActor
 final class CoordinationStore {
@@ -136,10 +143,18 @@ final class CoordinationStore {
   private var cancelledDispatches: Set<String> = []
   // Never reconstruct a live recipient from a pane saved by a previous process.
   private var inboxOwners: [UUID: String] = [:]
+  private let paneChanges = AgentPaneChanges()
 
   func locateInbox(agentID: String, at pane: UUID?) {
     inboxOwners = inboxOwners.filter { $0.value != agentID }
     if let pane { inboxOwners[pane] = agentID }
+    paneChanges.count += 1
+  }
+
+  /// The pane of the agent, or its last one. A view that reads it draws again when the agent gets a different pane.
+  func lastPane(of agentID: String) -> UUID? {
+    _ = paneChanges.count
+    return inboxPane(for: agentID) ?? (try? agent(id: agentID)).flatMap { UUID(uuidString: $0.lastPane) }
   }
 
   func inboxPane(for agentID: String) -> UUID? {
@@ -782,6 +797,7 @@ extension CoordinationStore {
       ).map { $0[0] }
       try event(newRuntime == nil ? "agent.resumed" : "agent.restarted", id: id, actor: actor, at: time)
     }
+    paneChanges.count += 1
     didResumeGiver(transferred, giver)
   }
 }

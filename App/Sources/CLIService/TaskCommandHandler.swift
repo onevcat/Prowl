@@ -34,6 +34,9 @@ final class TaskCommandHandler: CommandHandler {
   private let available: @MainActor (AgentDispatchBinding) -> Bool
   typealias ReadFacts = @MainActor (TabTarget, TaskFactReader.CanExtend?) async -> TaskFactReader.Reading
   private let facts: ReadFacts
+  typealias ReadWork =
+    @MainActor (MissionWorkReader.Request, @escaping MissionWorkReader.IsOpen) async -> MissionWorkReader.Work
+  private let work: ReadWork
   /// Nil when Prowl cannot read who runs the command.
   private let missionCaller: @MainActor (CLICommandContext) -> MissionCaller?
   /// The time of the text of the person that started the present turn of a pane, or that came in it.
@@ -48,6 +51,7 @@ final class TaskCommandHandler: CommandHandler {
     },
     available: @escaping @MainActor (AgentDispatchBinding) -> Bool = { _ in false },
     facts: @escaping ReadFacts = { _, _ in .init() },
+    work: @escaping ReadWork = { _, _ in .init() },
     flags: FeatureFlags = .init(environment: [:]),
     missionCaller: @escaping @MainActor (CLICommandContext) -> MissionCaller? = { _ in nil },
     personText: @escaping @MainActor (UUID) -> Date? = { _ in nil }
@@ -61,6 +65,7 @@ final class TaskCommandHandler: CommandHandler {
     self.moveTarget = moveTarget
     self.available = available
     self.facts = facts
+    self.work = work
     self.store = store
     self.resolveCaller = resolveCaller
   }
@@ -465,6 +470,7 @@ final class TaskCommandHandler: CommandHandler {
           canExtend = { [store, id = input.id] in store.canMeasureFacts(for: id) }
         }
         measured = await facts(binding.target, canExtend)
+        if isReport { await readWork(of: binding.task?.mission, task: input.id, into: &measured) }
       } else {
         TaskFactReader.log(.closing, elapsed: .zero)
       }
@@ -482,6 +488,15 @@ final class TaskCommandHandler: CommandHandler {
     var payload = DispatchCompleteCommandPayload(target: binding.target, receipt: receipt, replayed: result.replayed)
     payload.submission = result.snapshot.binding?.task?.number
     return payload
+  }
+
+  private func readWork(of mission: String?, task: String, into reading: inout TaskFactReader.Reading) async {
+    guard let mission, let tree = reading.worktree, let head = reading.facts.head,
+      let request = try? store.coordination?.workRequest(of: mission, in: tree, head: head)
+    else { return }
+    let work = await work(request) { [store] in store.canMeasureFacts(for: task) }
+    reading.facts.sinceStart = work.sinceStart
+    reading.facts.sinceLastResult = work.sinceLastResult
   }
 
   private func decide(

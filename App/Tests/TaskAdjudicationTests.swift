@@ -281,7 +281,7 @@ struct TaskAdjudicationTests {
     let result = outcome == .succeeded ? "success" : "failure"
     #expect(guidance.hasPrefix("Worker reports \(result) on task \(id). It awaits your decision.\n"))
     #expect(guidance.contains("assignment 7 and submission \(number)"))
-    let gitLine = "Git at submission: HEAD \(head), changed files in the whole checkout: 0."
+    let gitLine = "Git at submission: HEAD \(head). Uncommitted files in the whole checkout: 0."
     #expect(guidance.contains("\(gitLine)\nDecide yourself. Ask the user only if"))
     let version = "\(id) --assignment 7 --submission \(number)"
     var commands = ["prowl task read \(id) --json"]
@@ -299,7 +299,7 @@ struct TaskAdjudicationTests {
     TaskFacts(head: "", changedFiles: 1), TaskFacts(head: "abc", changedFiles: -1),
   ])
   func incompleteFactsKeepOriginalGuidance(_ facts: TaskFacts) {
-    let summary = "Git at submission: HEAD abc, changed files in the whole checkout: 0."
+    let summary = "Git at submission: HEAD abc. Uncommitted files in the whole checkout: 0."
     let answer = AgentDispatchBinding.Submission(assignment: 1, outcome: .succeeded, facts: facts, body: "answer")
     let text = TaskChange.submissionBody(
       id: "j0a23456789bc", submission: 1, returns: 0, answer: answer, summary: summary)
@@ -358,7 +358,7 @@ struct TaskAdjudicationTests {
     #expect(offered.count == 1)
     let first = try #require(offered.first)
     #expect(first.item.senderAgentID == "worker" && first.body.hasPrefix("Worker reports failure"))
-    #expect(first.body.contains("Git at submission: HEAD abc, changed files in the whole checkout: 1.\n"))
+    #expect(first.body.contains("Git at submission: HEAD abc. Uncommitted files in the whole checkout: 1.\n"))
     #expect(first.body.contains("Decide yourself"))
     #expect(try database.unreadInbox(for: "lead", forDelivery: true) == [first.item])
     let redo = TaskInput(action: .return, id: id, assignment: 1, submission: 1, reason: "redo")

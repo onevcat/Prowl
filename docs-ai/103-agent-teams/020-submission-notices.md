@@ -34,7 +34,7 @@ about reviewing an answer.
 ## Diagnosing missing facts
 
 The 220 ms budget and the stored facts are unchanged. Only a measured zero
-means Git found no changed files. An absent field is unknown.
+means Git found no uncommitted changes. An absent field is unknown.
 
 Look for `[TaskFacts]` in the Debug instance's `logs/app.log`. Each sample
 reports `elapsed_ms` and one result, without paths, object IDs or Git output.

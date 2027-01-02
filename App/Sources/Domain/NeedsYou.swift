@@ -45,6 +45,11 @@ nonisolated struct NeedsYouItem: Equatable, Identifiable, Sendable {
     return "\(id).\(task.assignment).\(task.submission ?? 0)"
   }
 
+  /// The pane that needs the person, or the one of the agent when that pane is closed.
+  @MainActor func pane(at pane: (UUID) -> AgentPane?, ofAgent agentPane: (String) -> AgentPane?) -> AgentPane? {
+    surfaceID.flatMap(pane) ?? agentID.flatMap(agentPane)
+  }
+
   var takesText: Bool {
     switch kind {
     case .question, .result: true

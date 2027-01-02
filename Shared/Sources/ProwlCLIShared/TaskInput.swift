@@ -103,7 +103,11 @@ public struct TaskInput: Codable, Sendable {
 
 public struct TaskFacts: Codable, Equatable, Sendable {
   public let head: String?
+  /// Files with changes that have no commit, also untracked ones, in the whole checkout.
   public let changedFiles: Int?
+  /// The committed work of the Mission. Only the result of a brief has these two.
+  public var sinceStart: TaskCommitRange?
+  public var sinceLastResult: TaskCommitRange?
   /// The members of the Mission that worked at the submission, without the holder. Nil outside a Mission.
   public var working: [String]?
   /// What was open when the lead forced its report.
@@ -112,6 +116,8 @@ public struct TaskFacts: Codable, Equatable, Sendable {
     case head, working
     case changedFiles = "changed_files"
     case openWork = "open_work"
+    case sinceStart = "since_start"
+    case sinceLastResult = "since_last_result"
   }
   public init(head: String? = nil, changedFiles: Int? = nil) {
     self.head = head

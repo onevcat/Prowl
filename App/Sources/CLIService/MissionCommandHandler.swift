@@ -348,7 +348,7 @@ final class MissionCommandHandler: CommandHandler {
       created: CoordinationStore.eventTime(mission.created),
       worktree: .init(
         id: mission.worktree.id, path: mission.worktree.path, root: mission.worktree.root,
-        branch: mission.worktree.branch),
+        branch: mission.worktree.branch, startCommit: mission.startCommit),
       parent: try .init(mission.parent, in: store),
       seats: mission.seats.map { .init(name: $0.name, profileID: $0.profileID, gate: mission.submitGates?[$0.name]) },
       members: members.map {
