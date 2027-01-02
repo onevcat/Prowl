@@ -27,6 +27,7 @@ final class MissionTeamFixture {
 
   let person = UUID()
   let clock = TestClock()
+  private let turnClock: any Clock<Duration>
   var currentFacts = TaskFacts()
   var samplesGit = true
   var duringSample: (TaskFactReader.CanExtend?) async -> Void = { _ in }
@@ -74,7 +75,8 @@ final class MissionTeamFixture {
 
   var openPanes: [UUID] { agents.map(\.pane) }
 
-  init(runtime: AgentProfileRuntime = .stub) throws {
+  init(runtime: AgentProfileRuntime = .stub, turnClock: (any Clock<Duration>)? = nil) throws {
+    self.turnClock = turnClock ?? clock
     profile = AgentProfile(name: "P", runtime: runtime)
     store = try CoordinationStore(baseDirectory: root)
     dispatches = AgentDispatchStore(coordination: store)
@@ -452,7 +454,7 @@ final class MissionTeamFixture {
         trustQuestion: { [unowned self] _, _ in trustQuestion },
         assign: { await dispatch.assign($0, issue: $1) },
         report: { try await taskHandler.report($0, pane: $1, isForced: $2) },
-        reachesOnlyProwl: { [unowned self] _ in reachesOnlyProwl }, closer: closer, clock: clock),
+        reachesOnlyProwl: { [unowned self] _ in reachesOnlyProwl }, closer: closer, clock: turnClock),
       sessions: .init(
         resume: { [unowned self] in
           _ = $2

@@ -1,4 +1,3 @@
-import Clocks
 import Foundation
 import ProwlCLIShared
 import Testing
@@ -73,7 +72,8 @@ private final class MissionTracePlayer {
   var unread: [String: [String]] = [:]
 
   init(role: String) throws {
-    team = try MissionTeamFixture()
+    // Turn waits count polls. A single TestClock advance can finish before the next sleep registers.
+    team = try MissionTeamFixture(turnClock: YieldingClock())
     parent = role == "person" ? team.person : try team.openAgent(role)
     team.store.memberActivity = { [weak self] in .init(isWorking: self?.working.contains($0) == true) }
   }
@@ -533,15 +533,10 @@ private final class MissionTracePlayer {
     return items[0]
   }
 
-  /// The time passes, so a report that waits for the end of a turn gets its answer.
   private func sendResult(force: Bool = false) async throws -> CommandResponse {
     let lead = try pane("lead")
-    let sent = Task {
-      await team.run(
-        .report(.init(kind: .result, outcome: .succeeded, summary: "Done", force: force)), from: lead)
-    }
-    await team.clock.advance(by: MissionOpenWork.turnTimeout)
-    return await sent.value
+    return await team.run(
+      .report(.init(kind: .result, outcome: .succeeded, summary: "Done", force: force)), from: lead)
   }
 
   private func expectOpenWork(_ names: ArraySlice<String>, _ response: CommandResponse) throws {
