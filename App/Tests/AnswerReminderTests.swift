@@ -47,7 +47,8 @@ struct AnswerReminderTests {
     state.surfaceAgentStates[lead]?.session = AgentSession(
       id: id, transcriptPath: nil, source: .processLog, confidence: .exact)
     state.surfaceAgentStates[lead]?.state = .idle
-    _ = manager.canReturnTask(to: .init(surfaceID: lead, target: TabTarget(from: fixture.target(lead)), evidenceEpoch: UUID()))
+    _ = manager.canReturnTask(
+      to: .init(surfaceID: lead, target: TabTarget(from: fixture.target(lead)), evidenceEpoch: UUID()))
   }
 
   private func show(_ next: AgentRawState, end: AgentTurnEnd = .finished) throws {
@@ -55,7 +56,9 @@ struct AnswerReminderTests {
     var new = previous
     new.state = next
     state.commitAgentState(new, previous: previous, surfaceID: lead, tabId: try #require(state.tabID(containing: lead)))
-    queue.targetChanged(lead.uuidString, state: next == .working ? .working : next == .blocked ? .blocked : .done) { end }
+    queue.targetChanged(lead.uuidString, state: next == .working ? .working : next == .blocked ? .blocked : .done) {
+      end
+    }
   }
 
   private func type(_ hasText: Bool = true) { state.notePersonSubmit(hadText: hasText, surfaceID: lead) }

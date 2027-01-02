@@ -128,13 +128,13 @@ The end of a Mission through the lead counts as seen, as an accept in the app do
 ## Tests
 
 `AnswerHandOverTests` and `AnswerReminderTests` have the line about a forgotten answer, with one test for each way to
-use old input again. `PersonDecisionTests` and `PersonAnswerTests` have the other rules, and `PaneTurnAuthorTests` and `MissionReminderTests`
-have the time of the text. The scenario `person-decides` uses real panes: the lead tries to accept its own result,
-also after a short turn that only a hook reports. The person returns it, and then accepts the next one. Before that,
-the lead tries to answer its own question, and then passes on the answer of the person. Then the person types four times
-about other things and the lead gets three lines, the lead passes an answer on in the turn of a line, it tries to do so
-after that turn, and the app has the answer first. At the end the person closes
-the Mission at once.
+use old input again. `PersonDecisionTests` and `PersonAnswerTests` have the other rules, and `PaneTurnAuthorTests` and
+`MissionReminderTests` have the time of the text. The scenario `person-decides` uses real panes: the lead tries to
+accept its own result, also after a short turn that only a hook reports. The person returns it, and then accepts the
+next one. Before that, the lead tries to answer its own question, and then passes on the answer of the person. Then the
+person types four times about other things and the lead gets three lines, the lead passes an answer on in the turn of a
+line, it tries to do so after that turn, and the app has the answer first. At the end the person closes the Mission at
+once.
 
 A walk with a real small model had these messages of the person: "looks fine, let me think" (no decision), a request for
 one more line (a return), "ok, accepted" (an accept), and the same words while the lead still worked (an accept).
