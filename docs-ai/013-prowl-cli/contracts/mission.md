@@ -154,7 +154,9 @@ With `--coordinator`, or one match by agent ID, the data has this form:
 
 Events appear in increasing sequence order. A pane actor has `actor_agent` with the identity recorded at the
 event. A person, including a person whose words came through a pane, has no such field. The optional
-`agent` on a lifecycle event describes the subject. Unknown identity fields stay absent.
+`agent` on a lifecycle event describes the subject. In both the index and the history, if the event lacks
+a name, `agent.name` uses the last name recorded for that agent ID before the event. The pane still
+comes from the event itself. Unknown identity fields stay absent.
 
 - A submitted request or retry has its own `text`. A manual coordinator has `no_request`.
 - A Mission event has `mission_id` and, when known, `mission_name`. The registration has the first brief

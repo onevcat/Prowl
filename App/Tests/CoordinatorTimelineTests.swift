@@ -113,6 +113,42 @@ struct CoordinatorTimelineTests {
     #expect(own.events?.filter { $0.noRequest == true }.count == 1)
   }
 
+  @Test func aRestartKeepsTheLastKnownAgentNameInTheIndexAndOnLaterPages() async throws {
+    let team = try MissionTeamFixture()
+    team.store.profileNameOfAgent = { _ in "First" }
+    let row = try await #require(team.coordinators).start(.init(text: "Request", profileID: team.profile.id.uuidString))
+    let pane = try #require(team.openPanes.last)
+    let id = try #require(team.agentID(pane))
+    team.store.profileNameOfAgent = { _ in "Latest" }
+    try team.startSession(in: pane)
+    let before = try team.store.lastEvent()
+
+    try team.restart()
+    team.store.profileNameOfAgent = { _ in "Current" }
+    let index = try await team.run(.timeline(.init()), from: team.person).get(MissionTimelinePayload.self)
+    let entry = try #require(index.coordinators?.first)
+    #expect(entry.lastEvent == "agent.gone")
+    #expect(entry.agent?.agentID == id)
+    #expect(entry.agent?.name == "Latest")
+
+    let page = try await team.run(.timeline(.init(coordinatorID: row.id, after: before)), from: team.person)
+      .get(MissionTimelinePayload.self)
+    let gone = try #require(page.events?.first)
+    #expect(gone.kind == "agent.gone")
+    #expect(gone.agent?.name == "Latest")
+    #expect(gone.agent?.paneID == pane.uuidString)
+
+    let resumed = try team.resumeOutside(id)
+    try team.restart()
+    let history = try await team.run(.timeline(.init(coordinatorID: row.id)), from: team.person)
+      .get(MissionTimelinePayload.self)
+    let events = try #require(history.events)
+    let exits = events.filter { $0.kind == "agent.gone" }
+    #expect(exits.compactMap { $0.agent?.name } == ["Latest", "Current"])
+    #expect(exits.compactMap { $0.agent?.paneID } == [pane.uuidString, resumed.uuidString])
+    #expect(events.first { $0.kind == "agent.started" }?.agent?.name == nil)
+  }
+
   @Test func answersStayUnreadAndTheActorSurvivesAChangeOfPane() async throws {
     let team = try MissionTeamFixture()
     let launcher = try #require(team.coordinators)

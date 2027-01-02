@@ -92,6 +92,29 @@ extension CoordinationStore {
     return count > 0 ? count : nil
   }
 
+  private typealias AgentNames = [String: (span: ClosedRange<Int>, name: String?)]
+
+  // Startup retires live agents before profile names are available. Only the name can come
+  // from an earlier event. The pane and the actor belong to the event itself.
+  private func named(
+    _ agent: AgentIdentity?, at sequence: Int, using names: inout AgentNames
+  ) throws -> AgentIdentity? {
+    guard let agent, let id = agent.agentID, (agent.name ?? "").isEmpty else { return agent }
+    if names[id]?.span.contains(sequence) != true {
+      let row = try database.run(
+        """
+        SELECT sequence, json_extract(detail, '$.name') FROM coordinator_events
+        WHERE agent_id = ? AND agent_id != '' AND sequence < CAST(? AS INTEGER)
+          AND json_extract(detail, '$.name') != ''
+        ORDER BY sequence DESC LIMIT 1
+        """, [id, String(sequence)]
+      ).first
+      let start = row.flatMap { Int($0[0]) } ?? 0
+      names[id] = (start...sequence, row?[1])
+    }
+    return AgentIdentity(agentID: id, paneID: agent.paneID, name: names[id]?.name)
+  }
+
   private func coordinatorIndex(for owner: String?, page: MissionTimelineInput) throws -> Timeline {
     let rows = try database.run(
       """
@@ -107,7 +130,7 @@ extension CoordinationStore {
         coalesce((SELECT r.detail FROM coordinator_events r JOIN events e USING(sequence)
           WHERE r.coordinator_id = b.coordinator_id AND
             (e.kind IN ('coordinator.registered','coordinator.retried') OR json_extract(r.detail,'$.noRequest') = 1)
-          ORDER BY r.sequence DESC LIMIT 1), '{}')
+          ORDER BY r.sequence DESC LIMIT 1), '{}'), b.last
       FROM bounds b JOIN events start ON start.sequence = b.first LEFT JOIN updated u USING(coordinator_id)
       JOIN events latest ON latest.sequence = max(b.last, coalesce(u.last, 0))
       JOIN coordinator_events h ON h.coordinator_id = b.coordinator_id AND h.sequence = b.last
@@ -115,17 +138,21 @@ extension CoordinationStore {
       ORDER BY b.first LIMIT CAST(?4 AS INTEGER)
       """, [page.agentID ?? owner ?? "", String(page.after), owner ?? "", String(page.limit + 1)])
     var entries: [Timeline.Coordinator] = []
+    var names = AgentNames()
     var bytes = 0
     for row in rows.prefix(page.limit) {
-      guard let first = Int(row[1]), let time = Double(row[2]) else { throw Failure.invalidRecord }
+      guard let first = Int(row[1]), let time = Double(row[2]), let last = Int(row[7]) else {
+        throw Failure.invalidRecord
+      }
       let detail = try JSONDecoder().decode(CoordinatorEventDetail.self, from: Data(row[5].utf8))
       let preview = try requestPreview(row[6])
       bytes += preview.utf8.count
       if bytes > WorkflowSizeLimits.contentPage && !entries.isEmpty { break }
+      let agent = try named(detail.identity(row[4]), at: last, using: &names)
       entries.append(
         Timeline.Coordinator(
           coordinatorID: row[0], sequence: first, time: Self.eventTime(Date(timeIntervalSinceReferenceDate: time)),
-          agent: detail.identity(row[4]), lastEvent: row[3], requestPreview: preview))
+          agent: agent, lastEvent: row[3], requestPreview: preview))
     }
     let missing = owner == nil && page.agentID == nil && page.after == 0 ? try missingOwners() : nil
     return Timeline(
@@ -180,6 +207,13 @@ extension CoordinationStore {
       bytes += event.text?.utf8.count ?? 0
       if bytes > WorkflowSizeLimits.contentPage && !events.isEmpty { break }
       events.append(event)
+    }
+    // Walk backwards so a single indexed lookup covers a whole run of unnamed events,
+    // including a page of migrated rows with no earlier name at all.
+    var names = AgentNames()
+    for index in events.indices.reversed() {
+      let event = events[index]
+      events[index].agent = try named(event.agent, at: event.sequence, using: &names)
     }
     return Timeline(coordinatorID: id, events: events, next: events.count < rows.count ? events.last?.sequence : nil)
   }
