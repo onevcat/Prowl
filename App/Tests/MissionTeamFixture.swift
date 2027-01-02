@@ -42,6 +42,8 @@ final class MissionTeamFixture {
   private(set) var resumedCoordinators: [String] = []
   /// Holds each preparation until `finishPreparation`.
   var holdsPreparations = false
+  /// Remaining panes after the launcher closes the failed coordinator.
+  private(set) var coordinatorCloses: [[UUID]] = []
   /// Each preparation answers as for a Codex whose sandbox lets only the socket of Prowl through.
   var reachesOnlyProwl = false
   private var preparations: [CheckedContinuation<Bool, Never>] = []
@@ -377,7 +379,11 @@ final class MissionTeamFixture {
       store: store, pendingWrites: dispatches.pendingWrites,
       environment: .init(
         profiles: { [unowned self] in [profile] + otherProfiles }, folder: { [unowned self] in target(worktrees[0]) },
-        launch: launchEnvironment(), closePane: { [unowned self] in close($0) },
+        launch: launchEnvironment(),
+        closePane: { [unowned self] pane in
+          close(pane)
+          coordinatorCloses.append(openPanes)
+        },
         isResuming: { [unowned self] in isResuming($0) }))
   }
 

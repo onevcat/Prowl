@@ -462,12 +462,15 @@ struct NewMissionFeatureTests {
   @Test func aRetryHasTheTextOfItsRowAndLeavesTheDraft() async {
     setProfiles([Self.claude])
     let ids = LockIsolated<[String?]>([])
+    let old = UUID()
+    let closed = LockIsolated<[UUID]>([])
     let store = makeStore(coordinators: [Self.coordinator(actions: [.retry, .remove])]) {
       $0.newMissionRequest = { _ in .init(text: "Old text", profileID: "", repositories: nil) }
       $0.startCoordinator = { _, id in
         ids.withValue { $0.append(id) }
-        return .saved { nil }
+        return .saved(replacing: old) { nil }
       }
+      $0.closeReplacedPane = { id in closed.withValue { $0.append(id) } }
     }
     await store.send(.newMissionOffered([], nil, retrying: nil))
     await store.send(.newMission(.presented(.binding(.set(\.text, "Draft")))))
@@ -484,6 +487,8 @@ struct NewMissionFeatureTests {
     #expect(store.state.newMission?.text == "New text")
     await store.send(.newMission(.presented(.startTapped)))
     await store.receive(\.newMissionSaved)
+    await store.finish()
+    #expect(closed.value == [old])
     #expect(ids.value == ["c"] && store.state.newMissionDraft == "Draft" && store.state.retryDrafts.isEmpty)
     // The text goes away with its row.
     await store.send(.newMissionOffered([], nil, retrying: "c"))
@@ -592,6 +597,46 @@ struct NewMissionFeatureTests {
     await store.receive(\.newMissionPlaceRead)
     await store.finish()
     #expect(focused.value == (movedAway ? [] : [Self.pane.surfaceID]))
+  }
+
+  @Test(arguments: [true, false])
+  func aRetryClosesTheOldPaneAfterRevealingTheNewOneUnlessThePersonMoved(movedAway: Bool) async {
+    setProfiles([Self.claude])
+    let old = UUID()
+    let surface = LockIsolated(old)
+    let actions = LockIsolated<[UUID]>([])
+    let launch = AsyncStream<Void>.makeStream()
+    let request = NewMissionRequest(text: "Fix it", profileID: Self.claude.id.uuidString)
+    var state = RepositoriesFeature.State()
+    state.selection = .canvas
+    state.missions.newMission = .init(repositories: [], retrying: "c", request)
+    let store = TestStore(initialState: state) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.continuousClock = ImmediateClock()
+      $0[TerminalClient.self].startCoordinator = { _, _ in
+        .saved(replacing: old) {
+          for await _ in launch.stream { break }
+          return Self.pane
+        }
+      }
+      $0[TerminalClient.self].canvasFocusedWorktreeID = { "/w" }
+      $0[TerminalClient.self].selectedSurfaceID = { _ in surface.value }
+      $0[TerminalClient.self].focusSurface = { _, id in
+        actions.withValue { $0.append(id) }
+        return true
+      }
+      $0[TerminalClient.self].closeReplacedPane = { id in actions.withValue { $0.append(id) } }
+    }
+    store.exhaustivity = .off
+    await store.send(.missions(.newMission(.presented(.startTapped))))
+    await store.receive(\.newMissionPlaceRead)
+    #expect(actions.value.isEmpty)
+    if movedAway { surface.setValue(UUID()) }
+    launch.continuation.yield()
+    await store.receive(\.newMissionPlaceRead)
+    await store.finish()
+    #expect(actions.value == (movedAway ? [old] : [Self.pane.surfaceID, old]))
   }
 
   @Test func onlyTheLastOfTwoStartsOpensItsPane() async {

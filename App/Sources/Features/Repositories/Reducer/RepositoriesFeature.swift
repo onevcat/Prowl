@@ -663,7 +663,7 @@ struct RepositoriesFeature {
     case missions(SidebarMissionsFeature.Action)
     case showPane(AgentPane)
     /// A coordinator starts, or its pane opened.
-    case newMissionPlaceRead(NewMissionOrigin, pane: AgentPane?)
+    case newMissionPlaceRead(NewMissionOrigin, pane: AgentPane?, replacing: UUID? = nil)
     case task
     case repositorySnapshotLoaded([Repository]?)
     case setOpenPanelPresented(Bool)

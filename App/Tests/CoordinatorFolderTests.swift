@@ -262,6 +262,56 @@ struct CoordinatorFolderTests {
     else { return #expect(Bool(false), "a worktree is not opened as a worktree") }
   }
 
+  @Test(.dependencies, arguments: [true, false], [true, false])
+  func retryKeepsTheFolderSelectedUntilTheReplacementIsReady(hasProject: Bool, succeeds: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let launcher = try #require(team.coordinators)
+    let request = NewMissionRequest(text: "Retry", profileID: team.profile.id.uuidString)
+    let id = try await launcher.start(request).id
+    let old = try #require(team.openPanes.first)
+    team.endAgent(in: old)
+
+    var state = makeState(hasProject ? [project, folder] : [folder])
+    state.selection = .repository(folder.id)
+    state.openedWorktreeIDs = hasProject ? [project.id, folder.id] : [folder.id]
+    let store = TestStore(initialState: AppFeature.State(repositories: state, settings: .init())) {
+      AppFeature()
+    } withDependencies: {
+      $0.worktreeInfoWatcher.send = { _ in }
+    }
+    if !succeeds { store.exhaustivity = .off }
+    team.holdsPreparations = true
+    if !succeeds { team.fault = .noRecord }
+    let retry = Task { try await launcher.retry(id) }
+    for _ in 0..<1_000 where !team.isPreparing { await Task.yield() }
+    try #require(team.isPreparing)
+    #expect(team.openPanes == [old])
+    #expect(team.coordinatorCloses.isEmpty)
+    team.finishPreparation(succeeds: true)
+    let next = try await retry.value
+
+    // Deliver the actual count at close, even if a new tab has appeared since.
+    #expect(team.coordinatorCloses == [team.openPanes])
+    for remaining in team.coordinatorCloses {
+      await store.send(.terminalEvent(.tabClosed(worktreeID: folder.id, remainingTabs: remaining.count)))
+    }
+    if !succeeds {
+      await store.receive(\.repositories.markWorktreeClosed)
+      if hasProject { await store.receive(\.repositories.selectRepository) }
+    }
+    await store.finish()
+    #expect(try team.store.coordinator(id: id) == next)
+    if succeeds {
+      #expect(team.openPanes.count == 1 && !team.openPanes.contains(old))
+      #expect(store.state.repositories.selectedRepositoryID == folder.id)
+      #expect(store.state.repositories.openedWorktreeIDs.contains(folder.id))
+    } else {
+      #expect(team.openPanes.isEmpty)
+      #expect(next.state == .interrupted && next.failure != nil && next.request == request)
+      #expect(store.state.repositories.selectedRepositoryID == (hasProject ? project.id : nil))
+    }
+  }
+
   /// A shell sets its folder as the title at its prompt.
   @Test func aTabDoesNotShowThePathOfTheFolder() throws {
     let worktree = try #require(folder.terminalWorktree)

@@ -43,18 +43,7 @@ extension SidebarMissionsFeature {
 
     case .newMission(.presented(.delegate(.start(let request, let retryID)))):
       state.newMissionStart += 1
-      return .run { [start = state.newMissionStart, clock] send in
-        async let shown: Void? = Self.showForm(clock)
-        switch await terminalClient.startCoordinator(request, retryID) {
-        case .refused(let message, let needsProfile):
-          await send(.newMission(.presented(.refused(message, needsProfile: needsProfile))))
-        case .saved(let launch):
-          _ = await shown
-          await send(.newMissionSaved(request, retrying: retryID, start: start))
-          guard let pane = await launch() else { return }
-          await send(.delegate(.newMissionOpened(pane, start: start)))
-        }
-      }
+      return startCoordinator(request, retrying: retryID, start: state.newMissionStart)
 
     case .newMissionSaved(let request, let retryID, let start):
       state.newMission = nil
@@ -64,6 +53,24 @@ extension SidebarMissionsFeature {
 
     default:
       return reduceNewLead(&state, action)
+    }
+  }
+
+  private func startCoordinator(_ request: NewMissionRequest, retrying retryID: String?, start: Int) -> Effect<Action> {
+    .run { [clock] send in
+      async let shown: Void? = Self.showForm(clock)
+      switch await terminalClient.startCoordinator(request, retryID) {
+      case .refused(let message, let needsProfile):
+        await send(.newMission(.presented(.refused(message, needsProfile: needsProfile))))
+      case .saved(let replacing, let launch):
+        _ = await shown
+        await send(.newMissionSaved(request, retrying: retryID, start: start))
+        guard let pane = await launch() else {
+          if let replacing { await terminalClient.closeReplacedPane(replacing) }
+          return
+        }
+        await send(.delegate(.newMissionOpened(pane, start: start, replacing: replacing)))
+      }
     }
   }
 

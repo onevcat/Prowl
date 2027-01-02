@@ -1208,7 +1208,9 @@ neighboring open project if there is one. With no projects, you return to **Open
 repository or folder**.
 
 In **Options**, choose the coordinator’s Agent Profile and the repositories its Missions
-can use. If the start fails, the row keeps your text for **Edit and Retry**.
+can use. If the start fails, the row keeps your text for **Edit and Retry**. Prowl keeps
+the failed pane open until its replacement is ready or the retry fails. If you switch
+projects while the new coordinator starts, Prowl leaves you in the project you chose.
 
 To start one team yourself, use a pane in its worktree and an Agent Profile for each seat. For example,
 if you have a profile called `Developer`, run:

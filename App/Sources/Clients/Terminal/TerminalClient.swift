@@ -66,6 +66,7 @@ struct TerminalClient {
   var startCoordinator: @MainActor @Sendable (NewMissionRequest, _ retrying: String?) -> NewMissionStart = { _, _ in
     .refused(NeedsYouFailure.other.message)
   }
+  var closeReplacedPane: @MainActor @Sendable (UUID) -> Void = { _ in }
   /// Starts one Mission of the person, without a coordinator.
   var startMission: @MainActor @Sendable (NewMissionLead) async -> NewMissionLeadStart = { _ in
     .refused(NeedsYouFailure.other.message)

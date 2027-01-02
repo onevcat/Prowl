@@ -30,26 +30,34 @@ final class CoordinatorLauncher {
     self.environment = environment
   }
 
+  /// The failed pane belongs to this launch, not to the new agent recorded in the same row.
+  struct Saved {
+    let row: NewMissionCoordinator
+    let replacing: UUID?
+  }
+
   /// Throws only when it saved nothing. Each later problem is in the result, and its row can start again.
   func start(_ request: NewMissionRequest, inBackground: Bool = false) async throws -> NewMissionCoordinator {
-    await launch(try save(request), inBackground: inBackground)
+    await launch(try save(request).row, inBackground: inBackground)
   }
 
   /// Starts a new agent for a row whose start failed, and closes the pane of the failed one.
   func retry(
     _ id: String, with request: NewMissionRequest? = nil, inBackground: Bool = false
   ) async throws -> NewMissionCoordinator {
-    await launch(try save(request ?? store.coordinator(id: id).request, retrying: id), inBackground: inBackground)
+    let saved = try save(request ?? store.coordinator(id: id).request, retrying: id)
+    let started = await launch(saved.row, inBackground: inBackground)
+    if let pane = saved.replacing { environment.closePane(pane) }
+    return started
   }
 
-  /// The first step of a start. The caller must launch the result.
-  func save(_ request: NewMissionRequest, retrying id: String? = nil) throws -> NewMissionCoordinator {
+  /// Closing the last tab would select another project. The caller closes it after switching to the new pane,
+  /// or after the launch fails.
+  func save(_ request: NewMissionRequest, retrying id: String? = nil) throws -> Saved {
     _ = try check(request)
-    guard let id else { return try store.registerCoordinator(request) }
+    guard let id else { return Saved(row: try store.registerCoordinator(request), replacing: nil) }
     let pane = try pane(of: store.coordinator(id: id))
-    let coordinator = try store.retryCoordinator(id, with: request)
-    if let pane { environment.closePane(pane) }
-    return coordinator
+    return Saved(row: try store.retryCoordinator(id, with: request), replacing: pane)
   }
 
   /// The full text for the form of a retry. The list has only its first line.

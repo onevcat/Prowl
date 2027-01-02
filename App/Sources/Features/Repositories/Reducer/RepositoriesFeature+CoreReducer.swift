@@ -71,21 +71,22 @@ extension RepositoriesFeature {
         await send(.newMissionPlaceRead(.init(start: start, place: await place(selection, worktreeID)), pane: nil))
       }
 
-    case .missions(.delegate(.newMissionOpened(let pane, let start))):
+    case .missions(.delegate(.newMissionOpened(let pane, let start, let replacing))):
       return .run { [selection = state.selection, worktreeID = state.selectedTerminalWorktree?.id] send in
-        await send(.newMissionPlaceRead(.init(start: start, place: await place(selection, worktreeID)), pane: pane))
+        let origin = NewMissionOrigin(start: start, place: await place(selection, worktreeID))
+        await send(.newMissionPlaceRead(origin, pane: pane, replacing: replacing))
       }
 
-    case .newMissionPlaceRead(let origin, let pane):
-      // The person started one more while the agent started.
-      guard origin.start == state.missions.newMissionStart else { return .none }
+    case .newMissionPlaceRead(let origin, let pane, let replacing):
+      let isLatest = origin.start == state.missions.newMissionStart
       guard let pane else {
-        state.newMissionOrigin = origin
+        if isLatest { state.newMissionOrigin = origin }
         return .none
       }
-      // The person selected something different.
-      guard state.newMissionOrigin == origin else { return .none }
-      return showPane(pane, state: &state)
+      // A later start or a change of selection skips the reveal, but the failed pane still has to close.
+      let reveal = isLatest && state.newMissionOrigin == origin ? showPane(pane, state: &state) : Effect<Action>.none
+      guard let replacing else { return reveal }
+      return .concatenate(reveal, .run { _ in await terminalClient.closeReplacedPane(replacing) })
 
     case .activeAgents(.markAsReadTapped(let id)):
       guard let entry = state.activeAgents.entries[id: id] else { return .none }

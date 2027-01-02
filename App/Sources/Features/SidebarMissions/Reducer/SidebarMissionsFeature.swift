@@ -178,7 +178,7 @@ struct SidebarMissionsFeature {
     /// The form needs the repositories, which this feature does not have.
     case newMissionRequested(retrying: MissionCoordinator.ID?)
     case newMissionSaved(start: Int)
-    case newMissionOpened(AgentPane, start: Int)
+    case newMissionOpened(AgentPane, start: Int, replacing: UUID? = nil)
     case openProfileSettings
   }
 
