@@ -116,7 +116,6 @@ final class WorktreeTerminalManager {
     agentRecords.tasks = agentDispatchStore
     heldMessages.awaitingRecovery = { [weak agentRecords] in agentRecords?.awaitingRecovery(in: $0) == true }
     heldMessages.isResuming = { [weak agentRecords] in agentRecords?.isResuming($0) == true }
-    heldMessages.answers = answerInput()
     agentRecords.rosterAgent = { [weak agentObservationStore] in
       agentObservationStore?.snapshot(surfaceID: $0)?.agent?.agent
     }
@@ -135,6 +134,7 @@ final class WorktreeTerminalManager {
     self.hookResourcesProvider = hookResourcesProvider
     self.forwardingRecordBaseDirectory = forwardingRecordBaseDirectory
     agentRecords.agentReturned = { [weak self] in self?.agentReturned($0, to: $1) }
+    heldMessages.answers = answerInput()
     agentRecords.hasForegroundJob = { [weak self] pane, caller in
       guard let bridge = self?.states.values.lazy.compactMap({ $0.surfaceView(for: pane)?.bridge }).first,
         let group = bridge.foregroundProcessGroupID()

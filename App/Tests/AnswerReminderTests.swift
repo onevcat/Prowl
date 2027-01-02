@@ -1,4 +1,5 @@
 import Clocks
+import ConcurrencyExtras
 import Foundation
 import ProwlCLIShared
 import Testing
@@ -18,6 +19,9 @@ struct AnswerReminderTests {
     (leadID, lead) = try fixture.launch(process: getpid())
     try AgentRecordTests.makeLead(in: fixture, pane: lead, agentID: leadID)
     setSession("S1")
+    // The surface has no screen, so the manager cannot read the composer and takes each end as interrupted. `show`
+    // gives the end.
+    state.onAgentEntryChanged = { _ in }
     typesLines()
   }
 
@@ -31,7 +35,8 @@ struct AnswerReminderTests {
   private func typesLines(_ result: HeldMessageQueue.Attempt = .delivered) {
     queue.attempt = { [typed, queue, state, lead] message in
       guard result == .delivered else { return result }
-      typed.withValue { $0.append(message.text) }
+      let text = message.text
+      typed.withValue { $0.append(text) }
       state.noteDelivery(surfaceID: lead)
       queue.paste(for: message).didSubmit()
       return result
