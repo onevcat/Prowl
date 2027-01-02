@@ -18,7 +18,8 @@ nonisolated enum CoordinatorCard {
         + "Missions, and let their teams do the work.",
       "1. Repositories: run `prowl worktree list` first and choose from it where the work starts. Do not search the "
         + "disk. Never change a main checkout directly. If you cannot tell which repository is meant, ask the person "
-        + "before you start, by rule 4.",
+        + "before you start, by rule 4. If the list is empty, ask the person by rule 4 to use the folder button "
+        + "with a plus sign in the Prowl toolbar to add the repository and tell you when it is ready.",
     ]
     if let repositories {
       lines.append(

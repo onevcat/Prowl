@@ -32,6 +32,7 @@ struct CoordinatorLauncherTests {
     #expect(launch.gitWorktreePath == nil)
     let text = try #require(launch.firstText)
     #expect(text.hasPrefix("You are the coordinator") && text.contains("the request below"))
+    #expect(text.contains("If the list is empty") && text.contains("folder button with a plus sign"))
     #expect(text.hasSuffix("\n---\nFix the bug\nin two places"))
     #expect(!text.contains("permits only") && !text.contains("no network"))
   }

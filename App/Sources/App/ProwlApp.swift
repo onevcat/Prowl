@@ -883,7 +883,12 @@ struct ProwlApp: App {
 
   private static func coordinatorFolder(appStore: StoreOf<AppFeature>) async throws -> TabResolvedTarget {
     let folder = ProwlPaths.coordinatorDirectory
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    do {
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    } catch {
+      throw CommandFailure(
+        CLIErrorCode.createFailed, "Cannot create the coordinator folder. \(error.localizedDescription)")
+    }
     func target() -> TabResolvedTarget? {
       let contexts = ListRuntimeSnapshotBuilder.orderedWorktreeContexts(from: appStore.state.repositories)
       return try? resolveCLITabCreationTarget(Repository.coordinatorFolder.id, worktrees: contexts).get()

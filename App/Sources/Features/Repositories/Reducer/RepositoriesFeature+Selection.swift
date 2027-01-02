@@ -58,14 +58,14 @@ func isSelectionValid(
 
 /// Choose the next book to open after `worktreeID`'s book is retired.
 /// Prefer the book immediately *after* the closed one in Shelf order;
-/// fall back to the one immediately *before* it; return `nil` when
-/// Shelf is inactive, when the closed book isn't the currently open
-/// one, or when no other books remain.
+/// fall back to the one immediately *before* it. In Normal view only
+/// the coordinator folder needs a replacement: New Tab must not offer a
+/// shell in Prowl's folder after its last coordinator tab closes.
 func replacementBookAfterClosing(
   worktreeID: Worktree.ID,
   state: RepositoriesFeature.State
 ) -> ShelfBook? {
-  guard state.isShelfActive,
+  guard state.isShelfActive || Repository.isCoordinatorFolder(worktreeID),
     state.selectedTerminalWorktree?.id == worktreeID
   else { return nil }
   let books = state.orderedShelfBooks()

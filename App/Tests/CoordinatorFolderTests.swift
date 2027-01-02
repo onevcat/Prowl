@@ -47,6 +47,45 @@ struct CoordinatorFolderTests {
     #expect(loaded.isEmpty)
   }
 
+  @Test(.dependencies) func theFirstCoordinatorCanStartWithoutProjects() async throws {
+    let exists = LockIsolated(false)
+    let loads = LockIsolated(0)
+    let store = TestStore(initialState: RepositoriesFeature.State()) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.coordinatorFolder = CoordinatorFolderClient(exists: { exists.value })
+      $0.repositoryPersistence.loadRepositoryEntries = {
+        loads.withValue { $0 += 1 }
+        return []
+      }
+    }
+    store.exhaustivity = .off
+    await store.send(.loadPersistedRepositories)
+    await store.receive(\.repositoriesLoaded)
+    #expect(store.state.isInitialLoadComplete)
+    #expect(store.state.repositories.isEmpty)
+
+    await store.send(.reloadRepositories(animated: false))
+    await store.finish()
+    #expect(loads.value == 1)
+
+    exists.setValue(true)
+    await store.send(.reloadRepositories(animated: false))
+    await store.receive(\.repositoriesLoaded)
+    await store.finish()
+    let contexts = ListRuntimeSnapshotBuilder.orderedWorktreeContexts(from: store.state)
+    let target = try ProwlApp.resolveCLITabCreationTarget(folder.id, worktrees: contexts).get()
+    #expect(target.worktreeID == folder.id)
+    #expect(store.state.repositoryRoots.isEmpty)
+    #expect(store.state.listedRepositories.isEmpty)
+    #expect(!store.state.canEnterShelf)
+
+    await store.send(.reloadRepositories(animated: false))
+    await store.finish()
+    #expect(loads.value == 2)
+    #expect(store.state.repositories.ids == [folder.id])
+  }
+
   @Test(.dependencies) func anEntryThatAPersonAddedByHandIsNotShown() {
     let entries = [
       PersistedRepositoryEntry(path: folder.id, kind: .git),
@@ -158,6 +197,54 @@ struct CoordinatorFolderTests {
     #expect(store.state.orderedShelfBooks().map(\.id) == [project.id])
     #expect(store.state.openShelfBookID == project.id)
     await store.finish()
+  }
+
+  @Test(.dependencies, arguments: [true, false])
+  func closingTheOnlyOpenCoordinatorBookClearsTheTerminalTarget(hasProject: Bool) async {
+    var state = makeState(hasProject ? [project, folder] : [folder])
+    state.selection = .repository(folder.id)
+    state.openedWorktreeIDs = [folder.id]
+    state.pendingTerminalFocusWorktreeIDs = [folder.id]
+    let store = TestStore(initialState: state) { RepositoriesFeature() }
+
+    await store.send(.markWorktreeClosed(folder.id)) {
+      $0.openedWorktreeIDs = []
+      $0.pendingTerminalFocusWorktreeIDs = []
+      $0.selection = nil
+    }
+    await store.receive(\.delegate.selectedWorktreeChanged)
+    #expect(store.state.actionTargetTerminalWorktree(explicitTargetID: nil) == nil)
+    #expect(store.state.repositories[id: folder.id] == folder)
+  }
+
+  @Test(.dependencies) func closingTheLastCoordinatorTabReturnsToAnOpenProjectInNormalView() async {
+    var state = makeState([project, folder])
+    state.selection = .repository(folder.id)
+    state.openedWorktreeIDs = [project.id, folder.id]
+    state.pendingTerminalFocusWorktreeIDs = [folder.id]
+    let store = TestStore(initialState: state) { RepositoriesFeature() }
+
+    await store.send(.markWorktreeClosed(folder.id)) {
+      $0.openedWorktreeIDs = [project.id]
+      $0.pendingTerminalFocusWorktreeIDs = []
+    }
+    await store.receive(\.selectRepository) {
+      $0.selection = .repository(project.id)
+    }
+    await store.receive(\.delegate.selectedWorktreeChanged)
+    #expect(store.state.actionTargetTerminalWorktree(explicitTargetID: nil)?.id == project.id)
+    #expect(!store.state.isShelfActive)
+  }
+
+  @Test(.dependencies) func closingABackgroundCoordinatorLeavesTheCurrentSelectionAlone() async {
+    var state = makeState([project, folder])
+    state.selection = .repository(project.id)
+    state.openedWorktreeIDs = [project.id, folder.id]
+    let store = TestStore(initialState: state) { RepositoriesFeature() }
+
+    await store.send(.markWorktreeClosed(folder.id)) {
+      $0.openedWorktreeIDs = [project.id]
+    }
   }
 
   /// A selected worktree with the ID of a plain folder shows no terminal.
