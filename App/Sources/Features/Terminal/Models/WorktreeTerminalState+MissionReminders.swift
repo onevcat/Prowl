@@ -72,9 +72,16 @@ extension WorktreeTerminalState {
   }
 
   /// Prowl pressed Enter for the line about these questions, so this is after `noteDelivery`.
-  func noteAnswerReminder(of questions: [String], surfaceID: UUID) {
+  func noteAnswerReminder(_ reminder: AnswerReminder, surfaceID: UUID) {
     turnAuthors[surfaceID]?.endText()
-    answerHandOvers[surfaceID, default: .init()].reminded(of: Set(questions))
+    answerHandOvers[surfaceID]?.reminded(of: Set(reminder.questions), text: reminder.textTime)
+  }
+
+  /// The hook of a runtime that names its turns reported the end of a new one.
+  func noteHookTurnEnd(startedAt: Date, surfaceID: UUID) {
+    turnAuthors[surfaceID]?.hookEndedTurn(startedAt: startedAt)
+    answerHandOvers[surfaceID]?.hookEndedTurn(
+      startedAt: startedAt, isTextOver: turnAuthors[surfaceID]?.textTime == nil)
   }
 
   private func isAgentResting(_ surfaceID: UUID) -> Bool {

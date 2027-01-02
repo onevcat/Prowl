@@ -570,6 +570,23 @@ struct NewMissionFeatureTests {
     #expect(store.state.failures.isEmpty && store.state.recovering.isEmpty)
   }
 
+  /// Remove is still in the row, so its reason must stay when an undo brings the agent back.
+  @Test func theRefusalOfRemoveStaysWhenTheAgentIsBack() async {
+    let gone = Self.coordinator(.gone, actions: [.resume(agentID: "agent"), .remove])
+    let back = Self.coordinator(.waiting, actions: [.remove])
+    let store = makeStore(coordinators: [gone]) {
+      $0.resumeAgent = { _ in .other }
+      $0.removeCoordinator = { _ in "A Mission is open" }
+    }
+    await store.send(.coordinatorActTapped("c", .resume(agentID: "agent")))
+    await store.receive(\.coordinatorActFinished)
+    await store.send(.coordinatorActTapped("c", .remove))
+    await store.send(.removal(.presented(.confirmed("c"))))
+    await store.receive(\.coordinatorActFinished)
+    await store.send(.rowsChanged([], coordinators: [back]))
+    #expect(store.state.failures == ["c": "A Mission is open"])
+  }
+
   @Test(arguments: [nil, AgentResumeFailure.other])
   func aResumeOpensItsNewPaneAsAStartDoes(failure: AgentResumeFailure?) async {
     let store = makeStore(coordinators: [Self.coordinator(.gone, actions: [.resume(agentID: "agent")])]) {
@@ -585,6 +602,7 @@ struct NewMissionFeatureTests {
     await store.receive(\.coordinatorActFinished) {
       $0.recovering = []
       $0.failures["c"] = failure?.coordinatorMessage
+      if failure != nil { $0.resumeFailures = ["c"] }
     }
     if failure == nil { await store.receive(\.delegate.newMissionOpened) }
     await store.finish()

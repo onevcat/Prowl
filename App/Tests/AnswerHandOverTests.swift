@@ -12,7 +12,7 @@ struct AnswerHandOverTests {
     state.personSubmitted(textTime: now)
     _ = state.takeText()
     state.delivered()
-    state.reminded(of: ["q"], at: now)
+    state.reminded(of: ["q"], text: now, at: now)
     return state
   }
 
@@ -21,7 +21,7 @@ struct AnswerHandOverTests {
     #expect(state.takeText() == nil)
     state.personSubmitted(textTime: now)
     state.turnStarted(isTextOver: false)
-    state.turnEnded()
+    state.turnEnded(isTextOver: true)
     #expect(state.takeText() == now && state.takeText() == nil)
     #expect(state.isQueued(now) && !state.permits("q"))
   }
@@ -40,16 +40,16 @@ struct AnswerHandOverTests {
     #expect(state.takeText(hookStartedAt: now - 1) == nil && state.takeText(hookStartedAt: now) == nil)
     #expect(state.takeText(hookStartedAt: now + 1) == now)
     state = reminded()
-    state.hookEndedTurn(startedAt: now - 1)
+    state.hookEndedTurn(startedAt: now - 1, isTextOver: true)
     #expect(state.permits("q"))
-    state.hookEndedTurn(startedAt: now + 1)
+    state.hookEndedTurn(startedAt: now + 1, isTextOver: true)
     #expect(!state.permits("q"))
   }
 
   @Test func onlyTheTurnOfTheLineHasTheChance() {
     #expect(reminded().permits("q") && !reminded().permits("other"))
     let ends: [(inout AnswerHandOver) -> Void] = [
-      { $0.turnEnded() }, { $0.delivered() }, { $0.personSubmitted(textTime: nil) },
+      { $0.turnEnded(isTextOver: true) }, { $0.delivered() }, { $0.personSubmitted(textTime: nil) },
       { $0.personSubmitted(textTime: .now) },
     ]
     for end in ends {
@@ -67,10 +67,22 @@ struct AnswerHandOverTests {
     _ = state.takeText()
     state.delivered()
     state.turnStarted(isTextOver: true)
-    state.turnEnded()
+    state.turnEnded(isTextOver: true)
     #expect(state.isQueued(now))
     state.personSubmitted(textTime: nil)
     #expect(!state.isQueued(now))
+  }
+
+  /// A session that did not see the text, or new input, ended the line between its text and its Enter.
+  @Test func aLineThatIsNotQueuedGivesNoChance() {
+    var state = AnswerHandOver()
+    state.reminded(of: ["q"], text: now)
+    #expect(!state.permits("q"))
+    state.personSubmitted(textTime: now)
+    _ = state.takeText()
+    state.personSubmitted(textTime: now + 1)
+    state.reminded(of: ["q"], text: now)
+    #expect(!state.permits("q") && state.takeText() == now + 1)
   }
 
   @Test func theLineNamesTheQuestions() {

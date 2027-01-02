@@ -55,7 +55,7 @@ final class HeldMessageQueue {
     /// The pane, and the start of the hook that reported the end of the turn.
     var takeText: (UUID, Date?) -> Date? = { _, _ in nil }
     var isQueued: (UUID, Date) -> Bool = { _, _ in false }
-    var reminded: (UUID, [String]) -> Void = { _, _ in }
+    var reminded: (UUID, AnswerReminder) -> Void = { _, _ in }
   }
   var answers = AnswerInput()
   /// The lines that each question got. In memory only.
@@ -166,7 +166,7 @@ final class HeldMessageQueue {
       // At once with Enter: the turn that it starts can run a command before the delivery returns.
       return .init(didSubmit: {
         for id in reminder.questions { self.answerReminders[id, default: 0] += 1 }
-        if let pane = UUID(uuidString: message.target) { self.answers.reminded(pane, reminder.questions) }
+        if let pane = UUID(uuidString: message.target) { self.answers.reminded(pane, reminder) }
       })
     }
     #if DEBUG
@@ -315,9 +315,16 @@ final class HeldMessageQueue {
         if checkpoint?.paused == true { return false }
       #endif
       return inboxOwner(message.target) == owner && queues[message.target]?.first?.id == message.id
+        && isQueued(message.answers, in: message.target)
     }
     return queues[message.target]?.first == message
       && (!message.isTask || tasks?.isPendingTask(message.id, assignment: message.assignment) == true)
+  }
+
+  /// The person can type, or the session can change, while the line waits, also between its text and its Enter.
+  private func isQueued(_ reminder: AnswerReminder?, in target: String) -> Bool {
+    guard let reminder else { return true }
+    return UUID(uuidString: target).map { answers.isQueued($0, reminder.textTime) } == true
   }
 
   func inboxOwner(_ pane: String) -> String? {
@@ -695,7 +702,7 @@ final class HeldMessageQueue {
       heldMessageLogger.warning("Could not check the open questions to the person.", error: error)
       return false
     }
-    guard !reminder.questions.isEmpty, answers.isQueued(pane, pending.textTime) else {
+    guard !reminder.questions.isEmpty else {
       removeFirst(of: message.target)
       return true
     }

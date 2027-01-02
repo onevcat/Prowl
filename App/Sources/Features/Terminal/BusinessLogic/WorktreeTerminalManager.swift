@@ -781,9 +781,7 @@ final class WorktreeTerminalManager {
         session: hook.sessionID, id: hook.turnID, hookStartedAt: startedAt,
         hasBackgroundWork: hook.hasBackgroundWork == true),
       end: hook.reportsFailure ? .failed : .finished)
-    guard isNew, let state = state(ofSurface: surfaceID) else { return }
-    state.turnAuthors[surfaceID]?.hookEndedTurn(startedAt: startedAt)
-    state.answerHandOvers[surfaceID]?.hookEndedTurn(startedAt: startedAt)
+    if isNew { state(ofSurface: surfaceID)?.noteHookTurnEnd(startedAt: startedAt, surfaceID: surfaceID) }
   }
 
   /// Reconciles the surface's evidence epoch with the agent generation and session the
@@ -1135,8 +1133,9 @@ final class WorktreeTerminalManager {
         self?.refreshEvidenceEpoch(surfaceID: pane)
         return self?.state(ofSurface: pane)?.answerHandOvers[pane]?.isQueued(text) == true
       },
-      reminded: { [weak self] pane, questions in
-        self?.state(ofSurface: pane)?.noteAnswerReminder(of: questions, surfaceID: pane)
+      reminded: { [weak self] pane, reminder in
+        self?.refreshEvidenceEpoch(surfaceID: pane)
+        self?.state(ofSurface: pane)?.noteAnswerReminder(reminder, surfaceID: pane)
       })
   }
 

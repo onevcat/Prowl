@@ -206,7 +206,7 @@ extension WorktreeTerminalState {
     surfaceAgentStates[surfaceID] = next
     if previous.isBusy, !next.isBusy {
       turnAuthors[surfaceID]?.turnEnded()
-      answerHandOvers[surfaceID]?.turnEnded()
+      answerHandOvers[surfaceID]?.turnEnded(isTextOver: turnAuthors[surfaceID]?.textTime == nil)
     }
     if !previous.isBusy, next.isBusy {
       askingTurns.removeValue(forKey: surfaceID)

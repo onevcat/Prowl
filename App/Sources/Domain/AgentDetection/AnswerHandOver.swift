@@ -12,6 +12,8 @@ nonisolated struct AnswerHandOver: Equatable, Sendable {
 
   /// The last text of the person that no end of a turn took yet.
   private var text: Date?
+  /// The display showed the end of the last turn that can answer the text. Only a hook of that turn still counts.
+  private var overAt: Date?
   /// The text that a line in the queue is about.
   private var queuedText: Date?
   private var chance: Chance?
@@ -31,16 +33,23 @@ nonisolated struct AnswerHandOver: Equatable, Sendable {
   }
 
   /// The display went to rest.
-  mutating func turnEnded() { chance = nil }
-
-  /// A hook that started before the line is late: it is for an earlier turn.
-  mutating func hookEndedTurn(startedAt: Date) {
-    if let chance, startedAt > chance.givenAt { self.chance = nil }
+  mutating func turnEnded(isTextOver: Bool, at date: Date = .now) {
+    chance = nil
+    if isTextOver, text != nil { overAt = overAt ?? date }
   }
 
-  /// One text makes one line. Nil when the turn of the hook ended before the text.
+  /// A hook that started before the line is late: it is for an earlier turn. The turn can also have failed, and then
+  /// nothing took the text.
+  mutating func hookEndedTurn(startedAt: Date, isTextOver: Bool) {
+    if let chance, startedAt > chance.givenAt { self.chance = nil }
+    if isTextOver { text = nil }
+  }
+
+  /// One text makes one line. Nil when the turn of the hook ended before the text, or is a later one.
   mutating func takeText(hookStartedAt: Date? = nil) -> Date? {
-    guard let time = text, hookStartedAt.map({ $0 > time }) ?? true else { return nil }
+    guard let time = text, hookStartedAt.map({ $0 > time && $0 <= overAt ?? .distantFuture }) ?? true else {
+      return nil
+    }
     text = nil
     queuedText = time
     return time
@@ -49,8 +58,9 @@ nonisolated struct AnswerHandOver: Equatable, Sendable {
   /// False when the person typed again, or the session changed, while the line waited.
   func isQueued(_ text: Date) -> Bool { queuedText == text }
 
-  /// Prowl pressed Enter for the line.
-  mutating func reminded(of questions: Set<String>, at date: Date = .now) {
+  /// Prowl pressed Enter for the line about `text`. A line that is not in the queue any more gives no chance.
+  mutating func reminded(of questions: Set<String>, text: Date, at date: Date = .now) {
+    guard isQueued(text) else { return }
     self = .init()
     chance = .init(questions: questions, givenAt: date)
   }

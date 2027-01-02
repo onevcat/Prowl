@@ -43,13 +43,14 @@ line, and the turn that this line starts can still pass the answer on:
 ```
 
 **When.** The turn ended normally, the person typed text in the pane, and a question that this agent asked the person
-before that text is still open. An approval, a decision at the return limit, and a question that the agent passed up
-for a different agent make no line. Neither does a turn that the person stopped or that ended with an error.
+before that text is still open. An approval, a decision at the return limit, and a question that the agent passed up for
+a different agent make no line. Neither does a turn that the person stopped or that ended with an error. The text of
+such a turn is over, and the end of a later turn does not use it, also when only a hook reports that turn.
 
 **How.** The line uses the queue of the pane, so it waits until the agent rests, and it never changes a draft. One line
 has all open questions. Lines for the inbox can go first. Prowl looks at the questions again before it types: when the
-app has the answer, no line comes. New input of the person ends a line that waits, and the next end of a turn decides
-again.
+app has the answer, no line comes. New input of the person or a new session ends a line that waits, also between its
+text and its Enter. After new input, the next end of a turn decides again.
 
 **How many.** One text makes at most one line, so the line never causes the next one. A question gets at most three
 lines (`AnswerReminder.limit`). One is not sufficient: the person can talk about a different thing first and answer

@@ -238,6 +238,31 @@ struct AnswerReminderTests {
     #expect(queue.messages(for: lead.uuidString).isEmpty)
   }
 
+  enum Change: CaseIterable { case session, text, emptyReturn }
+
+  /// Prowl waits for the echo of the line, and then presses Enter.
+  @Test(arguments: Change.allCases)
+  func aChangeBeforeTheEnterGivesNoChance(change: Change) async throws {
+    let question = try ask()
+    queue.attempt = { [queue] message in
+      let paste = queue.paste(for: message)
+      guard queue.isCurrent(message) else { return .hold }
+      paste.didInsert()
+      switch change {
+      case .session: setSession("S2")
+      case .text: type()
+      case .emptyReturn: type(false)
+      }
+      #expect(!queue.isCurrent(message))
+      state.noteDelivery(surfaceID: lead)
+      paste.didSubmit()
+      return .delivered
+    }
+    try await turn()
+    #expect(state.answerHandOvers[lead]?.permits(question) != true)
+    #expect(!manager.canPassOnAnswer(to: question, in: lead))
+  }
+
   // MARK: - Old input is not for later
 
   @Test func theChanceEndsWithTheTurnOfTheReminder() async throws {
@@ -329,18 +354,42 @@ struct AnswerReminderTests {
 
   // MARK: - The hook
 
-  @Test func theLateHookOfAnEarlierTurnMakesNoReminder() async throws {
+  private func hook(_ turn: String, _ date: Date, _ end: AgentTurnEnd = .finished) async {
+    queue.hookEndedTurn(lead.uuidString, turn: .init(session: "S1", id: turn, hookStartedAt: date), end: end)
+    state.noteHookTurnEnd(startedAt: date, surfaceID: lead)
+    await queue.flushAll()
+  }
+
+  @Test(arguments: [AgentTurnEnd.finished, .failed])
+  func theLateHookOfAnEarlierTurnMakesNoReminder(end: AgentTurnEnd) async throws {
     _ = try ask()
     let start = Date.now
     type()
-    func stop(_ turn: String, _ date: Date) async {
-      queue.hookEndedTurn(
-        lead.uuidString, turn: .init(session: "S1", id: turn, hookStartedAt: date), end: .finished)
-      await queue.flushAll()
-    }
-    await stop("1", start - 1)
+    await hook("1", start - 1, end)
     #expect(reminders.isEmpty)
-    await stop("2", .now + 1)
+    await hook("2", .now + 1)
     #expect(reminders.count == 1)
+  }
+
+  /// The display did not show the turn that failed, so only its hook can end the text.
+  @Test func theTextOfAShortTurnThatFailedIsNotForTheNextOne() async throws {
+    let question = try ask()
+    type()
+    await hook("1", .now + 1, .failed)
+    await hook("2", .now + 2)
+    #expect(typed.value.isEmpty)
+    try await expectRefused(question)
+  }
+
+  /// No hook reports a turn that the person stopped. A later one that the display does not show must not take its text.
+  @Test(arguments: [false, true])
+  func aHookAfterTheEndOnTheDisplayIsForALaterTurn(isSameTurn: Bool) async throws {
+    _ = try ask()
+    type()
+    try show(.working)
+    let start = Date.now
+    try show(.idle, end: .interrupted)
+    await hook("1", isSameTurn ? start : .now + 1)
+    #expect(reminders.count == (isSameTurn ? 1 : 0))
   }
 }

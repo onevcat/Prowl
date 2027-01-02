@@ -26,6 +26,7 @@ struct AgentPromptDelivery {
   /// Synchronous hooks around the only part of a paste that can suspend.
   struct Paste {
     var didInsert: @MainActor () -> Void = {}
+    /// At once after each Enter that went in, also when nothing was inserted or nothing waited for an echo.
     var didSubmit: @MainActor () -> Void = {}
   }
 
@@ -60,7 +61,9 @@ struct AgentPromptDelivery {
     if let composer = before.composer, !composer.isEmpty, let unsent,
       unsent.resumes(text, composer: composer, inputGeneration: before.inputGeneration, adapter: adapter)
     {
-      return submit() ? .submitted : .notSubmitted
+      guard submit() else { return .notSubmitted }
+      paste.didSubmit()
+      return .submitted
     }
     guard toleratesDraft || before.composer == "", insert(text) else { return .notInserted }
     paste.didInsert()

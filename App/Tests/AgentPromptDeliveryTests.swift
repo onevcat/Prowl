@@ -70,6 +70,19 @@ struct AgentPromptDeliveryTests {
     #expect(enters == 1)
   }
 
+  /// An earlier delivery left the line, so this one only presses Enter.
+  @Test(arguments: [true, false])
+  func enterForALineThatIsAlreadyThereTellsItsSenderOnce(isSubmitted: Bool) async {
+    var calls: [String] = []
+    var delivery = AgentPromptDelivery(
+      observe: { .init(composer: "pointer", editingRevision: nil, hasMarkedText: false, inputGeneration: 5) },
+      insert: { _ in false }, submit: { isSubmitted }, clock: YieldingClock(), adapter: ClaudeComposerAdapter(),
+      unsent: .init(text: "pointer", inputGeneration: 5))
+    delivery.paste = .init(didInsert: { calls.append("insert") }, didSubmit: { calls.append("submit") })
+    #expect(await delivery.deliver("pointer") == (isSubmitted ? .submitted : .notSubmitted))
+    #expect(calls == (isSubmitted ? ["submit"] : []))
+  }
+
   @Test func runFenceAfterPastePreventsEnter() async {
     let clock = TestClock()
     let fence = RunFence()
