@@ -1133,7 +1133,9 @@ final class AgentDispatchStore {
 
   /// An undo brought the pane back before the loss of its tasks settled. The agent did not stop, so each task keeps
   /// its assignment and only follows the new evidence of the pane. A workflow already knows about the loss.
-  func surfaceRestored(_ pane: AgentDispatchBinding) {
+  /// Returns the assignments of an earlier undo or resume whose line the agent did not get before the close.
+  func surfaceRestored(_ pane: AgentDispatchBinding) -> [InboxItem.TaskVersion] {
+    var undelivered: [InboxItem.TaskVersion] = []
     for id in issuanceOrder where deferred[id] == nil {
       guard let snapshot = entries[id]?.snapshot, snapshot.record.state == .pending, let binding = snapshot.binding,
         binding.purpose == .dispatch, binding.surfaceID == pane.surfaceID, binding.agentID == pane.agentID
@@ -1144,7 +1146,11 @@ final class AgentDispatchStore {
         binding: AgentDispatchBinding(
           surfaceID: pane.surfaceID, target: pane.target, evidenceEpoch: pane.evidenceEpoch, task: binding.task,
           purpose: binding.purpose, agentID: binding.agentID))
+      if let task = binding.task, awaitsResumedPointer(id, assignment: task.assignment) {
+        undelivered.append(.init(id: id, assignment: task.assignment, submission: nil))
+      }
     }
+    return undelivered
   }
 
   /// The launch of the agent `agentID` ended and its pane stays (A6a). Only the dispatches that this agent got

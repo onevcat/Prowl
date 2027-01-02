@@ -1753,9 +1753,10 @@ final class RecordFixture {
   ) throws {
     try previousLaunch(root, profileID)
     owner = try CoordinationStore(baseDirectory: root)
+    // The time for an undo never ends here, also on a slow machine.
     manager = WorktreeTerminalManager(
       runtime: GhosttyRuntime(), agentDispatchStore: AgentDispatchStore(coordination: owner, coalescingClock: clock),
-      skipsSurfaceCreationForTesting: true)
+      undoCloseClock: TestClock(), skipsSurfaceCreationForTesting: true)
     state = manager.state(for: Self.worktree)
   }
 

@@ -1034,8 +1034,9 @@ final class WorktreeTerminalManager {
         surfaceID: surfaceID, target: TabTarget(from: target),
         evidenceEpoch: evidenceEpoch ?? agentObservationStore.beginDispatchEpoch(surfaceID: surfaceID),
         agentID: agentID)
-      agentDispatchStore.surfaceRestored(pane)
+      let undelivered = agentDispatchStore.surfaceRestored(pane)
       result = agentDispatchStore.resumeDispatches(to: pane, isSamePane: true, actor: AgentRecordBook.undoActor)
+      result.assignments.insert(contentsOf: undelivered, at: 0)
     }
     if !result.isComplete { terminalLogger.warning("Could not return all tasks to the agent of a restored pane.") }
     agentRecords.dispatchesMoved(to: surfaceID, agentID: agentID, result.assignments)

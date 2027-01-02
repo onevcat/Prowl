@@ -130,6 +130,46 @@ struct AgentUndoCloseTests {
     #expect(answer.snapshot.record.state == .completed)
   }
 
+  enum SecondClose: CaseIterable { case beforeTheRoster, beforeTheLine, afterTheLine }
+
+  /// The first undo gave the task a new assignment. A second close before the line of it must not lose that line, and
+  /// a second close after it must not repeat it.
+  @Test(arguments: SecondClose.allCases)
+  func aQuickSecondCloseKeepsTheLineOfTheTask(second: SecondClose) async throws {
+    let (_, pane) = try fixture.launch(process: getpid())
+    let task = try fixture.dispatch("review", to: pane)
+    var lines: [[String]] = []
+    queue.attempt = {
+      lines.append($0.recovery?.tasks.map { "\($0.id) \($0.assignment)" } ?? [])
+      return .delivered
+    }
+    close(pane)
+    await RecordFixture.settle(clock)
+    undo()
+    #expect(fixture.dispatches.awaitsResumedPointer(task, assignment: 2))
+    if second != .beforeTheRoster {
+      if second == .beforeTheLine { queue.attempt = { _ in .hold } }
+      fixture.report(process: getpid(), in: pane)
+      await queue.flush(pane.uuidString)
+      #expect(fixture.dispatches.awaitsResumedPointer(task, assignment: 2) == (second == .beforeTheLine))
+      queue.attempt = {
+        lines.append($0.recovery?.tasks.map { "\($0.id) \($0.assignment)" } ?? [])
+        return .delivered
+      }
+    }
+    close(pane)
+    undo()
+    fixture.report(process: getpid(), in: pane)
+    await queue.flush(pane.uuidString)
+    await queue.flush(pane.uuidString)
+    await RecordFixture.settle(clock)
+
+    #expect(lines == [["\(task) 2"]])
+    #expect(!fixture.dispatches.awaitsResumedPointer(task, assignment: 2))
+    let current = try #require(fixture.dispatches.snapshot(dispatchID: task))
+    #expect(current.record.state == .pending && current.binding?.task?.assignment == 2)
+  }
+
   /// The agent kept its conversation. It gets what came while its pane was closed, and no list of its open work.
   @Test(arguments: [false, true])
   func onlyUnreadItemsGoToTheAgentAgain(hasUnread: Bool) async throws {

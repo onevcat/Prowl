@@ -32,6 +32,7 @@ A coordinator whose agent ended before the close gets `agent-exit` back too, so 
   does not list the open work as a resume does: the agent kept its conversation.
 - **Tasks.** A loss settles 300 ms after the close. An undo before that keeps the task and its assignment. After that
   the task is `interrupted`, and the undo moves it back as a resume does: with the next assignment and one line.
+  A second close can come before Prowl typed that line. Its undo brings the line back, with the same assignment.
 - **Questions to the person.** They come back with the row, without a second reminder.
 - **Resume.** A resume that waits for the old process ends with `live` and opens no pane.
 
@@ -40,6 +41,9 @@ A coordinator whose agent ended before the close gets `agent-exit` back too, so 
 - A result of `prowl agents wait` that already returned. Wait again.
 - A task of an agent that cannot resume, for example because Prowl does not know its session, after the 300 ms. Also a
   task whose line Prowl did not type before the close.
+- The return of a submitted task outside a Mission. The submission keeps the evidence of the pane from before the close,
+  so `prowl task return` says that the holder is gone. Use `prowl task move` or `prowl task cancel`. A resume has the
+  same limit.
 - A workflow step that failed with the close.
 - The notifications of the pane from before the close.
 - The start of a coordinator that had no session when its pane closed. Use "Edit and Retry…".
