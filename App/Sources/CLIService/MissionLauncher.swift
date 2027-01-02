@@ -126,7 +126,8 @@ final class MissionLauncher {
       if let task { tasks.cancelIssuance(dispatchID: task.record.id) }
       if let prepared { environment.cancelPreparation(prepared) }
       if let target { environment.rollback(target) }
-      store.release(request.place, pendingWrites: tasks.pendingWrites)
+      store.release(
+        request.place, reason: MissionCommandHandler.failure(error).error.code, pendingWrites: tasks.pendingWrites)
       throw error
     }
   }

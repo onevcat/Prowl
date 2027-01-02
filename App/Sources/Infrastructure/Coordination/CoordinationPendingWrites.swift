@@ -20,6 +20,7 @@ final class CoordinationPendingWrites {
     let failure: String
     let rule: RetryRule
     let actor: String
+    let identity: CoordinationEventActor?
     let run: () throws -> Void
   }
 
@@ -53,7 +54,9 @@ final class CoordinationPendingWrites {
     id: String, onFailure failure: String, retry rule: RetryRule = .afterLock, _ run: @escaping () throws -> Void
   ) {
     guard !contains(id), !runningIDs.contains(id) else { return }
-    let write = Write(id: id, failure: failure, rule: rule, actor: CoordinationStore.actor, run: run)
+    let write = Write(
+      id: id, failure: failure, rule: rule, actor: CoordinationStore.actor, identity: CoordinationStore.eventActor,
+      run: run)
     if !isLocked {
       switch attempt(write) {
       case .finished: return
@@ -86,7 +89,9 @@ final class CoordinationPendingWrites {
     runningIDs.insert(write.id)
     defer { runningIDs.remove(write.id) }
     do {
-      try CoordinationStore.$actor.withValue(write.actor) { try write.run() }
+      try CoordinationStore.$actor.withValue(write.actor) {
+        try CoordinationStore.$eventActor.withValue(write.identity) { try write.run() }
+      }
       return .finished
     } catch {
       pendingWriteLogger.warning(write.failure, error: error)

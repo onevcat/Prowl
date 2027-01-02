@@ -110,6 +110,8 @@ final class CoordinationStore {
   }
 
   @TaskLocal static var actor = "app"
+  @TaskLocal static var eventActor: CoordinationEventActor?
+  var profileNameOfAgent: (String) -> String? = { _ in nil }
   let database: CoordinationDatabase
   let storage: WorkflowHistoryStorage
   private let bodies: URL
@@ -239,10 +241,15 @@ final class CoordinationStore {
     return rows.map { $0[0] }
   }
 
-  func event(_ kind: String, id: String, actor: String, at time: Date = Date()) throws {
-    try database.run(
-      "INSERT INTO events(time, actor, kind, record_id) VALUES (?, ?, ?, ?)",
-      [String(time.timeIntervalSinceReferenceDate), actor, kind, id])
+  func event(
+    _ kind: String, id: String, actor: String, at time: Date = Date(), history: CoordinatorEventDetail? = nil
+  ) throws {
+    let identity = try encodedEventActor(actor)
+    let rows = try database.run(
+      "INSERT INTO events(time, actor, kind, record_id, actor_agent) VALUES (?, ?, ?, ?, ?) RETURNING sequence",
+      [String(time.timeIntervalSinceReferenceDate), actor, kind, id, identity])
+    guard let sequence = rows.first?.first else { throw Failure.database }
+    try recordCoordinatorEvent(kind, id: id, sequence: sequence, detail: history)
   }
 
   func lastEvent() throws -> Int {

@@ -1081,3 +1081,5 @@ Mission runs normally; a drill-down does not leave the view.
 - Updated 2026-12-30: A profile gets a description, so that a coordinator or a lead can choose a member by it. The
   seat keeps the responsibility in a team. See [The person and the position](#the-person-and-the-position) and slice
   B21 in [slices.md](slices.md).
+- Updated 2027-01-02: Keep the history of a coordinator across retries and changes of parent. See
+  [052](052-coordinator-history.md).
