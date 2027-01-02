@@ -112,9 +112,10 @@ extension SidebarMissionsFeature {
       }
 
     case .coordinatorActFinished(let id, let failure):
-      state.recovering.remove(id)
-      guard state.coordinators.contains(where: { $0.id == id }) else { return .none }
-      state.failures[id] = failure
+      let isResume = state.recovering.remove(id) != nil
+      guard let row = state.coordinators.first(where: { $0.id == id }) else { return .none }
+      // An undo of the close can bring the agent back while the resume waits for it to end.
+      state.failures[id] = isResume && !row.isGone ? nil : failure
       return .none
 
     default:

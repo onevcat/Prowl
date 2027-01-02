@@ -262,7 +262,7 @@ final class MissionList {
           state: coordinator.state, failure: coordinator.failure,
           activity: surfaceID.map(store.memberActivity) ?? .init(), isGone: isGone,
           stoppedByQuit: agent?.goneReason == .restart, work: coordinator.work, question: question),
-        pane: surfaceID.flatMap(pane),
+        isGone: isGone, pane: surfaceID.flatMap(pane),
         lastEvent: events.compactMap { lastEvents[$0] }.max { $0.sequence < $1.sequence },
         isSeen: coordinator.isSeen, questionCount: questions.count, actions: actions)
     }

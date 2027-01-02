@@ -192,6 +192,7 @@ struct SidebarMissionsFeature {
       switch action {
       case .rowsChanged(let rows, let coordinators):
         let old = state.rows
+        let gone = Set(state.coordinators.filter(\.isGone).map(\.id))
         state.update(rows, coordinators: coordinators)
         state.expandedIDs.formIntersection(rows.map(\.id))
         state.closedCoordinatorIDs.formIntersection(coordinators.map(\.id))
@@ -199,7 +200,7 @@ struct SidebarMissionsFeature {
         // The next loss of the lead has nothing to do with this failure.
         state.failures = state.failures.filter { id, _ in
           rows.contains { $0.id == id && !$0.recoveries.isEmpty }
-            || coordinators.contains { $0.id == id && !$0.actions.isEmpty }
+            || coordinators.contains { $0.id == id && !$0.actions.isEmpty && ($0.isGone || !gone.contains(id)) }
         }
         state.keepOpenFailures = state.keepOpenFailures.filter { id, timerID in
           rows.contains { $0.id == id && ($0.closeNotice?.timerID ?? timerID) == timerID }

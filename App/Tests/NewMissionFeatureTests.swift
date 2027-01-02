@@ -54,7 +54,8 @@ struct NewMissionFeatureTests {
     _ status: MissionCoordinatorStatus = .failed(.ended), actions: [MissionCoordinatorAction]
   ) -> MissionCoordinator {
     .init(
-      id: "c", title: "Fix it", profileID: nil, runtime: nil, status: status, pane: nil, actions: actions)
+      id: "c", title: "Fix it", profileID: nil, runtime: nil, status: status, isGone: status == .gone, pane: nil,
+      actions: actions)
   }
 
   // MARK: - The form
@@ -543,6 +544,30 @@ struct NewMissionFeatureTests {
     await store.receive(\.coordinatorActFinished)
     #expect(resumed.value == ["agent"] && store.state.recovering.isEmpty)
     #expect(store.state.failures["c"] == AgentResumeFailure.worktreeMissing.coordinatorMessage)
+  }
+
+  /// An undo of the close brings the agent back while or after the resume fails.
+  @Test(arguments: [false, true])
+  func theFailureOfAResumeEndsWhenTheAgentIsBack(isBackFirst: Bool) async {
+    let gone = Self.coordinator(.gone, actions: [.resume(agentID: "agent"), .remove])
+    let back = Self.coordinator(.waiting, actions: [.remove])
+    let answer = AsyncStream<Void>.makeStream()
+    let store = makeStore(coordinators: [gone]) {
+      $0.resumeAgent = { _ in
+        for await _ in answer.stream { break }
+        return .running
+      }
+    }
+    await store.send(.coordinatorActTapped("c", .resume(agentID: "agent")))
+    if isBackFirst { await store.send(.rowsChanged([], coordinators: [back])) }
+    answer.continuation.yield()
+    await store.receive(\.coordinatorActFinished)
+    if !isBackFirst {
+      await store.send(.rowsChanged([], coordinators: [gone]))
+      #expect(store.state.failures == ["c": AgentResumeFailure.running.message])
+      await store.send(.rowsChanged([], coordinators: [back]))
+    }
+    #expect(store.state.failures.isEmpty && store.state.recovering.isEmpty)
   }
 
   @Test(arguments: [nil, AgentResumeFailure.other])
