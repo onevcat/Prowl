@@ -140,14 +140,17 @@ extension CoordinationStore {
     guard try missionDepth(row[0]) < MissionLimits.depth else { throw MissionRefusal.depthLimit }
   }
 
-  func setState(_ state: MissionState, of id: String, event kind: String? = nil, actor: String) throws {
+  func setState(
+    _ state: MissionState, of id: String, event kind: String? = nil, actor: String,
+    history: CoordinatorEventDetail? = nil
+  ) throws {
     let now = Date()
     try database.run(
       "UPDATE missions SET state = ?, changed = ? WHERE id = ?",
       [state.rawValue, String(now.timeIntervalSinceReferenceDate), id])
     try requireChange()
     let kind = kind ?? (state == .running ? "started" : state.rawValue)
-    try event("mission." + kind, id: id, actor: actor, at: now)
+    try event("mission." + kind, id: id, actor: actor, at: now, history: history)
   }
 
   /// The person saw the end of a completed Mission. It stays seen after a quit.
@@ -169,7 +172,7 @@ extension CoordinationStore {
     try database.transaction {
       try interruptCoordinatorStarts(actor: actor)
       for row in try database.run("SELECT id FROM missions WHERE state = 'starting' ORDER BY rowid") {
-        try removeStartingMission(row[0], actor: actor)
+        try removeStartingMission(row[0], actor: actor, reason: "restart")
       }
       for row in try database.run(
         "SELECT member_id FROM mission_panes WHERE member_id != '' AND state = 'live' ORDER BY rowid")
@@ -274,7 +277,9 @@ extension CoordinationStore {
       if launch.memberName == MissionSeat.lead, [.starting, .interrupted].contains(mission.state),
         let state = try MissionMachine(state: mission.state).apply(.leadStarted)
       {
-        try setState(state, of: mission.id, actor: Self.actor)
+        try setState(
+          state, of: mission.id, actor: Self.actor,
+          history: mission.state == .interrupted ? .init(reason: "resume") : nil)
       }
     }
     if mission.state == .starting { missionListChanged() }
@@ -283,7 +288,10 @@ extension CoordinationStore {
 
   /// Gives a place back after a failed launch. A new member goes with it, and for the lead of a new Mission
   /// also the Mission. Safe to repeat. With `onlyUnstarted`, a launch that has its pane keeps its place.
-  func release(_ launch: MissionLaunch, onlyUnstarted: Bool = false, pendingWrites: CoordinationPendingWrites) {
+  func release(
+    _ launch: MissionLaunch, onlyUnstarted: Bool = false, reason: String = "launch_failed",
+    pendingWrites: CoordinationPendingWrites
+  ) {
     pendingWrites.save(id: "mission-release:" + launch.id, onFailure: "Could not release a place of a Mission.") {
       let state = try self.database.run("SELECT state FROM mission_panes WHERE id = ?", [launch.id]).first?.first
       guard let state else { return }
@@ -294,7 +302,7 @@ extension CoordinationStore {
       }
       try self.database.transaction {
         if try self.mission(id: launch.missionID)?.state == .starting {
-          try self.removeStartingMission(launch.missionID, actor: Self.actor)
+          try self.removeStartingMission(launch.missionID, actor: Self.actor, reason: reason)
           return
         }
         try self.database.run("DELETE FROM mission_panes WHERE id = ?", [launch.id])
@@ -577,13 +585,13 @@ extension CoordinationStore {
       [launch.id, launch.missionID, launch.memberID ?? "", detail])
   }
 
-  private func removeStartingMission(_ id: String, actor: String) throws {
+  private func removeStartingMission(_ id: String, actor: String, reason: String) throws {
     let parent = try database.run("SELECT parent_mission FROM missions WHERE id = ?", [id]).first?.first ?? ""
+    try event("mission.start_failed", id: id, actor: actor, history: .init(reason: reason))
     for table in ["mission_panes", "mission_members"] {
       try database.run("DELETE FROM \(table) WHERE mission_id = ?", [id])
     }
     try database.run("DELETE FROM missions WHERE id = ?", [id])
-    try event("mission.start_failed", id: id, actor: actor)
     // A coordinator exists only because it started a Mission, or because the person made it in New Mission.
     let unused = try database.run(
       """
@@ -612,6 +620,7 @@ extension CoordinationStore {
         [id, String(now.timeIntervalSinceReferenceDate)])
       try insertMember(
         id: UUID().uuidString, of: id, name: Self.coordinatorName, seat: Self.coordinatorName, agentID: agentID)
+      try event("coordinator.created", id: id, actor: Self.actor, at: now, history: .init(noRequest: true))
       return id
     }
     guard row[1] != MissionState.closed.rawValue else { throw MissionRefusal.wrongState(.closed) }

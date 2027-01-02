@@ -105,10 +105,13 @@ nonisolated final class CoordinationDatabase {
 
   func migrate() throws {
     let version = try run("PRAGMA user_version").first?.first
-    if version == "11" { return }
-    if version != "10" { try migrateToTen(version) }
-    // Earlier readers cannot decode the merged decision in the existing task JSON.
-    try transaction { try run("PRAGMA user_version = 11") }
+    if version == "12" { return }
+    if version != "11" {
+      if version != "10" { try migrateToTen(version) }
+      // Earlier readers cannot decode the merged decision in the existing task JSON.
+      try transaction { try run("PRAGMA user_version = 11") }
+    }
+    try addCoordinatorHistory()
   }
 
   private func migrateToTen(_ version: String?) throws {

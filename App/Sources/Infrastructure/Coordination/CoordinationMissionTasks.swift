@@ -44,7 +44,8 @@ extension CoordinationStore {
   func advanceMission(_ id: String, _ event: MissionMachine.Event, actor: String) throws {
     guard let mission = try mission(id: id) else { throw MissionRefusal.notFound }
     guard let state = try MissionMachine(state: mission.state).apply(event) else { return }
-    try setState(state, of: id, actor: actor)
+    // A second brief brings a completed Mission back to running. It keeps the original launch.
+    try setState(state, of: id, actor: actor, history: event == .newTask ? .init(reason: "new_task") : nil)
     // The person that accepts the result knows that the Mission is completed.
     if event == .accepted { try setSeen(TaskParty.isPerson(actor: actor), of: id) }
   }

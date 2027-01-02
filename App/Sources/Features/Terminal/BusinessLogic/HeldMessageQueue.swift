@@ -160,19 +160,23 @@ final class HeldMessageQueue {
 
   func abandon(dispatchID: String, reason: String) async throws -> AgentDispatchMutationResult {
     guard let tasks else { throw AgentDispatchStoreError.notFound }
-    let actor = CoordinationStore.actor
     return try await afterSubmission(dispatchID) {
-      try CoordinationStore.$actor.withValue(actor) {
-        try tasks.abandon(dispatchID: dispatchID, reason: reason)
-      }
+      try tasks.abandon(dispatchID: dispatchID, reason: reason)
     }
   }
 
   func afterSubmission<T: Sendable>(_ id: String, _ operation: @escaping @MainActor () throws -> T) async throws -> T {
     guard afterPaste[id] != nil else { return try operation() }
+    // The delivery task submits the paste. The waiting command still owns the decision.
+    let actor = CoordinationStore.actor
+    let identity = CoordinationStore.eventActor
     return try await withCheckedThrowingContinuation { continuation in
       afterPaste[id]?.append {
-        continuation.resume(with: Result { try operation() })
+        CoordinationStore.$actor.withValue(actor) {
+          CoordinationStore.$eventActor.withValue(identity) {
+            continuation.resume(with: Result { try operation() })
+          }
+        }
       }
     }
   }
